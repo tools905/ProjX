@@ -15,14 +15,17 @@ export class DashboardController {
     const p = await this.scope.adminProgramme(u);
     const term = await this.scope.activeTerm(p.id);
     if (!term) return { programme: p.name, term: null, kpis: null, rows: [] };
-    const courses = await this.db.course.findMany({
+    const [courses, expired, students] = await Promise.all([this.db.course.findMany({
       where: { termId: term.id }, orderBy: { code: 'asc' },
       include: {
         sections: { include: { _count: { select: { enrolments: { where: { status: 'active' } } } } } },
         staff: { include: { user: { select: { name: true } } } },
         outcomes: { select: { status: true } },
       },
-    });
+    }),
+    this.db.staffInvite.findMany({ where: { programmeId: p.id, status: 'pending', expiresAt: { lt: new Date() } } }),
+    this.db.enrolment.findMany({ where: { status: 'active', section: { course: { termId: term.id } } }, distinct: ['userId'], select: { userId: true } }),
+    ]);
     const overdue = !!term.gradingDueOn && term.gradingDueOn < new Date();
     const rows = courses.map((c) => {
       const enrolled = c.sections.reduce((s, x) => s + x._count.enrolments, 0);
@@ -35,11 +38,9 @@ export class DashboardController {
         overdue: overdue && enrolled > 0, // graded < enrolled after the due date; graded is 0 until M6
       };
     });
-    const students = await this.db.enrolment.findMany({ where: { status: 'active', section: { course: { termId: term.id } } }, distinct: ['userId'], select: { userId: true } });
     const pct = (n: number) => (rows.length ? Math.round(n) : 0);
     // "Needs your attention": things only the admin can unblock, each with a one-click action in the UI.
     const owners = new Map(courses.map((c) => [c.id, c.staff.find((s) => s.isOwner)?.user.name ?? null]));
-    const expired = await this.db.staffInvite.findMany({ where: { programmeId: p.id, status: 'pending', expiresAt: { lt: new Date() } } });
     const attention = [
       ...rows.filter((r) => r.cos.pending > 0).map((r) => ({ kind: 'co_approval' as const, courseId: r.id, title: `${r.code} ${r.name}: ${r.cos.pending} course outcome${r.cos.pending > 1 ? 's' : ''} waiting for approval`, detail: `Proposed by ${owners.get(r.id) ?? 'faculty'}` })),
       ...rows.filter((r) => !r.faculty).map((r) => ({ kind: 'unstaffed' as const, courseId: r.id, title: `${r.code} ${r.name}: no faculty assigned`, detail: `${r.enrolled} students waiting` })),

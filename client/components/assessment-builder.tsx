@@ -37,6 +37,7 @@ export function AssessmentBuilder({ id }: { id: string }) {
   const flushRef = useRef<(keepalive?: boolean) => Promise<unknown>>(async () => {});
   const inflight = useRef<Promise<unknown>>(Promise.resolve());
   const count = useRef(0); // saves in flight
+  const beforeLeave = useRef<() => Promise<unknown>>(async () => {}); // set by the Rubric step (saves unsaved criteria)
   // Never lose the last keystrokes: send pending changes when leaving the page.
   useEffect(() => {
     const leave = () => { flushRef.current(true); };
@@ -83,7 +84,7 @@ export function AssessmentBuilder({ id }: { id: string }) {
       </div>
       <div className="wsteps" style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr))', maxWidth: 760, margin: '0 auto', width: '100%' }}>
         {STEPS.map((l, i) => (
-          <button key={l} className={i + 1 < step ? 'd' : i + 1 === step ? 'c' : ''} style={{ background: 'none', border: 0, textAlign: 'left', padding: 0, cursor: 'pointer' }} onClick={() => { flush(); setStep(i + 1); }}>
+          <button key={l} className={i + 1 < step ? 'd' : i + 1 === step ? 'c' : ''} style={{ background: 'none', border: 0, textAlign: 'left', padding: 0, cursor: 'pointer' }} onClick={async () => { flush(); await beforeLeave.current(); setStep(i + 1); }}>
             <i /><span>{i + 1}. {l}{a.issues.some((x) => x.step === i + 1) && !live ? ' •' : ''}</span>
           </button>
         ))}
@@ -91,12 +92,12 @@ export function AssessmentBuilder({ id }: { id: string }) {
       <section className="card" style={{ maxWidth: 760, margin: '0 auto', width: '100%', display: 'flex', flexDirection: 'column', gap: 18 }}>
         {err && <div className="banner warn" role="alert"><span>{err}</span></div>}
         {step === 1 && <Basics a={a} live={live} patch={patch} reload={reload} />}
-        {step === 2 && <Rubric a={a} live={live} onSaved={(d) => { setData(d); toast(live ? 'Rubric updated and change recorded' : 'Rubric saved'); }} />}
+        {step === 2 && <Rubric a={a} live={live} register={(fn) => { beforeLeave.current = fn; }} onSaved={(d) => { setData(d); toast(live ? 'Rubric updated and change recorded' : 'Rubric saved'); }} />}
         {step === 3 && <VivaPublish a={a} live={live} onSaved={setData} onPublished={(n) => { toast(`Published. ${n} students notified.`); router.push('/faculty/assessments'); }} />}
         <div className="cardfoot" style={{ marginTop: 0 }}>
-          {step > 1 ? <button className="btn" onClick={() => setStep(step - 1)}>Back</button>
+          {step > 1 ? <button className="btn" onClick={async () => { await beforeLeave.current(); setStep(step - 1); }}>Back</button>
             : <button className="btn" onClick={async () => { await flush(); await inflight.current; router.push('/faculty/assessments'); }}>{live ? 'Done' : 'Save and close'}</button>}
-          {step < 3 && <button className="btn p" onClick={() => { flush(); setStep(step + 1); }}>Next: {STEPS[step]}</button>}
+          {step < 3 && <button className="btn p" onClick={async () => { flush(); await beforeLeave.current(); setStep(step + 1); }}>Next: {STEPS[step]}</button>}
         </div>
       </section>
     </main>
@@ -179,7 +180,7 @@ function Basics({ a, live, patch, reload }: { a: A; live: boolean; patch: (f: Re
 }
 
 // ---------------- Step 2 ----------------
-function Rubric({ a, live, onSaved }: { a: A; live: boolean; onSaved: (d: A) => void }) {
+function Rubric({ a, live, onSaved, register }: { a: A; live: boolean; onSaved: (d: A) => void; register: (fn: () => Promise<unknown>) => void }) {
   const [rows, setRows] = useState<Crit[]>(a.criteria.map(({ name, description, marks, courseOutcomeId, levels }) => ({ name, description, marks, courseOutcomeId, levels })));
   const [dirty, setDirty] = useState(false);
   const [err, setErr] = useState('');
@@ -187,6 +188,11 @@ function Rubric({ a, live, onSaved }: { a: A; live: boolean; onSaved: (d: A) => 
   const [openLevels, setOpenLevels] = useState<number | null>(null);
   useEffect(() => { if (!dirty) setRows(a.criteria.map(({ name, description, marks, courseOutcomeId, levels }) => ({ name, description, marks, courseOutcomeId, levels }))); }, [a, dirty]);
   const total = useMemo(() => rows.reduce((s, r) => s + (Number(r.marks) || 0), 0), [rows]);
+  // Drafts: unsaved rubric changes are saved when leaving the step (no lost work). Published rubrics still need a reason.
+  useEffect(() => {
+    register(async () => { if (dirty && !live && rows.every((r) => r.name.trim())) await save(); });
+    return () => register(async () => {});
+  });
   const co = (id: string | null) => a.cos.find((c) => c.id === id);
   const set = (i: number, p: Partial<Crit>) => { setRows(rows.map((r, j) => (j === i ? { ...r, ...p } : r))); setDirty(true); };
   const useTemplate = (tid: string) => {

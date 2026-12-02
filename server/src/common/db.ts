@@ -10,7 +10,8 @@ export type Db = PrismaClient;
  */
 function appUrl() {
   const u = new URL(env.DIRECT_URL);
-  u.searchParams.set('connection_limit', '5');
+  u.searchParams.set('connection_limit', '8'); // + pg-boss's 4 stays under the session pooler's client cap
+  u.searchParams.set('pool_timeout', '20');
   return u.toString();
 }
 export const dbProvider = { provide: DB, useFactory: (): Db => new PrismaClient({
