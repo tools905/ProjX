@@ -49,3 +49,38 @@ export async function accessToken(page: Page): Promise<string> {
   if (raw.startsWith('base64-')) raw = Buffer.from(raw.slice(7), 'base64url').toString('utf8');
   return JSON.parse(raw).access_token;
 }
+
+// ---------- fast sessions for M1+ tests (no email, no rate limit) ----------
+import { config as loadEnv } from 'dotenv';
+import { createClient } from '@supabase/supabase-js';
+loadEnv({ path: `${__dirname}/../../server/.env.local` });
+const SB_URL = process.env.SUPABASE_URL!;
+const ref = new URL(SB_URL).hostname.split('.')[0];
+const tokens = new Map<string, unknown>();
+
+/** Signs `local` in through Supabase's admin API (generateLink → verifyOtp) and returns the session. */
+export async function sessionFor(local: string) {
+  if (tokens.has(local)) return tokens.get(local) as { access_token: string };
+  const admin = createClient(SB_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
+  const anon = createClient(SB_URL, process.env.SUPABASE_ANON_KEY!, { auth: { persistSession: false } });
+  const email = local + D;
+  const { data, error } = await admin.auth.admin.generateLink({ type: 'magiclink', email });
+  if (error) throw error;
+  const v = await anon.auth.verifyOtp({ email, token: data.properties.email_otp, type: 'email' });
+  if (v.error || !v.data.session) throw v.error ?? new Error('no session');
+  tokens.set(local, v.data.session);
+  return v.data.session;
+}
+
+/** A page signed in as `local` via the session cookie that @supabase/ssr reads. */
+export async function loggedIn(browser: Browser, local: string, path = '/') {
+  const session = await sessionFor(local);
+  const value = 'base64-' + Buffer.from(JSON.stringify(session)).toString('base64url');
+  const name = `sb-${ref}-auth-token`;
+  const chunks = value.match(/.{1,3180}/g)!;
+  const ctx = await browser.newContext();
+  await ctx.addCookies(chunks.map((c, i) => ({ name: chunks.length > 1 ? `${name}.${i}` : name, value: c, domain: 'localhost', path: '/', sameSite: 'Lax' as const })));
+  const page = await ctx.newPage();
+  await page.goto(path);
+  return page;
+}

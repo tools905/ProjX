@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpStatus, Inject, Post } from '@nestjs/common';
 import { ROLE_HOME, setActiveRoleSchema, type Me } from '@projx/shared';
+import { forgetUser } from '../auth/auth.guard';
 import { CurrentUser } from '../auth/decorators';
 import type { AuthUser } from '../auth/request-context';
 import { DB, type Db } from '../common/db';
@@ -23,6 +24,7 @@ export class MeController {
     const role = parsed.data.role;
     if (!u.roles.includes(role)) throw forbidden('You do not hold this role.');
     await this.db.user.update({ where: { id: u.id }, data: { activeRole: role } });
+    forgetUser(u.id);
     u.activeRole = role;
     return { activeRole: role, home: ROLE_HOME[role] };
   }

@@ -1,0 +1,58 @@
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import PgBoss from 'pg-boss';
+import { env } from '../env';
+
+export type JobHandler<T> = (data: T, job: { id: string; name: string }) => Promise<unknown>;
+
+/**
+ * pg-boss on Supabase Postgres (ADR-001). In the MVP the consumers run inside
+ * the API process (WORKER_IN_PROCESS=true, Render free has no workers).
+ * Every job carries ownerId so GET /v1/jobs/:queue/:id can check access.
+ */
+@Injectable()
+export class QueueService implements OnModuleDestroy {
+  private log = new Logger('Queue');
+  private boss = new PgBoss({ connectionString: env.DIRECT_URL, schema: 'pgboss', max: 4 });
+  private ready: Promise<void> | null = null;
+  private handlers = new Map<string, JobHandler<any>>();
+
+  start() {
+    this.ready ??= (async () => {
+      this.boss.on('error', (e) => this.log.error(e));
+      await this.boss.start();
+      this.log.log('pg-boss started');
+    })();
+    return this.ready;
+  }
+
+  /** Register a consumer. Defaults: 3 retries with backoff, 15 min expiry (docs/build/backend/M0). */
+  async register<T extends object>(name: string, handler: JobHandler<T>) {
+    this.handlers.set(name, handler);
+    await this.start();
+    await this.boss.createQueue(name, { name, retryLimit: 3, retryBackoff: true, expireInSeconds: 900 } as PgBoss.Queue);
+    if (!env.WORKER_IN_PROCESS) return;
+    await this.boss.work<T>(name, { batchSize: 1, pollingIntervalSeconds: 1 }, async ([job]) => {
+      this.log.log(`${name} ${job.id} started`);
+      try {
+        return await handler(job.data, { id: job.id, name });
+      } catch (e) {
+        this.log.error(`${name} ${job.id} failed: ${(e as Error).message}`);
+        throw e;
+      }
+    });
+  }
+
+  async send<T extends object>(name: string, data: T & { ownerId: string }) {
+    await this.start();
+    const id = await this.boss.send(name, data);
+    if (!id) throw new Error(`Could not queue ${name}`);
+    return id;
+  }
+
+  async get(name: string, id: string) {
+    await this.start();
+    return this.boss.getJobById<{ ownerId?: string }>(name, id);
+  }
+
+  async onModuleDestroy() { await this.boss.stop({ graceful: false, wait: false, close: true }).catch(() => undefined); }
+}

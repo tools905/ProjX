@@ -11,22 +11,13 @@ export const NAV: Record<Role, NavItem[]> = {
     { href: '/student/results', label: 'Results', icon: 'results', milestone: 'M7', blurb: 'Grades and feedback appear here after faculty publish.' },
   ],
   faculty: [
-    { href: '/faculty', label: 'My courses', icon: 'dash', milestone: 'M1', blurb: 'Courses and sections assigned to you by the programme office.' },
-    { href: '/faculty/students', label: 'Students', icon: 'people', milestone: 'M1', blurb: 'Students in your sections, grouped by batch.' },
-    { href: '/faculty/queue', label: 'Grading queue', icon: 'queue', milestone: 'M6', blurb: 'Draft scorecards to review, red cases first.' },
-    { href: '/faculty/appeals', label: 'Appeals', icon: 'appeal', milestone: 'M7', blurb: 'Appeals returned to you for review.' },
-    { href: '/faculty/assessments', label: 'Assessments', icon: 'create', milestone: 'M2', blurb: 'Create assessments, rubrics and viva settings.' },
+    { href: '/faculty', label: 'My courses', icon: 'dash', milestone: 'M1', blurb: 'Courses assigned to you, and their course outcomes.' },
   ],
+  // Simple admin experience (decision 2 Dec 2026): Dashboard is the action hub. Later items appear as milestones land.
   programme_admin: [
-    { href: '/admin', label: 'Programme dashboard', icon: 'dash', milestone: 'M1', blurb: 'Progress of submissions, vivas and grading across courses.' },
-    { href: '/admin/rosters', label: 'Rosters', icon: 'roster', milestone: 'M1', blurb: 'Import students by CSV and fix rejected rows.' },
-    { href: '/admin/outcomes', label: 'Outcomes', icon: 'outcome', milestone: 'M1', blurb: 'Programme outcomes (POs, PSOs) and the CO-PO matrix.' },
-    { href: '/admin/templates', label: 'Rubric templates', icon: 'tpl', milestone: 'M2', blurb: 'Rubric templates faculty can reuse.' },
-    { href: '/admin/reports', label: 'Reports', icon: 'report', milestone: 'M7', blurb: 'NAAC, NBA and CO-PO attainment reports and the audit log.' },
-    { href: '/admin/grievances', label: 'Grievances', icon: 'appeal', milestone: 'M7', blurb: 'Non-grade problems raised by students.' },
-    { href: '/admin/privacy', label: 'Privacy and data', icon: 'policy', milestone: 'M7', blurb: 'Data requests, access log and retention.' },
-    { href: '/admin/students', label: 'Students', icon: 'people', milestone: 'M1', blurb: 'Every student in the programme.' },
-    { href: '/admin/settings', label: 'Settings', icon: 'gear', milestone: 'M1', blurb: 'Term setup, policies, people and roles.' },
+    { href: '/admin', label: 'Dashboard', icon: 'dash', milestone: 'M1', blurb: 'What needs your attention, and progress across courses.' },
+    { href: '/admin/students', label: 'Students', icon: 'people', milestone: 'M1', blurb: 'Rosters by section, and importing students or staff.' },
+    { href: '/admin/settings', label: 'Settings', icon: 'gear', milestone: 'M1', blurb: 'Term and courses, people, policies, outcomes and rubric templates.' },
   ],
 };
 
