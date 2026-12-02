@@ -5,10 +5,10 @@ import type { AuthUser } from '../auth/request-context';
 import { DB, type Db } from '../common/db';
 import { ApiException, forbidden } from '../common/errors';
 
-export const full = { course: { include: { term: { include: { programme: true } }, staff: true } }, sections: { include: { section: true } }, criteria: { orderBy: { position: 'asc' } }, exclusions: true } satisfies Prisma.AssessmentInclude;
+export const full = { course: { include: { term: { include: { programme: true } }, staff: true } }, sections: { include: { section: true } }, criteria: { orderBy: { position: 'asc' } }, exclusions: true, deliverables: { where: { removedAt: null }, orderBy: { position: 'asc' } } } satisfies Prisma.AssessmentInclude;
 export type FullAssessment = Prisma.AssessmentGetPayload<{ include: typeof full }>;
 
-export interface Issue { step: 1 | 2 | 3; message: string }
+export interface Issue { step: 1 | 2 | 3 | 4; message: string }
 
 @Injectable()
 export class AssessmentsService {
@@ -41,6 +41,7 @@ export class AssessmentsService {
       const end = new Date(term.endsOn); end.setUTCHours(23, 59, 59, 999);
       if (a.opensAt < term.startsOn || a.dueAt > end) out.push({ step: 1, message: `Dates must fall inside the term (${term.startsOn.toISOString().slice(0, 10)} to ${term.endsOn.toISOString().slice(0, 10)}).` });
     }
+    if (!a.deliverables.length) out.push({ step: 1, message: 'Add at least one thing for students to submit.' });
     if (a.mode === 'team') {
       if (!a.teamMin || !a.teamMax) out.push({ step: 1, message: 'Set the team size.' });
       if (!a.teamLockAt) out.push({ step: 1, message: 'Set the team lock date.' });
@@ -51,12 +52,16 @@ export class AssessmentsService {
       const total = a.criteria.reduce((s, c) => s + c.marks, 0);
       if (Math.abs(total - 10) > 1e-9) out.push({ step: 2, message: `Rubric marks add up to ${total}. They must total 10.` });
       const cos = new Map((await this.db.courseOutcome.findMany({ where: { courseId: a.courseId } })).map((c) => [c.id, c]));
-      for (const c of a.criteria) {
+      // Pilot (2 Dec 2026): course outcomes are optional. Required only when the course has approved outcomes.
+      const useCos = [...cos.values()].some((c) => c.status === 'approved');
+      for (const c of useCos ? a.criteria : []) {
         const co = c.courseOutcomeId ? cos.get(c.courseOutcomeId) : null;
         if (!co) out.push({ step: 2, message: `“${c.name}” needs a course outcome.` });
         else if (co.status !== 'approved') out.push({ step: 2, message: `${co.code} is waiting for the programme admin to approve it.` });
       }
     }
+    const u = (a.understanding ?? {}) as { summary?: string };
+    if ((u.summary ?? '').trim().length < 30) out.push({ step: 3, message: 'Describe the project in a few sentences under “How you’ll judge it”. The AI marks against this.' });
     return out;
   }
 }

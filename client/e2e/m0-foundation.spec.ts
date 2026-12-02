@@ -16,7 +16,7 @@ test('signed-out users are sent to login', async ({ page }) => {
 for (const [who, home, nav] of [
   ['vikram.nair', '/admin', 'Dashboard'],
   ['divya.menon', '/faculty', 'My courses'],
-  ['rohan.mehta', '/student', 'My assessments'],
+  ['rohan.mehta', '/student', 'Live projects'],
 ] as const) {
   test(`${who} signs in and lands on ${home}`, async ({ browser }) => {
     const page = await pageAs(browser, who);
@@ -59,12 +59,10 @@ test('API refuses a role the user does not hold (403 FORBIDDEN)', async ({ brows
   expect(status).toEqual([403, 'FORBIDDEN']);
 });
 
-test('theme toggle persists, and phone width shows the bottom nav', async ({ browser }) => {
+test('the app is dark only, and phone width shows the bottom nav', async ({ browser }) => {
   const page = await loggedIn(browser, 'divya.menon');
-  await page.getByRole('button', { name: 'Switch to dark mode' }).click();
-  await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-px', 'dark');
-  await page.getByRole('button', { name: 'Switch to light mode' }).click();
+  await expect(page.getByRole('button', { name: /Switch to (dark|light) mode/ })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 800 });
   const side = page.locator('aside.side');
   await expect(side).toHaveCSS('height', '64px');

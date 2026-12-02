@@ -5,3 +5,5 @@ export * from './me';
 export * from './policy';
 export * from './setup';
 export * from './assessment';
+export * from './submission';
+export * from './pilot';

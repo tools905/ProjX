@@ -1,7 +1,9 @@
 'use client';
 import Link from 'next/link';
+import { useState } from 'react';
+import { BatchUpload } from '@/components/batch-upload';
 import { RoleGate } from '@/components/role-gate';
-import { ErrorCard, Loading } from '@/components/ui';
+import { ErrorCard, Loading, useToast } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 
 interface C { id: string; code: string; name: string; programme: string; term: string; isOwner: boolean; sections: { name: string; students: number }[]; students: number; cos: { total: number; approved: number; pending: number }; assessments: { draft: number; published: number }; toGrade: number }
@@ -11,9 +13,13 @@ export default function FacultyHome() { return <RoleGate role="faculty"><Courses
 
 function Courses() {
   const { data, error, loading, reload } = useApi<{ items: C[] }>('/v1/faculty/courses');
+  const [batch, setBatch] = useState(false);
+  const toast = useToast();
   return (
     <main className="wrap">
-      <div className="head"><div><h1>My courses</h1><p className="sub">Courses the programme office assigned to you this term.</p></div></div>
+      <div className="head"><div><h1>My courses</h1><p className="sub">Your live courses and batches.</p></div>
+        <div className="acts"><button className="btn" disabled={!data?.items.length} onClick={() => setBatch(true)}>+ Add a batch</button><Link className="btn p" href="/faculty/assessments">Assessments</Link></div></div>
+      {batch && data && <BatchUpload courses={data.items} onClose={() => setBatch(false)} onDone={(n) => { setBatch(false); toast(`${n} students added and emailed`); reload(); }} />}
       {loading && !data && <Loading />}
       {error && <ErrorCard error={error} retry={reload} />}
       {data && !data.items.length && <div className="card" data-testid="no-courses"><b>No courses yet</b><p className="sub">Your programme office has not assigned you a course this term.</p></div>}

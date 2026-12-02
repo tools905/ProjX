@@ -2,7 +2,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { OutboxMail } from '@projx/shared';
 import { Icon, Logo } from '@/components/icons';
-import { ThemeToggle } from '@/components/theme';
 import { API_URL } from '@/lib/api';
 
 /** Dev mailbox: every email ProjX "sends" in the MVP lands here (decision 2 Dec 2026). */
@@ -28,7 +27,7 @@ export default function Outlook() {
     <div style={{ minHeight: '100vh' }}>
       <div className="bar60">
         <div className="logo" style={{ color: 'var(--ink)' }}><Logo />ProjX <span className="pill n">Dev mailbox</span></div>
-        <div className="tr"><span className="ms" style={{ fontSize: 13, color: 'var(--ink3)' }}>Refreshes every 3 s · not shown in production</span><ThemeToggle /></div>
+        <div className="tr"><span className="ms" style={{ fontSize: 13, color: 'var(--ink3)' }}>Refreshes every 3 s · not shown in production</span></div>
       </div>
       <main className="wrap">
         <div className="head"><div><h1>Outlook</h1><p className="sub">Every email ProjX would send. Use it to grab sign-in codes while testing.</p></div>

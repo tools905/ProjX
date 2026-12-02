@@ -17,11 +17,23 @@ export class StudentAssessmentsController {
     return { status: { in: ['published', 'closed'] as ('published' | 'closed')[] }, sections: { some: { section: { enrolments: { some: { userId: u.id, status: 'active' as const } } } } } };
   }
 
+  /** Where the student stands and the one thing to do next (journey: brief → team → submit → checks → viva → graded). */
+  private async progress(u: AuthUser, a: { id: string; mode: string; teamsLocked: boolean }) {
+    const team = a.mode === 'team' ? await this.db.team.findFirst({ where: { assessmentId: a.id, members: { some: { userId: u.id } } }, select: { id: true, name: true } }) : null;
+    const invites = a.mode === 'team' && !team ? await this.db.teamInvite.count({ where: { inviteeId: u.id, status: 'pending', team: { assessmentId: a.id } } }) : 0;
+    const sub = await this.db.submission.findUnique({ where: { assessmentId_ownerKey: { assessmentId: a.id, ownerKey: team?.id ?? u.id } }, include: { versions: { orderBy: { number: 'desc' }, take: 1 }, _count: { select: { files: true } } } });
+    const v = sub?.versions[0];
+    const status = v ? 'submitted' as const : sub && (sub._count.files || Object.keys(sub.answers as object).length) ? 'in_progress' as const : 'not_started' as const;
+    const next = a.mode === 'team' && !team ? (invites ? 'You have a team invite' : a.teamsLocked ? 'Waiting for faculty to place you on a team' : 'Form or join a team')
+      : sub?.needsUpdate ? 'Update needed' : sub?.processing === 'failed' ? 'Upload again' : v ? (sub!.status === 'draft' ? 'Replacing: submit again' : 'Submitted') : 'Submit your work';
+    return { status, next, team: team?.name ?? null, receipt: v?.receiptCode ?? null, late: v?.late ?? false, step: !v ? (a.mode === 'team' && !team ? 0 : 1) : 2 };
+  }
+
   @Get()
   @Can('grade.viewOwn')
   async list(@CurrentUser() u: AuthUser) {
     const rows = await this.db.assessment.findMany({ where: this.where(u), include: { course: { select: { code: true, name: true } } }, orderBy: { dueAt: 'asc' } });
-    return { items: rows.map((a) => ({ id: a.id, title: a.title, course: `${a.course.code} ${a.course.name}`, mode: a.mode, opensAt: iso(a.opensAt), dueAt: iso(a.dueAt), status: 'not_started' as const })) };
+    return { items: await Promise.all(rows.map(async (a) => ({ id: a.id, title: a.title, course: `${a.course.code} ${a.course.name}`, mode: a.mode, opensAt: iso(a.opensAt), dueAt: iso(a.dueAt), ...(await this.progress(u, a)) }))) };
   }
 
   @Get(':id')
@@ -29,7 +41,7 @@ export class StudentAssessmentsController {
   async brief(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     const a = await this.db.assessment.findFirst({
       where: { id, ...this.where(u) },
-      include: { course: { include: { staff: { where: { isOwner: true }, include: { user: { select: { name: true } } } } } }, criteria: { orderBy: { position: 'asc' }, include: { courseOutcome: true } } },
+      include: { course: { include: { staff: { where: { isOwner: true }, include: { user: { select: { name: true } } } } } }, criteria: { orderBy: { position: 'asc' }, include: { courseOutcome: true } }, deliverables: { where: { removedAt: null }, orderBy: { position: 'asc' } } },
     });
     if (!a) throw new ApiException('NOT_FOUND', 'This assessment is not available to you.', HttpStatus.NOT_FOUND);
     const viva = this.svc.viva(a) as VivaConfig;
@@ -44,7 +56,8 @@ export class StudentAssessmentsController {
         lengthMin: viva.lengthMin, questions: viva.questions, focus: viva.focus.map((f) => VIVA_FOCUS_LABEL[f]), requireCamera: viva.requireCamera,
         ownPartPct: a.mode === 'team' ? TEAM_OWN_PART_PCT : null,
       },
-      status: 'not_started' as const,
+      submit: a.deliverables.map((d) => ({ kind: d.kind, label: d.label, help: d.help, required: d.required })),
+      progress: await this.progress(u, a),
     };
   }
 }

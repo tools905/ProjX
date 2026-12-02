@@ -3,7 +3,6 @@ import { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ROLE_HOME, type Me } from '@projx/shared';
 import { Icon, Logo } from '@/components/icons';
-import { ThemeToggle } from '@/components/theme';
 import { api, ApiFailure } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
 
@@ -82,7 +81,6 @@ function LoginForm() {
           </form>
         </>
       )}
-      <div style={{ marginTop: 28, display: 'flex', justifyContent: 'flex-end' }}><ThemeToggle /></div>
     </div>
   );
 }

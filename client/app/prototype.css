@@ -232,7 +232,8 @@ tr[class*="lb-"] td:first-child,tr[class*="lt-"] td:first-child{box-shadow:inset
 .seg{display:inline-flex;background:var(--s2);border-radius:8px;padding:3px}.seg button{border:0;background:none;padding:6px 12px;border-radius:6px;font-size:13px;font-weight:600;color:var(--ink3)}.seg button.on{background:var(--card);color:var(--ink);box-shadow:var(--sh)}
 .doc{background:var(--s2);border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;font-size:13px;line-height:1.6;color:var(--ink2);max-height:420px;overflow:auto}.doc h3{margin:0;font-size:15px;color:var(--ink)}.doc p{margin:0}.doc .hl{background:var(--gTint);border-left:3px solid var(--g);padding:6px 10px;color:var(--ink);border-radius:4px}
 .hint2{background:var(--s2);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:2px;font-size:14px}.hint2 span{font-size:13px;color:var(--ink3)}
-.tog{display:inline-flex;align-items:center;gap:10px;font-weight:600;font-size:14px;cursor:pointer}.tog input{position:absolute;opacity:0}.tog span{width:40px;height:22px;border-radius:999px;background:var(--s3);position:relative;transition:background .15s}.tog span::after{content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}.tog input:checked+span{background:var(--gBtn)}.tog input:checked+span::after{left:21px}.tog input:focus-visible+span{outline:2px solid var(--g);outline-offset:2px}
+.tog{display:inline-flex;align-items:center;gap:10px;font-weight:600;font-size:14px;cursor:pointer;position:relative}.tog input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;z-index:1}
+.tog span{flex:none}.tog span{width:40px;height:22px;border-radius:999px;background:var(--s3);position:relative;transition:background .15s}.tog span::after{content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}.tog input:checked+span{background:var(--gBtn)}.tog input:checked+span::after{left:21px}.tog input:focus-visible+span{outline:2px solid var(--g);outline-offset:2px}
 .fairnote{display:flex;gap:10px;align-items:flex-start;background:var(--gTint);border:1px solid var(--gEdge);border-radius:8px;padding:10px 14px;font-size:13px;color:var(--ink2)}.fairnote svg{color:var(--g);flex:none;margin-top:1px}
 .fairnote.b{background:var(--bTint);border-color:transparent}.fairnote.b svg{color:var(--b)}
 .tr-en{font-size:14px;color:var(--ink3);margin-top:4px;font-style:italic}
@@ -280,3 +281,10 @@ tr[class*="lb-"] td:first-child,tr[class*="lt-"] td:first-child{box-shadow:inset
 @media(max-width:760px){.app{flex-direction:column}.side{position:fixed;bottom:0;top:auto;left:0;right:0;width:auto;height:64px;padding:6px;flex-direction:row;z-index:30;border-right:0;border-top:1px solid var(--sideLine)}.side .logo,.side .org,.side .me{display:none}.nav{flex-direction:row;flex:1;justify-content:space-around}.nav a{flex-direction:column;gap:2px;font-size:11px;padding:6px 8px}.main{padding-bottom:64px;margin-left:0}.bar60 .hide{display:none}}
 @media(max-width:600px){.g2,.tiles{grid-template-columns:minmax(0,1fr)}.wrap{padding:20px 14px 48px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* M3: compact journey strip used on student cards and the brief */
+.journey{display:flex;gap:6px;list-style:none;margin:0;padding:0;flex-wrap:wrap}
+.journey li{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);color:var(--ink2)}
+.journey li.d{background:var(--s3);color:inherit}
+.journey li.d::before{content:"✓ "}
+.journey li.c{border-color:currentColor;font-weight:600;color:inherit}

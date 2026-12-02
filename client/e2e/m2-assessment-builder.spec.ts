@@ -47,7 +47,7 @@ test('faculty creates a draft; leaving and coming back keeps it', async () => {
 });
 
 test('rubric from a template; publish is blocked until marks total 10', async () => {
-  await fac.getByRole('button', { name: 'Next: Rubric and outcomes' }).click();
+  await fac.getByRole('button', { name: 'Next: Rubric' }).click();
   await fac.getByLabel('Start from a rubric template').selectOption({ label: 'Capstone project (6 criteria)' });
   await expect(fac.getByTestId('criterion')).toHaveCount(6);
   await fac.getByLabel('Marks').first().fill('3'); // 2 → 3, total 11
@@ -55,13 +55,16 @@ test('rubric from a template; publish is blocked until marks total 10', async ()
   await fac.getByRole('button', { name: 'Save rubric' }).click();
   await expect(fac.getByRole('status').filter({ hasText: 'Rubric saved' })).toBeVisible();
 
-  await fac.getByRole('button', { name: 'Next: Viva and publish' }).click();
+  await fac.getByRole('button', { name: 'Next: How you’ll judge it' }).click();
+  await fac.getByLabel('In your words, what is this project about? *').fill('Students build a working prototype for a real campus problem and explain their design choices.');
+  await expect(fac.getByTestId('judge-state')).toHaveText('Saved');
+  await fac.getByRole('button', { name: 'Next: Publish' }).click();
   await expect(fac.getByTestId('checklist')).toContainText('Rubric marks add up to 11. They must total 10.');
   await fac.getByRole('button', { name: 'Publish assessment' }).click();
   await fac.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
   await expect(fac.getByTestId('checklist')).toContainText('must total 10');
 
-  await fac.getByRole('button', { name: '2. Rubric and outcomes' }).click();
+  await fac.getByRole('button', { name: '2. Rubric' }).click();
   await fac.getByLabel('Marks').first().fill('2');
   await expect(fac.getByTestId('rubric-total')).toContainText('10');
   await fac.getByRole('button', { name: 'Save rubric' }).click();
@@ -69,7 +72,7 @@ test('rubric from a template; publish is blocked until marks total 10', async ()
 });
 
 test('viva settings and publish; Sec A students are emailed', async () => {
-  await fac.getByRole('button', { name: '3. Viva and publish' }).click();
+  await fac.getByRole('button', { name: '4. Publish' }).click();
   await fac.getByLabel('Viva length').selectOption('6');
   await fac.getByRole('button', { name: 'Sources used' }).click();
   await expect(fac.getByRole('button', { name: 'Sources used' })).toHaveAttribute('aria-pressed', 'true');
@@ -93,13 +96,13 @@ test('Sec A student sees it with the rubric; a Sec B student does not', async ({
   await expect(diya.getByText('6 min, 6 questions')).toBeVisible();
 
   const vikram = await loggedIn(browser, 'vikram.singh', '/student');
-  await expect(vikram.getByRole('heading', { name: 'My assessments' })).toBeVisible();
+  await expect(vikram.getByRole('heading', { name: 'Live projects' })).toBeVisible();
   await expect(vikram.getByTestId('assessment-card').filter({ hasText: TITLE })).toHaveCount(0);
 });
 
 test('after publishing, a rubric change needs a reason and is recorded', async () => {
   await fac.goto(assessmentUrl);
-  await fac.getByRole('button', { name: '2. Rubric and outcomes' }).click();
+  await fac.getByRole('button', { name: '2. Rubric' }).click();
   await expect(fac.getByText(/Students can already see this rubric/)).toBeVisible();
   await fac.getByLabel('Marks').nth(0).fill('1.5');
   await fac.getByLabel('Marks').nth(1).fill('2.5');

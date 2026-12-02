@@ -42,6 +42,12 @@ export class QueueService implements OnModuleDestroy {
     });
   }
 
+  /** Cron schedule (pg-boss keeps one schedule per queue name, so calling this on every boot is safe). */
+  async schedule(name: string, cron: string) {
+    await this.start();
+    await this.boss.schedule(name, cron, { ownerId: 'system' }, { tz: 'Asia/Kolkata' });
+  }
+
   async send<T extends object>(name: string, data: T & { ownerId: string }) {
     await this.start();
     const id = await this.boss.send(name, data);

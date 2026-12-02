@@ -1,0 +1,82 @@
+import JSZip from 'jszip';
+import mammoth from 'mammoth';
+import pdf from 'pdf-parse';
+import * as XLSX from 'xlsx';
+import { env } from '../env';
+
+const CODE = /\.(py|js|ts|tsx|jsx|java|c|cpp|h|cs|go|rb|kt|swift|sql|md|txt|json|html|css|ipynb|yaml|yml)$/i;
+const MAX_FILE_CHARS = 40_000;
+const xmlText = (x: string) => x.replace(/<a:p>/g, '\n').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/[ \t]+/g, ' ').trim();
+const clip = (s: string) => (s.length > MAX_FILE_CHARS ? `${s.slice(0, MAX_FILE_CHARS)}\n[…truncated]` : s);
+
+/** Plain text from one uploaded file. Unknown or binary formats give ''. */
+export async function fileText(name: string, buf: Buffer): Promise<string> {
+  const ext = name.toLowerCase().split('.').pop() ?? '';
+  try {
+    if (ext === 'pdf') return clip((await pdf(buf)).text);
+    if (ext === 'docx') return clip((await mammoth.extractRawText({ buffer: buf })).value);
+    if (ext === 'pptx') {
+      const zip = await JSZip.loadAsync(buf);
+      const slides = Object.keys(zip.files).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f)).sort((a, b) => Number(a.match(/\d+/)![0]) - Number(b.match(/\d+/)![0]));
+      const out: string[] = [];
+      for (const [i, f] of slides.entries()) out.push(`Slide ${i + 1}: ${xmlText(await zip.file(f)!.async('string'))}`);
+      return clip(out.join('\n'));
+    }
+    if (ext === 'xlsx') {
+      const wb = XLSX.read(buf, { type: 'buffer' });
+      return clip(wb.SheetNames.map((n) => `Sheet ${n}\n${XLSX.utils.sheet_to_csv(wb.Sheets[n]!)}`).join('\n'));
+    }
+    if (ext === 'zip') {
+      const zip = await JSZip.loadAsync(buf);
+      const out: string[] = [];
+      let total = 0;
+      for (const f of Object.values(zip.files)) {
+        if (f.dir || !CODE.test(f.name) || /node_modules|\.git\//.test(f.name) || total > MAX_FILE_CHARS * 2) continue;
+        const t = await f.async('string');
+        total += t.length;
+        out.push(`--- ${f.name}\n${t.slice(0, 8000)}`);
+      }
+      return clip(out.join('\n'));
+    }
+    if (CODE.test(name)) return clip(buf.toString('utf8'));
+  } catch { /* unreadable file: the AI simply gets no text from it */ }
+  return '';
+}
+
+async function gh(path: string) {
+  const headers: Record<string, string> = { Accept: 'application/vnd.github+json', 'User-Agent': 'projx' };
+  if (env.GITHUB_TOKEN) headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
+  const r = await fetch(`https://api.github.com${path}`, { headers, signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error(`GitHub ${r.status}`);
+  return r.json();
+}
+
+/** README and up to 12 main code files at the pinned commit. */
+export async function repoText(fullName: string, commit: string): Promise<string> {
+  try {
+    const tree = (await gh(`/repos/${fullName}/git/trees/${commit}?recursive=1`)) as { tree: { path: string; type: string; size?: number }[] };
+    const files = tree.tree.filter((t) => t.type === 'blob' && CODE.test(t.path) && (t.size ?? 0) < 60_000 && !/node_modules|dist\/|build\/|vendor\/|\.min\./.test(t.path));
+    const readme = files.filter((f) => /(^|\/)readme\.md$/i.test(f.path));
+    const code = files.filter((f) => !readme.includes(f)).sort((a, b) => (b.size ?? 0) - (a.size ?? 0)).slice(0, 12);
+    const out: string[] = [];
+    for (const f of [...readme, ...code]) {
+      const r = await fetch(`https://raw.githubusercontent.com/${fullName}/${commit}/${f.path}`, { signal: AbortSignal.timeout(15000) });
+      if (r.ok) out.push(`--- ${f.path}\n${(await r.text()).slice(0, 8000)}`);
+    }
+    return clip(out.join('\n'));
+  } catch { return ''; }
+}
+
+/** Commits per author up to the pinned commit (last 100). Keys are author email and login. */
+export async function gitContribution(fullName: string, commit: string): Promise<Record<string, { name: string; email: string | null; login: string | null; commits: number }> | null> {
+  try {
+    const list = (await gh(`/repos/${fullName}/commits?sha=${commit}&per_page=100`)) as { commit: { author: { name: string; email: string } }; author: { login: string } | null }[];
+    const out: Record<string, { name: string; email: string | null; login: string | null; commits: number }> = {};
+    for (const c of list) {
+      const key = (c.commit.author.email || c.author?.login || c.commit.author.name).toLowerCase();
+      out[key] ??= { name: c.commit.author.name, email: c.commit.author.email || null, login: c.author?.login ?? null, commits: 0 };
+      out[key].commits++;
+    }
+    return out;
+  } catch { return null; }
+}

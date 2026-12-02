@@ -6,7 +6,6 @@ import { ROLE_LABEL, type Role } from '@projx/shared';
 import { NAV } from '@/lib/nav';
 import { Icon, Logo } from './icons';
 import { useMe } from './me-provider';
-import { ThemeToggle } from './theme';
 
 const initials = (n: string) => n.replace(/^(Dr|Prof)\.\s+/, '').split(/\s+/).map((p) => p[0]).filter(Boolean).slice(0, 2).join('').toUpperCase();
 
@@ -52,7 +51,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </select>
               </label>
             ) : <span className="pill n" data-testid="role-label">{sub}</span>}
-            <ThemeToggle />
             <span className="popwrap">
               <button className="ib" aria-label="Notifications" aria-expanded={menu === 'bell'} onClick={() => setMenu(menu === 'bell' ? null : 'bell')}><Icon n="bell" /></button>
               {menu === 'bell' && <div className="menu wide" role="dialog" aria-label="Notifications" style={{ right: 16, top: 56 }}>

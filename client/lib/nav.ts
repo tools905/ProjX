@@ -4,11 +4,10 @@ export interface NavItem { href: string; label: string; icon: string; milestone:
 
 /** Navigation per role, copied from the prototype's NAV. `milestone` = when the page gets real content. */
 export const NAV: Record<Role, NavItem[]> = {
+  // Pilot (2 Dec 2026): two student views only.
   student: [
-    { href: '/student', label: 'My assessments', icon: 'tasks', milestone: 'M2', blurb: 'Your open assessments, deadlines and what to do next.' },
-    { href: '/student/overview', label: 'Overview', icon: 'home', milestone: 'M3', blurb: 'Your term at a glance: submissions, vivas and grades.' },
-    { href: '/student/viva', label: 'Viva', icon: 'viva', milestone: 'M5', blurb: 'Take your AI viva once your submission is checked.' },
-    { href: '/student/results', label: 'Results', icon: 'results', milestone: 'M7', blurb: 'Grades and feedback appear here after faculty publish.' },
+    { href: '/student', label: 'Live projects', icon: 'tasks', milestone: 'M3', blurb: 'Your projects: team, what to submit, and your receipt.' },
+    { href: '/student/grades', label: 'Grades', icon: 'results', milestone: 'P', blurb: 'Your results with the reason for each mark.' },
   ],
   faculty: [
     { href: '/faculty', label: 'My courses', icon: 'dash', milestone: 'M1', blurb: 'Courses assigned to you, and their course outcomes.' },

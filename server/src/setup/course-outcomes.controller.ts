@@ -17,7 +17,9 @@ export class CourseOutcomesController {
     const { course, isAdmin } = await this.scope.course(u, id);
     const programme = course.term.programme;
     const pos = await this.db.outcome.findMany({ where: { programmeId: programme.id, version: programme.outcomeVersion }, orderBy: { position: 'asc' } });
-    const cos = await this.db.courseOutcome.findMany({ where: { courseId: id }, orderBy: { position: 'asc' }, include: { poLinks: true } });
+    const cos = await this.db.courseOutcome.findMany({ where: { courseId: id }, orderBy: { position: 'asc' }, include: { poLinks: { include: { outcome: { select: { code: true } } } } } });
+    // Links made under an older outcome version are shown against the current version's outcome with the same code.
+    const current = new Map(pos.map((p) => [p.code, p.id]));
     const names = new Map((await this.db.user.findMany({ where: { id: { in: cos.flatMap((c) => [c.proposedBy, c.approvedBy]).filter(Boolean) as string[] } } })).map((x) => [x.id, x.name]));
     const pending = cos.filter((c) => c.status === 'proposed');
     return {
@@ -26,7 +28,7 @@ export class CourseOutcomesController {
       cos: cos.map((c) => ({
         id: c.id, code: c.code, statement: c.statement, bloomLevel: c.bloomLevel, status: c.status,
         proposedBy: names.get(c.proposedBy ?? '') ?? null, approvedBy: names.get(c.approvedBy ?? '') ?? null, approvedAt: c.approvedAt,
-        links: Object.fromEntries(c.poLinks.map((l) => [l.outcomeId, l.strength])),
+        links: Object.fromEntries(c.poLinks.map((l) => [current.get(l.outcome.code), l.strength] as const).filter(([k]) => !!k)),
       })),
       canApprove: isAdmin && pending.length > 0 && pending.every((c) => c.proposedBy !== u.id),
       ownProposal: isAdmin && pending.some((c) => c.proposedBy === u.id),

@@ -45,3 +45,18 @@ Scope: web + server. Mobile comes later as one pass. Features: F-TEAM-01/02, F-S
 | 3.10 | Tracker + nudges | KPIs, nudge (cooldown), bulk nudge, toggle, 48 h + failed jobs | `/faculty/assessments/[id]/tracker`; student My assessments progress steps | Toggle off → no auto nudge; manual nudge logged with time |
 
 Every mutation goes through Zod validation and a role/scope guard, and is audited. Students never see integrity results or scores (BR-02). Done when all checks pass plus the M0–M2 suites, and `pnpm lint typecheck test` is green.
+
+## As built (2 Dec 2026)
+
+Differences from the plan above, and why:
+
+| Plan | Built | Why |
+|---|---|---|
+| Resumable (TUS) upload | Direct browser upload to a one-time **signed upload URL** with a progress bar; 50 MB cap | Supabase signed URLs give private, direct uploads without a new client library. TUS can be added later if large files over weak networks fail |
+| `scan-file` pg-boss job | The file check (magic bytes vs extension) + SHA-256 runs **when the upload finishes**, so a bad file is rejected on the spot. The `submission.process` job re-reads every file after submit and checks its fingerprint | Students learn immediately that a file is wrong, not after submitting |
+| Teams page + Tracker page | **One "Students" page per assessment** with two tabs: Submissions and Teams (team work only) | Fewer pages (simple-UX rule) |
+| Faculty "reopen" a submission | Not needed: students can **Replace submission** until the hard cutoff; the last receipt stays active until they submit again | Same outcome, fewer controls |
+| Faculty remove/place members | Faculty can place students without a team and remove members **after lock**, before the team submits | BR-09 |
+| 48 h nudge, auto-lock | One `assessments.sweep` job every minute (pg-boss schedule), idempotent | One scheduler, safe to re-run |
+
+Also: any change to a team's submission (file, answer, part) clears everyone's own-work tick, so each member confirms the final version. A student can't leave a team after it has submitted. `GITHUB_TOKEN` is optional (60 checks an hour without it).

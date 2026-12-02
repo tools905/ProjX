@@ -15,5 +15,14 @@ const schema = z.object({
   API_PORT: z.coerce.number().default(4000),
   WEB_ORIGIN: z.string().default('http://localhost:3000'),
   DEV_OUTBOX_ENABLED: z.string().default('false').transform((v) => v === 'true'),
+  /** Optional. Raises GitHub's API limit for repo link checks (60/h without it). Read-only, public repos. */
+  GITHUB_TOKEN: z.string().optional(),
+  /** Gemini. Free key = seeded demo data only (CLAUDE.md #6). Without it the AI runs in offline mode (deterministic stand-in). */
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL_A: z.string().default('gemini-2.5-flash'),
+  GEMINI_MODEL_B: z.string().default('gemini-2.5-pro'),
+  /** Free-tier friendly: at most N calls at once, at least this many ms between call starts. */
+  AI_CONCURRENCY: z.coerce.number().default(2),
+  AI_MIN_GAP_MS: z.coerce.number().default(4500),
 });
 export const env = schema.parse(process.env);

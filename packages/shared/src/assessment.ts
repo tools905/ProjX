@@ -33,6 +33,8 @@ export const assessmentBasicsSchema = z.object({
   brief: z.string().max(5000),
   weightPct: z.number().int().min(1).max(100).nullable(),
   sectionIds: z.array(z.string().uuid()),
+  crossSectionTeams: z.boolean(),
+  autoNudges: z.boolean(),
 }).partial().refine((v) => !v.teamMin || !v.teamMax || v.teamMin <= v.teamMax, { message: 'Smallest team size must not exceed the largest.', path: ['teamMin'] });
 export type AssessmentBasics = z.infer<typeof assessmentBasicsSchema>;
 
@@ -50,4 +52,4 @@ export const rubricPutSchema = z.object({
 });
 export type RubricCriterionInput = z.infer<typeof rubricCriterionSchema>;
 
-export const STUDENT_STATUS_LABEL = { not_started: 'Not started', submitted: 'Submitted', viva_ready: 'Viva ready', viva_done: 'Viva done', graded: 'Graded' } as const;
+export const STUDENT_STATUS_LABEL = { not_started: 'Not started', in_progress: 'In progress', submitted: 'Submitted', viva_ready: 'Viva ready', viva_done: 'Viva done', graded: 'Graded' } as const;

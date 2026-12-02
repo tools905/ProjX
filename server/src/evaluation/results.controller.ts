@@ -1,0 +1,220 @@
+import { Body, Controller, Get, HttpStatus, Inject, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { z } from 'zod';
+import { AiService } from '../ai/ai.service';
+import { Can, CurrentUser } from '../auth/decorators';
+import type { AuthUser } from '../auth/request-context';
+import { DB, type Db } from '../common/db';
+import { EmailService } from '../common/email.service';
+import { ApiException, forbidden } from '../common/errors';
+import { parse } from '../common/zod';
+import { env } from '../env';
+import { first, iso, WorkService } from '../submissions/work.service';
+import { EvaluationService } from './evaluation.service';
+import { TruthService } from './truth.service';
+
+/** Faculty: run the AI evaluation, see the ranked batch with reasons, adjust, publish, rule on grievances. */
+@Controller('v1')
+export class ResultsController {
+  constructor(@Inject(DB) private db: Db, @Inject(WorkService) private work: WorkService, @Inject(EvaluationService) private evals: EvaluationService,
+    @Inject(TruthService) private truth: TruthService, @Inject(EmailService) private email: EmailService, @Inject(AiService) private ai: AiService) {}
+
+  @Post('assessments/:id/evaluate')
+  @Can('grade.edit')
+  async evaluate(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    const a = await this.work.forFaculty(u, id);
+    if (a.status === 'draft') throw new ApiException('CONFLICT', 'Publish the assessment first.', HttpStatus.CONFLICT);
+    return this.evals.start(id, u.id);
+  }
+
+  /** Display names per submission: team name, or the student's name. */
+  private async owners(assessmentId: string) {
+    const subs = await this.db.submission.findMany({ where: { assessmentId } });
+    const teams = new Map((await this.db.team.findMany({ where: { assessmentId }, include: { members: { include: { user: true } } } })).map((t) => [t.id, t]));
+    const users = new Map((await this.db.user.findMany({ where: { id: { in: subs.map((s) => s.userId).filter((x): x is string => !!x) } } })).map((x) => [x.id, x]));
+    return new Map(subs.map((s) => {
+      const t = s.teamId ? teams.get(s.teamId) : null;
+      const one = s.userId ? users.get(s.userId) : null;
+      return [s.id, { name: t?.name ?? one?.name ?? 'Unknown', members: t ? t.members.map((m) => m.user.name) : one ? [one.name] : [], roll: one?.rollNo ?? null }];
+    }));
+  }
+
+  @Get('assessments/:id/results')
+  @Can('grade.edit')
+  async results(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    const a = await this.work.forFaculty(u, id);
+    const [evals, submitted, owners, t, grievances] = await Promise.all([
+      this.db.evaluation.findMany({ where: { assessmentId: id, current: true }, include: { scores: { orderBy: { position: 'asc' } }, grievances: { where: { state: 'open' } } } }),
+      this.db.submission.count({ where: { assessmentId: id, versions: { some: {} } } }),
+      this.owners(id),
+      this.db.sourceOfTruth.findFirst({ where: { assessmentId: id }, orderBy: { version: 'desc' } }),
+      this.db.grievance.findMany({ where: { evaluation: { assessmentId: id } }, include: { score: true, evaluation: true }, orderBy: { createdAt: 'desc' } }),
+    ]);
+    const done = evals.filter((e) => e.state === 'done').sort((x, y) => (y.final ?? 0) - (x.final ?? 0));
+    const people = new Map((await this.db.user.findMany({ where: { id: { in: grievances.map((g) => g.raisedBy) } } })).map((x) => [x.id, x.name]));
+    return {
+      id: a.id, title: a.title, mode: a.mode, course: `${a.course.code} ${a.course.name}`, publishedAt: iso(a.resultsPublishedAt), truthVersion: t?.version ?? null,
+      ai: this.ai.offline ? 'offline' : 'gemini', threshold: a.similarityThreshold, penalty: a.similarityPenaltyPct,
+      progress: { submitted, queued: evals.filter((e) => e.state === 'queued' || e.state === 'running').length, done: done.length, failed: evals.filter((e) => e.state === 'failed').length,
+        stale: evals.filter((e) => e.state === 'done' && t && e.truthVersion < t.version).length },
+      criteria: (t ? (t.data as { criteria: { name: string; marks: number }[] }).criteria : []).map((c) => ({ name: c.name, max: c.marks })),
+      rows: done.map((e, i) => ({
+        evaluationId: e.id, rank: i + 1, ...owners.get(e.submissionId)!, final: e.final, total: e.total, similarityPct: e.similarityPct, penaltyPct: e.penaltyPct, latePenaltyPct: e.latePenaltyPct,
+        needsReview: e.needsReview, grievances: e.grievances.length, scores: e.scores.map((s) => ({ name: s.name, score: s.adjusted ?? s.score, max: s.max, red: s.red, adjusted: s.adjusted != null })),
+      })),
+      failed: evals.filter((e) => e.state === 'failed').map((e) => ({ evaluationId: e.id, name: owners.get(e.submissionId)?.name, error: e.error })),
+      grievances: grievances.map((g) => ({ id: g.id, evaluationId: g.evaluationId, who: people.get(g.raisedBy) ?? '—', project: owners.get(g.evaluation.submissionId)?.name, criterion: g.score?.name ?? 'Overall',
+        text: g.text, state: g.state, ruling: g.ruling, createdAt: iso(g.createdAt) })),
+    };
+  }
+
+  private async evaluation(u: AuthUser, id: string) {
+    const e = await this.db.evaluation.findUnique({ where: { id }, include: { scores: { orderBy: { position: 'asc' } }, grievances: { orderBy: { createdAt: 'desc' } } } });
+    if (!e) throw new ApiException('NOT_FOUND', 'Evaluation not found.', HttpStatus.NOT_FOUND);
+    await this.work.forFaculty(u, e.assessmentId);
+    return e;
+  }
+
+  /** Drill-down: per-criterion score, reasoning, evidence; who did what; similarity matches; grievances. */
+  @Get('evaluations/:id')
+  @Can('grade.edit')
+  async detail(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    const e = await this.evaluation(u, id);
+    const owners = await this.owners(e.assessmentId);
+    const v = await this.db.submissionVersion.findUniqueOrThrow({ where: { submissionId_number: { submissionId: e.submissionId, number: e.version } } });
+    const matches = await this.db.similarityMatch.findMany({ where: { assessmentId: e.assessmentId, OR: [{ aId: e.submissionId }, { bId: e.submissionId }] }, orderBy: { pct: 'desc' } });
+    const truth = await this.truth.get(e.assessmentId, e.truthVersion);
+    const people = new Map((await this.db.user.findMany({ where: { id: { in: e.grievances.map((g) => g.raisedBy) } } })).map((x) => [x.id, x.name]));
+    return {
+      id: e.id, ...owners.get(e.submissionId)!, state: e.state, final: e.final, total: e.total, summary: e.summary, truthVersion: e.truthVersion,
+      late: v.late ? { days: v.lateDays, pct: e.latePenaltyPct } : null, similarityPct: e.similarityPct, penaltyPct: e.penaltyPct, receipt: v.receiptCode, submittedAt: iso(v.submittedAt),
+      scores: e.scores.map((s) => ({ id: s.id, name: s.name, max: s.max, score: s.score, scoreA: s.scoreA, scoreB: s.scoreB, red: s.red, reasoning: s.reasoning, evidence: s.evidence,
+        adjusted: s.adjusted, adjustReason: s.adjustReason, standard: truth.criteria.find((c) => c.id === s.criterionId)?.guide ?? {} })),
+      contributions: e.contributions,
+      similar: matches.map((m) => ({ with: owners.get(m.aId === e.submissionId ? m.bId : m.aId)?.name ?? '—', pct: m.pct, passages: (m.passages as { a: string }[]).map((p) => p.a) })),
+      grievances: e.grievances.map((g) => ({ id: g.id, scoreId: g.scoreId, who: people.get(g.raisedBy) ?? '—', text: g.text, state: g.state, ruling: g.ruling, clarification: g.clarification })),
+    };
+  }
+
+  /** Faculty adjust one criterion with a reason (audited by the interceptor, reason kept on the score). */
+  @Post('evaluations/:id/scores/:scoreId')
+  @Can('grade.edit')
+  async adjust(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('scoreId', ParseUUIDPipe) scoreId: string, @Body() body: unknown) {
+    const { score, reason } = parse(z.object({ score: z.number().min(0).nullable(), reason: z.string().trim().min(5, 'Say why you are changing this score.').max(500) }), body);
+    const e = await this.evaluation(u, id);
+    const s = e.scores.find((x) => x.id === scoreId);
+    if (!s) throw new ApiException('NOT_FOUND', 'Score not found.', HttpStatus.NOT_FOUND);
+    if (score != null && score > s.max) throw new ApiException('VALIDATION', `The most for “${s.name}” is ${s.max}.`, HttpStatus.BAD_REQUEST);
+    await this.db.criterionScore.update({ where: { id: scoreId }, data: { adjusted: score, adjustReason: reason, adjustedBy: u.id } });
+    await this.evals.recompute(id);
+    return this.detail(u, id);
+  }
+
+  /** Release every evaluated result to students (decision 2 Dec 2026: faculty publish the batch; afterwards they review grieved and red cases). */
+  @Post('assessments/:id/results/publish')
+  @Can('grade.publish')
+  async publish(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    const a = await this.work.forFaculty(u, id);
+    const evals = await this.db.evaluation.findMany({ where: { assessmentId: id, current: true, state: 'done' } });
+    if (!evals.length) throw new ApiException('CONFLICT', 'Run the AI evaluation first.', HttpStatus.CONFLICT);
+    if (await this.db.evaluation.count({ where: { assessmentId: id, current: true, state: { in: ['queued', 'running'] } } })) throw new ApiException('CONFLICT', 'Wait for the evaluation to finish.', HttpStatus.CONFLICT);
+    const first_ = !a.resultsPublishedAt;
+    await this.db.assessment.update({ where: { id }, data: { resultsPublishedAt: new Date() } });
+    if (first_) for (const e of evals) {
+      const s = await this.db.submission.findUniqueOrThrow({ where: { id: e.submissionId } });
+      for (const p of await this.work.people(s)) await this.email.send(p.email, 'results.published', `Your result: ${a.title}`, [
+        `Hello ${first(p.name)},`, `Your result for ${a.title} is ready, with the reasons for each mark.`, 'If a reason looks wrong, you can raise a grievance from the result page.',
+      ], { label: 'See my result', url: `${env.WEB_ORIGIN}/student/grades/${id}` });
+    }
+    return { published: evals.length };
+  }
+
+  /**
+   * Faculty rule on a grievance. Upheld: the ruling becomes a clarification in the source of truth (new version)
+   * and that project is evaluated again against it. This is the self-learning loop; no model is trained on student data.
+   */
+  @Post('grievances/:gid/rule')
+  @Can('appeal.answer')
+  async rule(@CurrentUser() u: AuthUser, @Param('gid', ParseUUIDPipe) gid: string, @Body() body: unknown) {
+    const v = parse(z.object({ uphold: z.boolean(), ruling: z.string().trim().min(5, 'Write a short ruling for the student.').max(1000), clarification: z.string().trim().max(1000).optional() }), body);
+    const g = await this.db.grievance.findUnique({ where: { id: gid }, include: { evaluation: true, score: true } });
+    if (!g) throw new ApiException('NOT_FOUND', 'Grievance not found.', HttpStatus.NOT_FOUND);
+    const a = await this.work.forFaculty(u, g.evaluation.assessmentId);
+    if (g.state !== 'open') throw new ApiException('CONFLICT', 'This grievance is already decided.', HttpStatus.CONFLICT);
+    if (v.uphold && !v.clarification) throw new ApiException('VALIDATION', 'Write the clarification the AI should follow from now on.', HttpStatus.BAD_REQUEST);
+    await this.db.grievance.update({ where: { id: gid }, data: { state: v.uphold ? 'upheld' : 'rejected', ruling: v.ruling, clarification: v.clarification ?? null, ruledBy: u.id, ruledAt: new Date() } });
+    let reevaluated = false;
+    if (v.uphold) {
+      const criterionId = g.score?.criterionId ?? null;
+      await this.truth.clarify(a.id, { criterionId, text: v.clarification!, fromGrievanceId: gid }, u.id);
+      await this.evals.start(a.id, u.id, [g.evaluation.submissionId]);
+      reevaluated = true;
+    }
+    const s = await this.db.submission.findUniqueOrThrow({ where: { id: g.evaluation.submissionId } });
+    for (const p of await this.work.people(s)) await this.email.send(p.email, 'grievance.ruled', `Grievance ${v.uphold ? 'upheld' : 'answered'}: ${a.title}`, [
+      `Hello ${first(p.name)},`, `Your faculty ${v.uphold ? 'upheld' : 'did not uphold'} the grievance about “${g.score?.name ?? 'your result'}”.`, `Ruling: ${v.ruling}`,
+      ...(reevaluated ? ['Your project is being evaluated again with this clarification. Your result will update shortly.'] : []),
+    ], { label: 'See my result', url: `${env.WEB_ORIGIN}/student/grades/${a.id}` });
+    return { ok: true, reevaluated };
+  }
+}
+
+/** Students: published results with reasons, and grievances (journey: Grades). Nothing before faculty publish (BR-02). */
+@Controller('v1/student/grades')
+export class StudentGradesController {
+  constructor(@Inject(DB) private db: Db, @Inject(WorkService) private work: WorkService, @Inject(EmailService) private email: EmailService) {}
+
+  private async mine(u: AuthUser, assessmentId: string) {
+    const { a } = await this.work.forStudent(u, assessmentId);
+    if (!a.resultsPublishedAt) return { a, e: null };
+    const team = a.mode === 'team' ? await this.work.teamOf(a.id, u.id) : null;
+    const sub = await this.db.submission.findUnique({ where: { assessmentId_ownerKey: { assessmentId, ownerKey: team?.id ?? u.id } } });
+    const e = sub && await this.db.evaluation.findFirst({ where: { submissionId: sub.id, current: true }, include: { scores: { orderBy: { position: 'asc' } }, grievances: { orderBy: { createdAt: 'desc' } } } });
+    return { a, e };
+  }
+
+  @Get()
+  @Can('grade.viewOwn')
+  async list(@CurrentUser() u: AuthUser) {
+    const rows = await this.db.assessment.findMany({
+      where: { status: { in: ['published', 'closed'] }, sections: { some: { section: { enrolments: { some: { userId: u.id, status: 'active' } } } } } },
+      include: { course: true }, orderBy: { dueAt: 'desc' },
+    });
+    const out = [];
+    for (const a of rows) {
+      const { e } = await this.mine(u, a.id);
+      out.push({ id: a.id, title: a.title, course: `${a.course.code} ${a.course.name}`, published: !!a.resultsPublishedAt,
+        final: e?.state === 'done' ? e.final : null, max: e?.scores.reduce((n, s) => n + s.max, 0) ?? null, updating: !!e && e.state !== 'done' });
+    }
+    return { items: out };
+  }
+
+  @Get(':id')
+  @Can('grade.viewOwn')
+  async one(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    const { a, e } = await this.mine(u, id);
+    if (!a.resultsPublishedAt) return { id, title: a.title, published: false };
+    if (!e) return { id, title: a.title, published: true, result: null };
+    return {
+      id, title: a.title, published: true, course: `${a.course.code} ${a.course.name}`,
+      result: e.state !== 'done' ? { updating: true } : {
+        updating: false, final: e.final, total: e.total, max: e.scores.reduce((n, s) => n + s.max, 0), latePenaltyPct: e.latePenaltyPct, penaltyPct: e.penaltyPct, summary: e.summary,
+        scores: e.scores.map((s) => ({ id: s.id, name: s.name, max: s.max, score: s.adjusted ?? s.score, reasoning: s.reasoning, evidence: s.evidence, adjustReason: s.adjusted != null ? s.adjustReason : null })),
+      },
+      grievances: e.grievances.map((g) => ({ id: g.id, scoreId: g.scoreId, text: g.text, state: g.state, ruling: g.ruling, mine: g.raisedBy === u.id })),
+    };
+  }
+
+  @Post(':id/grievances')
+  @Can('appeal.raise')
+  async raise(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const v = parse(z.object({ scoreId: z.string().uuid().nullable(), text: z.string().trim().min(10, 'Explain what looks wrong, in a sentence or two.').max(1500) }), body);
+    const { a, e } = await this.mine(u, id);
+    if (!a.resultsPublishedAt || !e || e.state !== 'done') throw forbidden('Results are not available yet.');
+    if (v.scoreId && !e.scores.some((s) => s.id === v.scoreId)) throw new ApiException('VALIDATION', 'Pick a criterion from your result.', HttpStatus.BAD_REQUEST);
+    if (e.grievances.some((g) => g.state === 'open' && g.scoreId === v.scoreId)) throw new ApiException('CONFLICT', 'There is already an open grievance about this.', HttpStatus.CONFLICT);
+    await this.db.grievance.create({ data: { evaluationId: e.id, scoreId: v.scoreId, raisedBy: u.id, text: v.text } });
+    for (const f of this.work.staffEmails(a)) await this.email.send(f.email, 'grievance.raised', `Grievance: ${a.title}`, [`Hello ${first(f.name)},`, `${u.name} raised a grievance about ${v.scoreId ? `“${e.scores.find((s) => s.id === v.scoreId)!.name}”` : 'their result'}.`, `“${v.text}”`],
+      { label: 'Review it', url: `${env.WEB_ORIGIN}/faculty/assessments/${a.id}/results` });
+    return this.one(u, id);
+  }
+}
