@@ -1,0 +1,335 @@
+'use client';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { VIVA_FOCUS, VIVA_FOCUS_LABEL, type VivaConfig } from '@projx/shared';
+import { api, ApiFailure } from '@/lib/api';
+import { json, useApi } from '@/lib/hooks';
+import { ErrorCard, Field, Loading, Modal, errText, useToast } from './ui';
+
+interface Level { label: string; points: number; descriptor: string }
+interface Crit { name: string; description: string; marks: number; courseOutcomeId: string | null; levels: Level[] | null }
+interface A {
+  id: string; title: string; kind: 'capstone' | 'code' | 'report'; mode: 'individual' | 'team'; teamMin: number | null; teamMax: number | null; teamLockAt: string | null;
+  opensAt: string | null; dueAt: string | null; latePolicy: { allowed: boolean; graceDays: number; penaltyPctPerDay: number } | null; brief: string; weightPct: number | null;
+  status: 'draft' | 'published' | 'closed'; viva: VivaConfig; revisions: number;
+  course: { id: string; code: string; name: string }; term: { startsOn: string; endsOn: string };
+  sections: { id: string; name: string; students: number; chosen: boolean }[]; criteria: (Crit & { id: string })[];
+  cos: { id: string; code: string; statement: string; status: string; pos: { code: string; strength: number }[] }[];
+  templates: { id: string; name: string; criteria: { name: string; marks: number; description: string }[] }[];
+  exclusions: { id: string; name: string; size: number; sha256: string }[];
+  policy: { lateDefault: { allowed: boolean; graceDays: number; penaltyPctPerDay: number }; languages: string[] };
+  issues: { step: 1 | 2 | 3; message: string }[];
+}
+const STEPS = ['Basics', 'Rubric and outcomes', 'Viva and publish'];
+const toLocal = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
+const fromLocal = (v: string) => (v ? new Date(v).toISOString() : null);
+
+/** 3-step assessment builder (prototype facultyCreate). Step 1 autosaves; publishing runs the server checks. */
+export function AssessmentBuilder({ id }: { id: string }) {
+  const toast = useToast();
+  const router = useRouter();
+  const { data, error, loading, reload, setData } = useApi<A>(`/v1/assessments/${id}`);
+  const [step, setStep] = useState(1);
+  const [saving, setSaving] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [err, setErr] = useState('');
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pending = useRef<Record<string, unknown>>({});
+  const flushRef = useRef<(keepalive?: boolean) => Promise<unknown>>(async () => {});
+  const inflight = useRef<Promise<unknown>>(Promise.resolve());
+  const count = useRef(0); // saves in flight
+  // Never lose the last keystrokes: send pending changes when leaving the page.
+  useEffect(() => {
+    const leave = () => { flushRef.current(true); };
+    window.addEventListener('pagehide', leave);
+    return () => { window.removeEventListener('pagehide', leave); leave(); };
+  }, []);
+  if (loading && !data) return <Loading />;
+  if (error || !data) return <ErrorCard error={error} retry={reload} />;
+  const a = data;
+  const live = a.status !== 'draft';
+
+  /** Debounced autosave for step 1 fields. Shows "Saving…" while anything is unsent. */
+  const flush = async (keepalive = false) => {
+    clearTimeout(timer.current);
+    const body = pending.current; pending.current = {};
+    if (!Object.keys(body).length) return inflight.current;
+    setSaving('saving');
+    const run = (async () => { try { const d = await api<A>(`/v1/assessments/${id}`, { ...json('PATCH', body), keepalive }); setData((cur) => ({ ...d, ...(cur ? Object.fromEntries(Object.keys(pending.current).map((k) => [k, (cur as unknown as Record<string, unknown>)[k]])) : {}) }) as A); setErr(''); }
+    catch (e) { setSaving('error'); setErr(errText(e)); throw e; } })();
+    inflight.current = run.catch(() => undefined).finally(() => {
+      count.current -= 1;
+      if (count.current === 0 && !Object.keys(pending.current).length) setSaving((x) => (x === 'error' ? x : 'saved'));
+    });
+    count.current += 1;
+    return inflight.current;
+  };
+  flushRef.current = flush;
+  const patch = (fields: Record<string, unknown>, now = false) => {
+    setData((cur) => {
+      const base = cur ?? a;
+      return { ...base, ...fields, sections: fields.sectionIds ? base.sections.map((s) => ({ ...s, chosen: (fields.sectionIds as string[]).includes(s.id) })) : base.sections } as A;
+    });
+    Object.assign(pending.current, fields);
+    setSaving('saving');
+    clearTimeout(timer.current);
+    if (now) flush(); else timer.current = setTimeout(() => flush(), 600);
+  };
+
+  return (
+    <main className="wrap">
+      <div className="head">
+        <div><h1>{live ? a.title : a.title || 'Create an assessment'}</h1><p className="sub">{a.course.code} {a.course.name} · {a.sections.filter((s) => s.chosen).reduce((n, s) => n + s.students, 0)} students{live ? ' · Published' : ''}</p></div>
+        <span className="sub" role="status" data-testid="save-state">{saving === 'saving' ? 'Saving…' : saving === 'saved' ? 'Draft saved' : saving === 'error' ? 'Not saved' : `Step ${step} of 3`}</span>
+      </div>
+      <div className="wsteps" style={{ gridTemplateColumns: 'repeat(3,minmax(0,1fr))', maxWidth: 760, margin: '0 auto', width: '100%' }}>
+        {STEPS.map((l, i) => (
+          <button key={l} className={i + 1 < step ? 'd' : i + 1 === step ? 'c' : ''} style={{ background: 'none', border: 0, textAlign: 'left', padding: 0, cursor: 'pointer' }} onClick={() => { flush(); setStep(i + 1); }}>
+            <i /><span>{i + 1}. {l}{a.issues.some((x) => x.step === i + 1) && !live ? ' •' : ''}</span>
+          </button>
+        ))}
+      </div>
+      <section className="card" style={{ maxWidth: 760, margin: '0 auto', width: '100%', display: 'flex', flexDirection: 'column', gap: 18 }}>
+        {err && <div className="banner warn" role="alert"><span>{err}</span></div>}
+        {step === 1 && <Basics a={a} live={live} patch={patch} reload={reload} />}
+        {step === 2 && <Rubric a={a} live={live} onSaved={(d) => { setData(d); toast(live ? 'Rubric updated and change recorded' : 'Rubric saved'); }} />}
+        {step === 3 && <VivaPublish a={a} live={live} onSaved={setData} onPublished={(n) => { toast(`Published. ${n} students notified.`); router.push('/faculty/assessments'); }} />}
+        <div className="cardfoot" style={{ marginTop: 0 }}>
+          {step > 1 ? <button className="btn" onClick={() => setStep(step - 1)}>Back</button>
+            : <button className="btn" onClick={async () => { await flush(); await inflight.current; router.push('/faculty/assessments'); }}>{live ? 'Done' : 'Save and close'}</button>}
+          {step < 3 && <button className="btn p" onClick={() => { flush(); setStep(step + 1); }}>Next: {STEPS[step]}</button>}
+        </div>
+      </section>
+    </main>
+  );
+}
+
+// ---------------- Step 1 ----------------
+function Basics({ a, live, patch, reload }: { a: A; live: boolean; patch: (f: Record<string, unknown>, now?: boolean) => void; reload: () => void }) {
+  const toast = useToast();
+  const [uploading, setUploading] = useState(false);
+  const lp = a.latePolicy;
+  const lateValue = !lp ? 'default' : !lp.allowed ? 'none' : `${lp.graceDays}-${lp.penaltyPctPerDay}`;
+  const d = a.policy.lateDefault;
+  async function upload(f: File) {
+    setUploading(true);
+    try { const fd = new FormData(); fd.append('file', f); await api(`/v1/assessments/${a.id}/exclusions`, { method: 'POST', body: fd }); reload(); toast(`${f.name} will be ignored by the similarity check`); }
+    catch (e) { toast(errText(e)); } finally { setUploading(false); }
+  }
+  async function delFile(fid: string) { try { await api(`/v1/assessments/${a.id}/exclusions/${fid}`, json('DELETE')); reload(); } catch (e) { toast(errText(e)); } }
+  return (
+    <>
+      <Field label="Title" id="ti"><input id="ti" className="in" value={a.title} disabled={live} onChange={(e) => patch({ title: e.target.value })} /></Field>
+      <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend className="lbl">Who submits?</legend>
+        <div className="grid g2">
+          {([['individual', 'Individual', 'One submission and one viva each'], ['team', 'Team', 'Each member tags their part and takes their own viva']] as const).map(([v, t, s]) => (
+            <button key={v} type="button" className={`kc radioc ${a.mode === v ? 'on' : ''}`} aria-pressed={a.mode === v} disabled={live} onClick={() => patch({ mode: v }, true)}>
+              <span className="rdot" /><span><b>{t}</b><br /><span className="ms">{s}</span></span>
+            </button>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend className="lbl">Sections</legend>
+        <div className="chips">{a.sections.map((s) => {
+          const ids = a.sections.filter((x) => x.chosen).map((x) => x.id);
+          return <button type="button" key={s.id} className={`chip ${s.chosen ? 'on' : ''}`} aria-pressed={s.chosen} disabled={live}
+            onClick={() => patch({ sectionIds: s.chosen ? ids.filter((x) => x !== s.id) : [...ids, s.id] }, true)}>{s.name} ({s.students})</button>;
+        })}</div>
+      </fieldset>
+      <div className="grid g2">
+        <Field label="Assessment type" id="aty"><select id="aty" className="in" value={a.kind} disabled={live} onChange={(e) => patch({ kind: e.target.value }, true)}><option value="capstone">Project</option><option value="report">Report or case study</option><option value="code">Code</option></select></Field>
+        <Field label="Late policy" id="lp">
+          <select id="lp" className="in" value={lateValue} disabled={live} onChange={(e) => {
+            const v = e.target.value;
+            patch({ latePolicy: v === 'default' ? null : v === 'none' ? { allowed: false, graceDays: 0, penaltyPctPerDay: 0 } : { allowed: true, graceDays: Number(v.split('-')[0]), penaltyPctPerDay: Number(v.split('-')[1]) } }, true);
+          }}>
+            <option value="default">Programme default · {d.allowed ? `${d.graceDays} days, ${d.penaltyPctPerDay}% a day` : 'no late work'}</option>
+            <option value="none">No late submissions</option>
+            <option value="1-20">1 day, 20% penalty</option>
+            <option value="3-10">3 days, 10% a day</option>
+          </select>
+        </Field>
+      </div>
+      {a.mode === 'team' && (
+        <div className="grid g2">
+          <Field label="Team lock date" id="tl"><input id="tl" className="in" type="datetime-local" value={toLocal(a.teamLockAt)} onChange={(e) => patch({ teamLockAt: fromLocal(e.target.value) })} /></Field>
+          <Field label="Team size" id="tsz"><select id="tsz" className="in" disabled={live} value={`${a.teamMin ?? 2}-${a.teamMax ?? 4}`} onChange={(e) => { const [mn, mx] = e.target.value.split('-').map(Number); patch({ teamMin: mn, teamMax: mx }, true); }}>
+            {['2-3', '2-4', '3-4', '3-5'].map((v) => <option key={v} value={v}>{v.replace('-', ' to ')}</option>)}
+          </select></Field>
+        </div>
+      )}
+      <div className="grid g3">
+        <Field label="Opens" id="op"><input id="op" className="in" type="datetime-local" value={toLocal(a.opensAt)} onChange={(e) => patch({ opensAt: fromLocal(e.target.value) })} /></Field>
+        <Field label="Due" id="du"><input id="du" className="in" type="datetime-local" value={toLocal(a.dueAt)} onChange={(e) => patch({ dueAt: fromLocal(e.target.value) })} /></Field>
+        <Field label="Weight in final grade" id="wt"><div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><input id="wt" className="in mono" type="number" min={1} max={100} value={a.weightPct ?? ''} onChange={(e) => patch({ weightPct: e.target.value ? Number(e.target.value) : null })} /><span className="ms">%</span></div></Field>
+      </div>
+      <p className="ms" style={{ margin: '-8px 0 0' }}>Term runs {a.term.startsOn} to {a.term.endsOn}.</p>
+      <Field label="Brief for students" id="br"><textarea id="br" className="in" rows={4} value={a.brief} onChange={(e) => patch({ brief: e.target.value })} placeholder="What students should build, and what to submit." /></Field>
+      <div>
+        <span className="lbl">Starter code or templates to exclude from similarity</span>
+        <label className="drop" htmlFor="excl" style={{ padding: 18 }}>
+          <b>{uploading ? 'Uploading…' : 'Drop files you gave students'}</b><div className="sub">Starter code, report template, datasets · up to 50 MB each</div>
+          <input id="excl" type="file" className="sr" disabled={uploading} onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ''; }} />
+        </label>
+        {a.exclusions.map((f) => (
+          <div key={f.id} className="lrow" data-testid="exclusion" style={{ padding: '8px 0' }}><span style={{ flex: 1 }}>{f.name} <span className="ms mono">{(f.size / 1024).toFixed(0)} KB · {f.sha256}</span></span><button className="abtn del" onClick={() => delFile(f.id)}>Remove</button></div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+// ---------------- Step 2 ----------------
+function Rubric({ a, live, onSaved }: { a: A; live: boolean; onSaved: (d: A) => void }) {
+  const [rows, setRows] = useState<Crit[]>(a.criteria.map(({ name, description, marks, courseOutcomeId, levels }) => ({ name, description, marks, courseOutcomeId, levels })));
+  const [dirty, setDirty] = useState(false);
+  const [err, setErr] = useState('');
+  const [ask, setAsk] = useState(false);
+  const [openLevels, setOpenLevels] = useState<number | null>(null);
+  useEffect(() => { if (!dirty) setRows(a.criteria.map(({ name, description, marks, courseOutcomeId, levels }) => ({ name, description, marks, courseOutcomeId, levels }))); }, [a, dirty]);
+  const total = useMemo(() => rows.reduce((s, r) => s + (Number(r.marks) || 0), 0), [rows]);
+  const co = (id: string | null) => a.cos.find((c) => c.id === id);
+  const set = (i: number, p: Partial<Crit>) => { setRows(rows.map((r, j) => (j === i ? { ...r, ...p } : r))); setDirty(true); };
+  const useTemplate = (tid: string) => {
+    const t = a.templates.find((x) => x.id === tid); if (!t) return;
+    setRows(t.criteria.map((c, i) => ({ name: c.name, description: c.description, marks: c.marks, courseOutcomeId: a.cos[Math.min(i, a.cos.length - 1)]?.id ?? null, levels: null })));
+    setDirty(true);
+  };
+  async function save(reason?: string) {
+    setErr('');
+    try { onSaved(await api<A>(`/v1/assessments/${a.id}/rubric`, json('PUT', { criteria: rows, reason }))); setDirty(false); setAsk(false); }
+    catch (e) { setErr(errText(e)); }
+  }
+  return (
+    <>
+      {live && <div className="banner warn"><span>Students can already see this rubric. Changes need a reason and are recorded{a.revisions ? ` (${a.revisions} change${a.revisions > 1 ? 's' : ''} so far)` : ''}.</span></div>}
+      {!a.cos.length && <div className="banner warn" role="alert"><span>This course has no course outcomes yet. <a className="lnk" href={`/faculty/courses/${a.course.id}`}>Add them</a> and ask the programme admin to approve them.</span></div>}
+      <div className="grid g2" style={{ alignItems: 'end' }}>
+        <label className="bdd"><span>Start from a rubric template</span>
+          <select aria-label="Start from a rubric template" defaultValue="" onChange={(e) => useTemplate(e.target.value)}>
+            <option value="">Choose a template</option>{a.templates.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.criteria.length} criteria)</option>)}
+          </select>
+        </label>
+        <p className="sub" style={{ margin: 0 }}>Templates come from the programme admin. You can change marks here.</p>
+      </div>
+      {err && <div className="banner warn" role="alert"><span>{err}</span></div>}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {rows.map((r, i) => {
+          const c = co(r.courseOutcomeId);
+          return (
+            <div key={i} data-testid="criterion" style={{ borderTop: i ? '1px solid var(--line)' : 0, paddingTop: i ? 12 : 0 }}>
+              <div className="grid" style={{ gridTemplateColumns: 'minmax(0,3fr) minmax(0,1fr) minmax(0,1.3fr) 44px', gap: 8, alignItems: 'end' }}>
+                <Field label="Criterion" id={`rn${i}`}><input id={`rn${i}`} className="in" value={r.name} onChange={(e) => set(i, { name: e.target.value })} /></Field>
+                <Field label="Marks" id={`rm${i}`}><input id={`rm${i}`} className="in mono" type="number" step={0.5} min={0.5} max={10} value={r.marks} onChange={(e) => set(i, { marks: Number(e.target.value) })} /></Field>
+                <Field label="Course outcome" id={`rc${i}`}><select id={`rc${i}`} className="in" value={r.courseOutcomeId ?? ''} onChange={(e) => set(i, { courseOutcomeId: e.target.value || null })}>
+                  <option value="">Choose</option>{a.cos.map((o) => <option key={o.id} value={o.id}>{o.code}{o.status !== 'approved' ? ' (not approved)' : ''}</option>)}
+                </select></Field>
+                <button className="ib" aria-label={`Remove criterion ${i + 1}`} disabled={rows.length === 1} onClick={() => { setRows(rows.filter((_, j) => j !== i)); setDirty(true); }}>×</button>
+              </div>
+              <div className="ch" style={{ marginTop: 6 }}>
+                <span className="ms">{c ? `${c.statement}${c.pos.length ? ` · counts towards ${c.pos.map((p) => p.code).join(', ')}` : ''}` : 'Pick the course outcome this criterion assesses.'}</span>
+                <button type="button" className="lnk" style={{ background: 'none', border: 0, fontSize: 13 }} onClick={() => setOpenLevels(openLevels === i ? null : i)}>{r.levels?.length ? `${r.levels.length} levels` : 'Add levels (optional)'}</button>
+              </div>
+              {openLevels === i && <Levels levels={r.levels ?? []} max={r.marks} onChange={(levels) => set(i, { levels: levels.length ? levels : null })} />}
+            </div>
+          );
+        })}
+      </div>
+      <div className="ch">
+        <button className="btn" onClick={() => { setRows([...rows, { name: '', description: '', marks: 1, courseOutcomeId: null, levels: null }]); setDirty(true); }}>+ Add criterion</button>
+        <span data-testid="rubric-total">Total <b className={`mono ${Math.abs(total - 10) < 1e-9 ? 't-g' : 't-r'}`}>{total}</b> of 10 marks</span>
+      </div>
+      <div className="acts"><button className="btn p" disabled={!dirty || rows.some((r) => !r.name.trim())} onClick={() => (live ? setAsk(true) : save())}>{live ? 'Save rubric change' : 'Save rubric'}</button></div>
+      {ask && <ReasonModal onClose={() => setAsk(false)} onSubmit={save} />}
+    </>
+  );
+}
+
+function Levels({ levels, max, onChange }: { levels: Level[]; max: number; onChange: (l: Level[]) => void }) {
+  const preset = () => onChange([{ label: 'Excellent', points: max, descriptor: '' }, { label: 'Good', points: Math.round(max * 0.7 * 2) / 2, descriptor: '' }, { label: 'Needs work', points: Math.round(max * 0.4 * 2) / 2, descriptor: '' }]);
+  return (
+    <div className="fb" style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {!levels.length && <div className="ch"><span className="ms">Levels help students see what each mark means.</span><button className="btn" onClick={preset}>Add 3 levels</button></div>}
+      {levels.map((l, i) => (
+        <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 80px 2fr 32px', gap: 6 }}>
+          <input aria-label={`Level ${i + 1} label`} value={l.label} onChange={(e) => onChange(levels.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
+          <input aria-label={`Level ${i + 1} points`} type="number" step={0.5} min={0} max={max} value={l.points} onChange={(e) => onChange(levels.map((x, j) => (j === i ? { ...x, points: Number(e.target.value) } : x)))} />
+          <input aria-label={`Level ${i + 1} description`} placeholder="What this looks like" value={l.descriptor} onChange={(e) => onChange(levels.map((x, j) => (j === i ? { ...x, descriptor: e.target.value } : x)))} />
+          <button className="abtn icon del" aria-label={`Remove level ${i + 1}`} onClick={() => onChange(levels.filter((_, j) => j !== i))}>✕</button>
+        </div>
+      ))}
+      {levels.length > 0 && <button className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => onChange([...levels, { label: '', points: 0, descriptor: '' }])}>+ Level</button>}
+    </div>
+  );
+}
+
+function ReasonModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (r: string) => void }) {
+  const [r, setR] = useState('');
+  return (
+    <Modal title="Why are you changing the rubric?" onClose={onClose}>
+      <p className="sub" style={{ marginTop: 0 }}>Students can already see it. Your reason is kept with the change.</p>
+      <textarea aria-label="Reason for the change" className="in" rows={3} value={r} onChange={(e) => setR(e.target.value)} placeholder="e.g. Moved 1 mark from Design to Testing after the class discussion" />
+      <div className="acts" style={{ marginTop: 14 }}><button className="btn" onClick={onClose}>Cancel</button><button className="btn p" disabled={r.trim().length < 5} onClick={() => onSubmit(r.trim())}>Save change</button></div>
+    </Modal>
+  );
+}
+
+// ---------------- Step 3 ----------------
+function VivaPublish({ a, live, onSaved, onPublished }: { a: A; live: boolean; onSaved: (d: A) => void; onPublished: (n: number) => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [issues, setIssues] = useState(a.issues);
+  useEffect(() => setIssues(a.issues), [a.issues]);
+  // Local copy so quick successive changes never send stale values.
+  const [v, setV] = useState<VivaConfig>(a.viva);
+  const latest = useRef(a.viva);
+  async function save(p: Partial<VivaConfig>) {
+    const next = { ...latest.current, ...p };
+    latest.current = next; setV(next);
+    try { const d = await api<A>(`/v1/assessments/${a.id}/viva`, json('PUT', next)); if (latest.current === next) onSaved(d); } catch (e) { toast(errText(e)); }
+  }
+  async function publish() {
+    setBusy(true);
+    try { const r = await api<A & { notified: number }>(`/v1/assessments/${a.id}/publish`, json('POST')); onPublished(r.notified); }
+    catch (e) {
+      setConfirm(false);
+      if (e instanceof ApiFailure && (e.body.details as { issues?: A['issues'] })?.issues) setIssues((e.body.details as { issues: A['issues'] }).issues);
+      else toast(errText(e));
+    } finally { setBusy(false); }
+  }
+  const students = a.sections.filter((s) => s.chosen).reduce((n, s) => n + s.students, 0);
+  return (
+    <>
+      <div className="grid g2">
+        <Field label="Viva length" id="vl"><select id="vl" className="in" disabled={live} value={v.lengthMin} onChange={(e) => save({ lengthMin: Number(e.target.value) as 5 | 6 | 8 })}>{[5, 6, 8].map((n) => <option key={n} value={n}>{n} minutes</option>)}</select></Field>
+        <Field label="Questions" id="vq"><select id="vq" className="in" disabled={live} value={v.questions} onChange={(e) => save({ questions: Number(e.target.value) as 4 | 6 | 8 })}>{[4, 6, 8].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field>
+      </div>
+      <div><span className="lbl">The AI examiner should focus on</span>
+        <div className="chips">{VIVA_FOCUS.map((f) => {
+          const on = v.focus.includes(f);
+          return <button key={f} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={on} disabled={live || (on && v.focus.length === 1)} onClick={() => save({ focus: on ? v.focus.filter((x) => x !== f) : [...v.focus, f] })}>{VIVA_FOCUS_LABEL[f]}</button>;
+        })}</div>
+        {a.mode === 'team' && <p className="ms" style={{ marginTop: 6 }}>For teams, 70% of questions are about each student’s own part.</p>}
+      </div>
+      <div><span className="lbl">Languages students can take the viva in</span>
+        <div className="chips">{a.policy.languages.map((l) => <span key={l} className="chip on">{l}</span>)}</div>
+        <p className="ms" style={{ marginTop: 6 }}>Set by the programme admin. Answers are scored on meaning, not accent or grammar.</p>
+      </div>
+      <label className="tog"><input type="checkbox" checked={v.requireCamera} disabled={live} onChange={(e) => save({ requireCamera: e.target.checked })} /><span />Require camera and face match during the viva</label>
+      {!live && (
+        <div className="card" style={{ background: 'var(--s2)' }} data-testid="checklist">
+          {issues.length ? (
+            <><b>Before you publish</b><ul className="rules">{issues.map((x, i) => <li key={i}>{x.message} <span className="ms">(step {x.step})</span></li>)}</ul></>
+          ) : <span className="t-g"><b>Ready to publish.</b> {students} students in {a.sections.filter((s) => s.chosen).map((s) => s.name).join(', ')} will get an email.</span>}
+        </div>
+      )}
+      {!live && <div className="acts"><button className="btn p lg" disabled={busy} onClick={() => setConfirm(true)}>Publish assessment</button></div>}
+      {confirm && (
+        <Modal title="Publish this assessment?" onClose={() => setConfirm(false)}>
+          <p style={{ margin: 0 }}>{students} students will be emailed. After publishing, rubric changes need a reason and viva settings are locked.</p>
+          <div className="acts" style={{ marginTop: 18 }}><button className="btn" onClick={() => setConfirm(false)}>Cancel</button><button className="btn p" disabled={busy} onClick={publish}>{busy ? 'Publishing…' : 'Publish'}</button></div>
+        </Modal>
+      )}
+    </>
+  );
+}

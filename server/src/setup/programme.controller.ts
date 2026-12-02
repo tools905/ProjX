@@ -40,6 +40,18 @@ export class ProgrammeController {
     const p = await this.scope.adminProgramme(u);
     const locked = await this.outcomesLocked(p.id);
     const version = locked ? p.outcomeVersion + 1 : p.outcomeVersion;
+    if (locked) {
+      // New version: copy the list, then carry CO-PO links over for every code that stays.
+      const prev = await this.db.outcome.findMany({ where: { programmeId: p.id, version: p.outcomeVersion }, include: { coLinks: true } });
+      const created = outcomes.map((o, i) => ({ id: crypto.randomUUID(), programmeId: p.id, version, kind: o.kind, code: o.code, title: o.title, description: o.description ?? null, position: i }));
+      const links = created.flatMap((n) => (prev.find((x) => x.code === n.code)?.coLinks ?? []).map((l) => ({ courseOutcomeId: l.courseOutcomeId, outcomeId: n.id, strength: l.strength })));
+      await this.db.$transaction([
+        this.db.outcome.createMany({ data: created }),
+        this.db.coPo.createMany({ data: links }),
+        this.db.programme.update({ where: { id: p.id }, data: { outcomeVersion: version } }),
+      ]);
+      return this.outcomes(u);
+    }
     const existing = await this.db.outcome.findMany({ where: { programmeId: p.id, version } });
     const keep = new Set(outcomes.map((o) => o.code));
     // One batched transaction: removed codes go (their CO-PO links cascade), kept codes update in place.
@@ -50,14 +62,13 @@ export class ProgrammeController {
         const data = { kind: o.kind, title: o.title, description: o.description ?? null, position: i };
         return row ? this.db.outcome.update({ where: { id: row.id }, data }) : this.db.outcome.create({ data: { ...data, code: o.code, programmeId: p.id, version } });
       }),
-      ...(locked ? [this.db.programme.update({ where: { id: p.id }, data: { outcomeVersion: version } })] : []),
     ]);
     return this.outcomes(u);
   }
 
-  /** Locked once an assessment is published in the programme's active term (assessments arrive in M2). */
-  private async outcomesLocked(_programmeId: string) {
-    return false;
+  /** Locked once an assessment is published in the programme's active term. */
+  private async outcomesLocked(programmeId: string) {
+    return (await this.db.assessment.count({ where: { status: { not: 'draft' }, course: { term: { programmeId, status: 'active' } } } })) > 0;
   }
 
   // ---------- policies ----------

@@ -236,31 +236,33 @@ model Term {
 }
 
 model Course {
-  id        String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  termId    String          @map("term_id") @db.Uuid
-  term      Term            @relation(fields: [termId], references: [id], onDelete: Cascade)
-  code      String
-  name      String
-  credits   Int             @default(4)
-  semester  Int?
-  createdAt DateTime        @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt DateTime        @updatedAt @map("updated_at") @db.Timestamptz
-  sections  Section[]
-  staff     CourseStaff[]
-  outcomes  CourseOutcome[]
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  termId      String          @map("term_id") @db.Uuid
+  term        Term            @relation(fields: [termId], references: [id], onDelete: Cascade)
+  code        String
+  name        String
+  credits     Int             @default(4)
+  semester    Int?
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+  sections    Section[]
+  staff       CourseStaff[]
+  outcomes    CourseOutcome[]
+  assessments Assessment[]
 
   @@unique([termId, code])
   @@map("courses")
 }
 
 model Section {
-  id         String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  courseId   String      @map("course_id") @db.Uuid
-  course     Course      @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  name       String
-  batch      String?
-  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz
-  enrolments Enrolment[]
+  id          String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  courseId    String              @map("course_id") @db.Uuid
+  course      Course              @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  name        String
+  batch       String?
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  enrolments  Enrolment[]
+  assessments AssessmentSection[]
 
   @@unique([courseId, name])
   @@map("sections")
@@ -295,20 +297,21 @@ model Enrolment {
 }
 
 model CourseOutcome {
-  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  courseId   String    @map("course_id") @db.Uuid
-  course     Course    @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  id         String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  courseId   String            @map("course_id") @db.Uuid
+  course     Course            @relation(fields: [courseId], references: [id], onDelete: Cascade)
   code       String
   statement  String
-  bloomLevel String?   @map("bloom_level")
-  status     CoStatus  @default(proposed)
-  proposedBy String?   @map("proposed_by") @db.Uuid
-  approvedBy String?   @map("approved_by") @db.Uuid
-  approvedAt DateTime? @map("approved_at") @db.Timestamptz
-  position   Int       @default(0)
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+  bloomLevel String?           @map("bloom_level")
+  status     CoStatus          @default(proposed)
+  proposedBy String?           @map("proposed_by") @db.Uuid
+  approvedBy String?           @map("approved_by") @db.Uuid
+  approvedAt DateTime?         @map("approved_at") @db.Timestamptz
+  position   Int               @default(0)
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime          @updatedAt @map("updated_at") @db.Timestamptz
   poLinks    CoPo[]
+  criteria   RubricCriterion[]
 
   @@unique([courseId, code])
   @@map("course_outcomes")
@@ -408,4 +411,112 @@ model ImportRow {
 
   @@index([importId, rowNo])
   @@map("import_rows")
+}
+
+// ---------------- M2: assessments & rubrics ----------------
+
+enum AssessmentStatus {
+  draft
+  published
+  closed
+
+  @@map("assessment_status")
+}
+
+enum AssessmentMode {
+  individual
+  team
+
+  @@map("assessment_mode")
+}
+
+model Assessment {
+  id            String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  courseId      String              @map("course_id") @db.Uuid
+  course        Course              @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title         String
+  kind          String              @default("capstone")
+  mode          AssessmentMode      @default(individual)
+  teamMin       Int?                @map("team_min")
+  teamMax       Int?                @map("team_max")
+  teamLockAt    DateTime?           @map("team_lock_at") @db.Timestamptz
+  opensAt       DateTime?           @map("opens_at") @db.Timestamptz
+  dueAt         DateTime?           @map("due_at") @db.Timestamptz
+  /// null = programme default (snapshot at publish)
+  latePolicy    Json?               @map("late_policy")
+  brief         String              @default("")
+  weightPct     Int?                @map("weight_pct")
+  /// { lengthMin, questions, focus[], requireCamera }
+  viva          Json                @default("{}")
+  status        AssessmentStatus    @default(draft)
+  policyVersion Int?                @map("policy_version")
+  publishedAt   DateTime?           @map("published_at") @db.Timestamptz
+  createdBy     String?             @map("created_by") @db.Uuid
+  clonedFrom    String?             @map("cloned_from") @db.Uuid
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+  sections      AssessmentSection[]
+  criteria      RubricCriterion[]
+  revisions     RubricRevision[]
+  exclusions    ExclusionFile[]
+
+  @@index([courseId])
+  @@map("assessments")
+}
+
+model AssessmentSection {
+  assessmentId String     @map("assessment_id") @db.Uuid
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  sectionId    String     @map("section_id") @db.Uuid
+  section      Section    @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  @@id([assessmentId, sectionId])
+  @@map("assessment_sections")
+}
+
+/// Marks across criteria total 10 (BR-05). One CO per criterion; POs derive from the CO-PO matrix.
+model RubricCriterion {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId    String         @map("assessment_id") @db.Uuid
+  assessment      Assessment     @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  position        Int
+  name            String
+  description     String         @default("")
+  marks           Float
+  courseOutcomeId String?        @map("course_outcome_id") @db.Uuid
+  courseOutcome   CourseOutcome? @relation(fields: [courseOutcomeId], references: [id], onDelete: SetNull)
+  /// optional [{ label, points, descriptor }]
+  levels          Json?
+
+  @@index([assessmentId])
+  @@map("rubric_criteria")
+}
+
+/// Rubric changes after publish: reason required, before/after kept.
+model RubricRevision {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId String     @map("assessment_id") @db.Uuid
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  reason       String
+  before       Json
+  after        Json
+  createdBy    String?    @map("created_by") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("rubric_revisions")
+}
+
+/// Starter code / templates excluded from similarity (used by M4).
+model ExclusionFile {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId String     @map("assessment_id") @db.Uuid
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  name         String
+  path         String
+  size         Int
+  sha256       String
+  uploadedBy   String?    @map("uploaded_by") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("exclusion_files")
 }

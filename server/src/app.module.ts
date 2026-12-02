@@ -10,9 +10,10 @@ import { HealthController } from './health.controller';
 import { MeController } from './me/me.controller';
 import { QueueModule } from './queue/queue.module';
 import { SetupModule } from './setup/setup.module';
+import { AssessmentsModule } from './assessments/assessments.module';
 
 @Module({
-  imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]), DbModule, QueueModule, SetupModule],
+  imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]), DbModule, QueueModule, SetupModule, AssessmentsModule],
   controllers: [HealthController, MeController, OutboxController],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

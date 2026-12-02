@@ -16,7 +16,7 @@ test('signed-out users are sent to login', async ({ page }) => {
 for (const [who, home, nav] of [
   ['vikram.nair', '/admin', 'Dashboard'],
   ['divya.menon', '/faculty', 'My courses'],
-  ['diya.malhotra', '/student', 'My assessments'],
+  ['rohan.mehta', '/student', 'My assessments'],
 ] as const) {
   test(`${who} signs in and lands on ${home}`, async ({ browser }) => {
     const page = await pageAs(browser, who);
@@ -27,7 +27,7 @@ for (const [who, home, nav] of [
 }
 
 test('the code email shows up in /outlook', async ({ browser }) => {
-  const page = await pageAs(browser, 'diya.malhotra');
+  const page = await pageAs(browser, 'rohan.mehta'); // real code flow; this user is not used by other suites
   await page.goto('/outlook');
   await expect(page.getByTestId('mail-row').first()).toContainText('Your ProjX sign-in code');
 });

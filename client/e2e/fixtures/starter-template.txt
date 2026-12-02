@@ -1,0 +1,3 @@
+Starter template for the capstone report
+Section 1: Problem
+Section 2: Design

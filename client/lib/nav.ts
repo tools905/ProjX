@@ -12,6 +12,7 @@ export const NAV: Record<Role, NavItem[]> = {
   ],
   faculty: [
     { href: '/faculty', label: 'My courses', icon: 'dash', milestone: 'M1', blurb: 'Courses assigned to you, and their course outcomes.' },
+    { href: '/faculty/assessments', label: 'Assessments', icon: 'create', milestone: 'M2', blurb: 'Create, publish and clone assessments.' },
   ],
   // Simple admin experience (decision 2 Dec 2026): Dashboard is the action hub. Later items appear as milestones land.
   programme_admin: [

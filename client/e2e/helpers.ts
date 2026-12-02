@@ -84,3 +84,10 @@ export async function loggedIn(browser: Browser, local: string, path = '/') {
   await page.goto(path);
   return page;
 }
+
+/** Sets the active role server-side before opening pages (for dual-role users like Prof. R. Menon). */
+export async function useRole(local: string, role: 'faculty' | 'programme_admin' | 'student') {
+  const s = await sessionFor(local);
+  const r = await fetch('http://localhost:4000/v1/me/active-role', { method: 'POST', headers: { Authorization: `Bearer ${s.access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) });
+  if (!r.ok) throw new Error(`role switch failed: ${r.status}`);
+}

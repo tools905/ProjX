@@ -64,6 +64,7 @@ export class DashboardController {
         sections: { include: { _count: { select: { enrolments: { where: { status: 'active' } } } } } },
         outcomes: { select: { status: true } },
         staff: { where: { userId: u.id } },
+        assessments: { select: { status: true } },
       },
     });
     return {
@@ -72,7 +73,7 @@ export class DashboardController {
         sections: c.sections.map((s) => ({ name: s.name, batch: s.batch, students: s._count.enrolments })),
         students: c.sections.reduce((s, x) => s + x._count.enrolments, 0),
         cos: { total: c.outcomes.length, approved: c.outcomes.filter((o) => o.status === 'approved').length, pending: c.outcomes.filter((o) => o.status === 'proposed').length },
-        assessments: { draft: 0, published: 0 }, toGrade: 0, // M2 / M6
+        assessments: { draft: c.assessments.filter((a) => a.status === 'draft').length, published: c.assessments.filter((a) => a.status !== 'draft').length }, toGrade: 0, // M6
       })),
     };
   }
