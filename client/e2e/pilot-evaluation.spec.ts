@@ -14,7 +14,7 @@ const RUN = Date.now().toString(36);
 const BATCH = `Pilot E2E ${RUN}`;
 const S1 = `pe1.${RUN}`, S2 = `pe2.${RUN}`;
 test.describe.configure({ mode: 'serial' });
-test.setTimeout(240_000);
+test.setTimeout(900_000); // real Gemini marking takes minutes on a free key
 
 async function call<T = any>(local: string, method: string, path: string, body?: unknown): Promise<T> {
   const s = await sessionFor(local);
@@ -102,8 +102,8 @@ test('two students submit (one nearly copies the other)', async ({ browser }) =>
 test('AI evaluation ranks the batch with reasons; copying is penalised; faculty publish', async () => {
   await fac.goto(`/faculty/assessments/${assessmentId}/results`);
   await fac.getByRole('button', { name: 'Run AI evaluation' }).click();
-  await expect(fac.getByTestId('rank-row')).toHaveCount(2, { timeout: 200_000 });
-  await expect(fac.getByTestId('rank-row').first()).toContainText(/%/, { timeout: 60_000 }); // similarity done
+  await expect(fac.getByTestId('rank-row')).toHaveCount(2, { timeout: 700_000 });
+  await expect(fac.getByTestId('rank-row').first()).toContainText(/%/, { timeout: 120_000 }); // similarity done
   await expect(fac.getByTestId('rank-row').first()).toContainText('(−20%)');
   await fac.getByTestId('rank-row').first().getByRole('button', { name: 'Why?' }).click();
   const ev = fac.getByTestId('evaluation');
@@ -134,5 +134,5 @@ test('a student raises a grievance; faculty uphold it; the clarification re-eval
   await dlg.getByLabel('Clarification for the AI').fill('Citations listed in an appendix count as citing sources.');
   await dlg.getByRole('button', { name: 'Send decision' }).click();
   await expect(fac.getByRole('status').filter({ hasText: 'Upheld' })).toBeVisible();
-  await expect(fac.getByText(/source of truth v2/)).toBeVisible({ timeout: 120_000 });
+  await expect(fac.getByText(/source of truth v2/)).toBeVisible({ timeout: 700_000 });
 });

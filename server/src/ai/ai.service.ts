@@ -34,15 +34,16 @@ export class AiService {
   }
 
   /** Ask for JSON matching `schema`. Temperature 0 so the same input gives the same answer as far as the model allows. */
-  async json<T>(purpose: string, slot: ModelSlot, system: string, user: string, schema: Schema): Promise<T> {
+  /** `quick`: one try with a short timeout, for things a page waits on (suggestions). */
+  async json<T>(purpose: string, slot: ModelSlot, system: string, user: string, schema: Schema, quick = false): Promise<T> {
     if (this.offline) throw new Error('AI is offline (no GEMINI_API_KEY)');
-    const model = this.model(slot);
+    let model = this.model(slot);
     for (let attempt = 1; ; attempt++) {
       const t0 = Date.now();
       try {
         const out = await this.slot(async () => {
           const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-            method: 'POST', signal: AbortSignal.timeout(120_000),
+            method: 'POST', signal: AbortSignal.timeout(quick ? 12_000 : 60_000),
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY! },
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: system }] },
@@ -60,7 +61,10 @@ export class AiService {
       } catch (e) {
         const err = e as Error & { status?: number };
         await this.record(purpose, model, Date.now() - t0, false, err.message.slice(0, 300));
-        const retry = attempt < 4 && (!err.status || err.status === 429 || err.status >= 500);
+        if (quick) throw err;
+        const unavailable = err.status === 404 || (err.status ?? 0) >= 500 || err.name === 'TimeoutError' || /timeout|aborted/i.test(err.message);
+        if (unavailable && attempt >= 2 && model !== env.GEMINI_MODEL_FALLBACK) { this.log.warn(`${model} unavailable, falling back to ${env.GEMINI_MODEL_FALLBACK}`); model = env.GEMINI_MODEL_FALLBACK; continue; }
+        const retry = attempt < 5 && (!err.status || err.status === 429 || err.status >= 500);
         if (!retry) throw err;
         this.log.warn(`${purpose} attempt ${attempt} failed (${err.message.slice(0, 80)}), retrying`);
         await new Promise((r) => setTimeout(r, 2000 * 2 ** attempt));

@@ -19,8 +19,11 @@ const schema = z.object({
   GITHUB_TOKEN: z.string().optional(),
   /** Gemini. Free key = seeded demo data only (CLAUDE.md #6). Without it the AI runs in offline mode (deterministic stand-in). */
   GEMINI_API_KEY: z.string().optional(),
-  GEMINI_MODEL_A: z.string().default('gemini-2.5-flash'),
-  GEMINI_MODEL_B: z.string().default('gemini-2.5-pro'),
+  /** Two different model generations, so the cross-check is real. The free tier has no Pro quota and Flash is often overloaded; these answer in ~1-2 s. */
+  GEMINI_MODEL_A: z.string().default('gemini-3.5-flash-lite'),
+  GEMINI_MODEL_B: z.string().default('gemini-3.1-flash-lite'),
+  /** Used when a model stays overloaded (503) or is unavailable (404) after retries. */
+  GEMINI_MODEL_FALLBACK: z.string().default('gemini-flash-lite-latest'),
   /** Free-tier friendly: at most N calls at once, at least this many ms between call starts. */
   AI_CONCURRENCY: z.coerce.number().default(2),
   AI_MIN_GAP_MS: z.coerce.number().default(4500),

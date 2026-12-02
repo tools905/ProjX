@@ -160,7 +160,7 @@ export class SetupController {
       let r = this.briefCache.get(key);
       if (!r) {
         r = await this.ai.json<BriefSuggest>('suggest', 'a', 'You help a faculty member describe how they will judge a project. Base every suggestion only on the brief and criteria given. Keep each suggestion under 60 words. Leave a field null if the brief says nothing about it.',
-          `BRIEF\n${a.brief}\n\nCRITERIA\n${a.criteria.map((c) => `- ${c.name}: ${c.description}`).join('\n')}`, SUGGEST_SCHEMA).catch((): BriefSuggest => ({}));
+          `BRIEF\n${a.brief}\n\nCRITERIA\n${a.criteria.map((c) => `- ${c.name}: ${c.description}`).join('\n')}`, SUGGEST_SCHEMA, true).catch((): BriefSuggest => ({}));
         this.briefCache.set(key, r);
       }
       for (const k of ['summary', 'goals', 'mustHave'] as const) if (r[k]) out[`understanding.${k}`] ??= { value: r[k], source: 'from your brief' };
