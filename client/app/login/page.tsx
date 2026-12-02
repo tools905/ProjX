@@ -1,0 +1,116 @@
+'use client';
+import { Suspense, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { ROLE_HOME, type Me } from '@projx/shared';
+import { Icon, Logo } from '@/components/icons';
+import { ThemeToggle } from '@/components/theme';
+import { api, ApiFailure } from '@/lib/api';
+import { supabase } from '@/lib/supabase';
+
+const NOT_REGISTERED = "This email isn't registered with ProjX. Contact your programme office.";
+
+function LoginForm() {
+  const router = useRouter();
+  const next = useSearchParams().get('next');
+  const [step, setStep] = useState<'email' | 'code'>('email');
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function sendCode(e: React.FormEvent) {
+    e.preventDefault();
+    setErr(''); setBusy(true);
+    const { error } = await supabase().auth.signInWithOtp({ email: email.trim().toLowerCase(), options: { shouldCreateUser: false } });
+    setBusy(false);
+    if (error) {
+      // Supabase answers "Signups not allowed for otp" for unknown emails when shouldCreateUser=false.
+      const unknown = /signup|not allowed|not found/i.test(error.message);
+      setErr(unknown ? NOT_REGISTERED : error.status === 429 ? 'Too many codes requested. Wait a minute and try again.' : error.message);
+      return;
+    }
+    setStep('code');
+  }
+
+  async function verify(e: React.FormEvent) {
+    e.preventDefault();
+    setErr(''); setBusy(true);
+    const { error } = await supabase().auth.verifyOtp({ email: email.trim().toLowerCase(), token: code, type: 'email' });
+    if (error) { setBusy(false); setErr('That code is wrong or has expired. Check the latest email, or ask for a new code.'); return; }
+    try {
+      const me = await api<Me>('/v1/me');
+      router.replace(next && next.startsWith('/') ? next : ROLE_HOME[me.activeRole]);
+    } catch (e) {
+      setBusy(false);
+      await supabase().auth.signOut();
+      setErr(e instanceof ApiFailure && e.body.code === 'NOT_ENROLLED' ? NOT_REGISTERED : 'ProjX is not reachable right now. Try again in a minute.');
+    }
+  }
+
+  return (
+    <div style={{ width: '100%', maxWidth: 400 }}>
+      {step === 'email' ? (
+        <>
+          <h1>Sign in to ProjX</h1>
+          <p className="sub">Use your university email. We will send a one-time code.</p>
+          <button className="btn p lg" style={{ width: '100%', marginTop: 22 }} disabled title="University SSO arrives at go-live">
+            <Icon n="lock" />Sign in with university SSO
+          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--ink3)', fontSize: 13, marginTop: 16 }}>
+            <span style={{ flex: 1, height: 1, background: 'var(--line)' }} />or use a one-time code<span style={{ flex: 1, height: 1, background: 'var(--line)' }} />
+          </div>
+          {err && <div className="banner warn" role="alert" style={{ marginTop: 14 }}><span>{err}</span></div>}
+          <form onSubmit={sendCode} style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 16 }}>
+            <div><label className="lbl" htmlFor="em">University email</label>
+              <input id="em" className="in" type="email" required placeholder="diya.malhotra@demo.projx.in" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></div>
+            <button className="btn lg" type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send code'}</button>
+          </form>
+          <p className="sub">Invite-only. Your university sets up your access.</p>
+          <p className="sub" style={{ fontSize: 13 }}>Testing? Codes arrive in the <a className="lnk" href="/outlook" target="_blank">dev mailbox</a>.</p>
+        </>
+      ) : (
+        <>
+          <h1>Check your email</h1>
+          <p className="sub">We sent a 6-digit code to {email}.</p>
+          {err && <div className="banner warn" role="alert" style={{ marginTop: 14 }}><span>{err}</span></div>}
+          <form onSubmit={verify} style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 22 }}>
+            <div><label className="lbl" htmlFor="cd">One-time code</label>
+              <input id="cd" className="in mono" inputMode="numeric" maxLength={6} pattern="[0-9]{6}" required placeholder="000000" autoComplete="one-time-code"
+                style={{ letterSpacing: '.4em', fontSize: 20 }} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} /></div>
+            <button className="btn p lg" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify'}</button>
+            <button className="btn" type="button" onClick={() => { setStep('email'); setCode(''); setErr(''); }}>Use a different email</button>
+          </form>
+        </>
+      )}
+      <div style={{ marginTop: 28, display: 'flex', justifyContent: 'flex-end' }}><ThemeToggle /></div>
+    </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <div style={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,440px),1fr))' }}>
+      <section style={{ background: 'var(--card)', borderRight: '1px solid var(--line)', padding: 'clamp(28px,5vw,64px)', display: 'flex', flexDirection: 'column', gap: 32 }}>
+        <div className="logo" style={{ color: 'var(--ink)' }}><Logo />ProjX <span className="pill n" style={{ marginLeft: 4 }}>Assessment Studio</span></div>
+        <div>
+          <h1 style={{ fontSize: 'clamp(32px,4vw,46px)', lineHeight: 1.08 }}>Grades backed by proof of who did the work.</h1>
+          <p style={{ color: 'var(--ink2)', fontSize: 17, maxWidth: 520 }}>Students submit projects and explain them in a short AI viva. Faculty grade with the evidence in front of them.</p>
+        </div>
+        <div className="card" style={{ maxWidth: 460 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'start' }}>
+            <div><b>Smart irrigation system</b><div className="sub mono">CS4101 · Team of 3</div></div><span className="pill g">Graded 9.0</span>
+          </div>
+          <div className="trail" style={{ marginTop: 16, borderTop: '1px solid var(--line)', paddingTop: 16 }}>
+            <div><i /><p style={{ margin: 0 }}><b>Submitted</b><span className="mono">12 Mar · hash a3f9…c21</span></p></div>
+            <div><i /><p style={{ margin: 0 }}><b>Checks clear: similarity 8%, authorship 94%</b><span>Automatic</span></p></div>
+            <div><i /><p style={{ margin: 0 }}><b>AI viva, 9 minutes</b><span>14 Mar</span></p></div>
+            <div><i className="o" /><p style={{ margin: 0 }}><b>Approved by Prof. R. Menon</b><span>16 Mar</span></p></div>
+          </div>
+        </div>
+      </section>
+      <section style={{ display: 'grid', placeItems: 'center', padding: 'clamp(24px,5vw,64px)' }}>
+        <Suspense><LoginForm /></Suspense>
+      </section>
+    </div>
+  );
+}

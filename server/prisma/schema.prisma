@@ -1,0 +1,116 @@
+// ProjX database schema (Supabase Postgres). Phase 1 MVP.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  programme_admin
+  faculty
+  student
+
+  @@map("role")
+}
+
+enum ScopeType {
+  institution
+  programme
+  course
+
+  @@map("scope_type")
+}
+
+enum UserStatus {
+  active
+  invited
+  deactivated
+
+  @@map("user_status")
+}
+
+model Institution {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String
+  domainAllowlist String[] @default([]) @map("domain_allowlist")
+  settings        Json     @default("{}")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  users           User[]
+
+  @@map("institutions")
+}
+
+/// id equals the Supabase auth.users id. Names are plain text in the MVP (decision 2 Dec 2026).
+model User {
+  id            String       @id @db.Uuid
+  institutionId String       @map("institution_id") @db.Uuid
+  institution   Institution  @relation(fields: [institutionId], references: [id])
+  email         String       @unique
+  name          String
+  rollNo        String?      @map("roll_no")
+  avatarUrl     String?      @map("avatar_url")
+  status        UserStatus   @default(active)
+  activeRole    Role?        @map("active_role")
+  lastLoginAt   DateTime?    @map("last_login_at") @db.Timestamptz
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  memberships   Membership[]
+
+  @@map("users")
+}
+
+model Membership {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role
+  scopeType ScopeType @map("scope_type")
+  scopeId   String    @map("scope_id") @db.Uuid
+  createdBy String?   @map("created_by") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@unique([userId, role, scopeType, scopeId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  at         DateTime @default(now()) @db.Timestamptz
+  actorId    String?  @map("actor_id") @db.Uuid
+  activeRole Role?    @map("active_role")
+  action     String
+  entityType String?  @map("entity_type")
+  entityId   String?  @map("entity_id")
+  denied     Boolean  @default(false)
+  statusCode String?  @map("status_code")
+  after      Json?
+  ip         String?
+  userAgent  String?  @map("user_agent")
+  requestId  String?  @map("request_id")
+
+  @@index([actorId, at])
+  @@map("audit_log")
+}
+
+/// Every outgoing email lands here in the MVP; /outlook reads it. Gmail API delivery comes later.
+model EmailOutbox {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  to        String    @map("to_email")
+  subject   String
+  html      String
+  text      String?
+  kind      String
+  meta      Json      @default("{}")
+  sentAt    DateTime? @map("sent_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([createdAt])
+  @@map("email_outbox")
+}

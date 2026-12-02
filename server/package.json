@@ -1,0 +1,40 @@
+{
+  "name": "@projx/server",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx watch --tsconfig tsconfig.json src/main.ts",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "db:generate": "prisma generate",
+    "db:migrate": "dotenv -e .env.local -- prisma migrate dev",
+    "db:seed": "tsx src/db/seed.ts",
+    "db:deploy": "dotenv -e .env.local -- prisma migrate deploy && pnpm db:sql",
+    "db:sql": "for f in sql/*.sql; do dotenv -e .env.local -- prisma db execute --file $f --schema prisma/schema.prisma; done",
+    "postinstall": "prisma generate"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "@nestjs/throttler": "^6.3.0",
+    "@projx/shared": "workspace:*",
+    "dotenv": "^16.4.7",
+    "helmet": "^8.0.0",
+    "jose": "^5.9.6",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "zod": "^3.24.1",
+    "@supabase/supabase-js": "^2.47.10",
+    "@prisma/client": "^6.1.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "prisma": "^6.1.0",
+    "dotenv-cli": "^8.0.0"
+  }
+}
