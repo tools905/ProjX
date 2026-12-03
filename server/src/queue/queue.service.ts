@@ -26,20 +26,23 @@ export class QueueService implements OnModuleDestroy {
   }
 
   /** Register a consumer. Defaults: 3 retries with backoff, 15 min expiry (docs/build/backend/M0). */
-  async register<T extends object>(name: string, handler: JobHandler<T>) {
+  /** `workers`: how many jobs of this queue run at the same time in this process (default 1). */
+  async register<T extends object>(name: string, handler: JobHandler<T>, opts: { workers?: number } = {}) {
     this.handlers.set(name, handler);
     await this.start();
     await this.boss.createQueue(name, { name, retryLimit: 3, retryBackoff: true, expireInSeconds: 900 } as PgBoss.Queue);
     if (!env.WORKER_IN_PROCESS) return;
-    await this.boss.work<T>(name, { batchSize: 1, pollingIntervalSeconds: 1 }, async ([job]) => {
-      this.log.log(`${name} ${job.id} started`);
-      try {
-        return await handler(job.data, { id: job.id, name });
-      } catch (e) {
-        this.log.error(`${name} ${job.id} failed: ${(e as Error).message}`);
-        throw e;
-      }
-    });
+    for (let w = 0; w < Math.max(1, opts.workers ?? 1); w++) {
+      await this.boss.work<T>(name, { batchSize: 1, pollingIntervalSeconds: 1 }, async ([job]) => {
+        this.log.log(`${name} ${job.id} started`);
+        try {
+          return await handler(job.data, { id: job.id, name });
+        } catch (e) {
+          this.log.error(`${name} ${job.id} failed: ${(e as Error).message}`);
+          throw e;
+        }
+      });
+    }
   }
 
   /** Cron schedule (pg-boss keeps one schedule per queue name, so calling this on every boot is safe). */

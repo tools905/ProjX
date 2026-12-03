@@ -12,6 +12,7 @@ interface Gr { id: string; evaluationId: string; who: string; project: string; c
 interface Results {
   id: string; title: string; mode: string; course: string; publishedAt: string | null; truthVersion: number | null; ai: 'offline' | 'gemini'; threshold: number; penalty: number;
   progress: { submitted: number; queued: number; done: number; failed: number; stale: number };
+  queue: { running: number; queued: number; runningAll: number; queuedAll: number; cap: number; autoStartAt: string | null };
   criteria: { name: string; max: number }[]; rows: Row[]; failed: { evaluationId: string; name: string; error: string }[]; grievances: Gr[];
 }
 interface Detail {
@@ -69,6 +70,11 @@ function Page({ id }: { id: string }) {
         <div className="card stat"><b className={r.rows.some((x) => x.needsReview) ? 't-r' : ''}>{r.rows.filter((x) => x.needsReview).length}</b><span>To check (models disagree, no evidence, or copying)</span></div>
         <div className="card stat"><b className={openG.length ? 't-r' : ''}>{openG.length}</b><span>Open grievances</span></div>
       </div>
+      <div className="banner" role="status" data-testid="eval-queue"><span>
+        {r.queue.autoStartAt && !p.done && !running
+          ? <>AI evaluation starts automatically at the deadline ({new Date(r.queue.autoStartAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}) for every submitted project. You can also run it now.</>
+          : <>Evaluating now: <b>{r.queue.running}</b> · in queue: <b>{r.queue.queued}</b> · done: <b>{p.done}</b> of {p.submitted}. At most {r.queue.cap} projects are evaluated at the same time{r.queue.runningAll > r.queue.running || r.queue.queuedAll > r.queue.queued ? ` (across all assessments: ${r.queue.runningAll} running, ${r.queue.queuedAll} waiting)` : ''}.</>}
+      </span></div>
       {running && <progress max={p.submitted} value={p.done} style={{ width: '100%' }} aria-label="Evaluation progress" />}
 
       {openG.length > 0 && (

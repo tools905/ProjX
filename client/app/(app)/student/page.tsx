@@ -15,7 +15,7 @@ export default function StudentHome() { return <RoleGate role="student"><Mine />
 
 function Mine() {
   const { data, error, loading, reload } = useApi<{ items: Item[] }>('/v1/student/assessments');
-  const evaluating = !!data?.items.some((i) => i.evaluation && (i.evaluation.state === 'waiting' || i.evaluation.state === 'running'));
+  const evaluating = !!data?.items.some((i) => i.evaluation && ['waiting', 'queued', 'running'].includes(i.evaluation.state));
   useEffect(() => { if (!evaluating) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [evaluating, reload]);
   return (
     <main className="wrap">
@@ -36,7 +36,7 @@ function Mine() {
                     <b className="t-g">Submitted{a.late ? ' late' : ''} · receipt {a.receipt}</b>
                     <div className="ms" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
                       <span style={{ flex: 1 }}>{a.next === 'Results are out' ? 'Results are out: open Grades' : a.next}</span>
-                      {a.evaluation.state !== 'done' && a.next !== 'Results are out' && <progress max={100} value={a.evaluation.pct} aria-label="AI evaluation progress" style={{ width: 90 }} />}
+                      {a.evaluation.state === 'running' && <progress max={100} value={a.evaluation.pct} aria-label="AI evaluation progress" style={{ width: 90 }} />}
                     </div>
                   </div>
                 : <b data-testid="next">{a.next === 'Submitted' ? `Submitted${a.late ? ' late' : ''} · receipt ${a.receipt}` : `Next: ${a.next}`}</b>}

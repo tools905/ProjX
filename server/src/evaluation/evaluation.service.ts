@@ -3,6 +3,7 @@ import type { Prisma, User } from '@prisma/client';
 import { AiService, type ModelSlot, type Schema } from '../ai/ai.service';
 import { fileText, gitContribution, repoText } from '../ai/extract';
 import { DB, type Db } from '../common/db';
+import { env } from '../env';
 import { ApiException } from '../common/errors';
 import { QueueService } from '../queue/queue.service';
 import { WorkService } from '../submissions/work.service';
@@ -50,9 +51,14 @@ export class EvaluationService implements OnModuleInit {
     @Inject(QueueService) private q: QueueService, @Inject(WorkService) private work: WorkService) {}
 
   async onModuleInit() {
-    await this.q.register<{ evaluationId: string }>('eval.project', (d) => this.runProject(d.evaluationId));
+    await this.q.register<{ evaluationId: string }>('eval.project', (d) => this.runProject(d.evaluationId), { workers: env.EVAL_MAX_PARALLEL });
     await this.q.register<{ assessmentId: string }>('eval.similarity', (d) => this.similarity(d.assessmentId));
-    // Started automatically after a submission's files are checked.
+    // At the deadline: evaluate every submitted project of the assessment (nothing submitted = nothing to do).
+    await this.q.register<{ assessmentId: string }>('eval.deadline', async (d) => {
+      const subs = await this.db.submission.count({ where: { assessmentId: d.assessmentId, versions: { some: {} } } });
+      return subs ? this.start(d.assessmentId, 'system') : { queued: 0 };
+    });
+    // Started for a late submission (arrived after the deadline).
     await this.q.register<{ submissionId: string }>('eval.auto', async (d) => {
       const sub = await this.db.submission.findUnique({ where: { id: d.submissionId } });
       return sub ? this.start(sub.assessmentId, 'system', [sub.id]) : { skipped: true };

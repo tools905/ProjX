@@ -81,6 +81,15 @@ export class ResultsController {
     return {
       id: a.id, title: a.title, mode: a.mode, course: `${a.course.code} ${a.course.name}`, publishedAt: iso(a.resultsPublishedAt), truthVersion: t?.version ?? null,
       ai: this.ai.offline ? 'offline' : 'gemini', threshold: a.similarityThreshold, penalty: a.similarityPenaltyPct,
+      // Live queue: projects evaluating now (capped), waiting in line, and when the automatic start happens.
+      queue: await (async () => {
+        const [runningAll, queuedAll] = await Promise.all([
+          this.db.evaluation.count({ where: { current: true, state: 'running' } }),
+          this.db.evaluation.count({ where: { current: true, state: 'queued' } }),
+        ]);
+        return { running: evals.filter((e) => e.state === 'running').length, queued: evals.filter((e) => e.state === 'queued').length, runningAll, queuedAll, cap: env.EVAL_MAX_PARALLEL,
+          autoStartAt: !a.autoEvaluatedAt && a.dueAt && a.dueAt > new Date() ? a.dueAt.toISOString() : null };
+      })(),
       progress: { submitted, queued: busy.length, done: evals.filter((e) => e.state === 'done').length, failed: evals.filter((e) => e.state === 'failed').length,
         stale: evals.filter((e) => e.state === 'done' && t && e.truthVersion < t.version).length },
       criteria: (t ? (t.data as { criteria: { name: string; marks: number }[] }).criteria : []).map((c) => ({ name: c.name, max: c.marks })),

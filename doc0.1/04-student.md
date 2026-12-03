@@ -40,6 +40,8 @@ A team must have at least the minimum number of members before it can submit.
 
 If a teammate changes the files later, everyone's tick is cleared and they get an email to confirm again.
 
+A submission can be **replaced once**, before the deadline.
+
 ![Submit](screens/08-student-submit.png)
 
 ## Step 5. Receipt
@@ -48,7 +50,7 @@ Straight after submitting:
 - a receipt with the time, a fingerprint of every file, and the repository commit,
 - a copy by email to every team member,
 - teammates can **confirm** or **dispute** each other's claims,
-- "What happens next": AI evaluation, then results.
+- "What happens next": AI evaluation starts at the deadline; then the student sees their place in the queue and the percentage done; then "waiting for faculty"; then results.
 
 ![Receipt](screens/09-student-receipt.png)
 

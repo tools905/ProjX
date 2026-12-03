@@ -25,6 +25,13 @@ This is **version 1**. It only changes when a grievance is upheld (version 2, 3,
 6. **Rules the AI follows:** only the faculty standard counts; don't reward length or polish; students praising their own work is not evidence; quote passages that show the criterion itself.
 7. Late penalty and copying penalty are taken off. Faculty changes always win.
 
+## When marking happens
+
+- **At the deadline, automatically.** Until then students can replace their work (once), so the AI marks the final version.
+- **Late submissions** (after the deadline, inside the late window) are marked straight away.
+- Faculty can also press **Run AI evaluation** earlier.
+- **At most 3 projects are marked at the same time** (`EVAL_MAX_PARALLEL`); the rest wait in a queue. Students see "starts at the deadline", then their place in the queue, then the percentage done. Faculty see how many are evaluating, waiting and done.
+
 ## The only step that compares projects: copying
 
 After all projects are marked, ProjX compares the text of every pair of projects (ignoring starter files the faculty gave out). Matching passages are shown side by side. Above the faculty's threshold, the faculty's penalty is taken off automatically. The faculty member can still change it.

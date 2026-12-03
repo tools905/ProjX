@@ -96,6 +96,12 @@ export class TrackerService implements OnModuleInit {
       const due = (await this.rows(a)).filter((r) => ['no_team', 'not_started', 'in_progress'].includes(r.status) && !done.has(r.id)).map((r) => r.id);
       if (due.length) await this.nudge(a, due, 'deadline_48h', null);
     }
-    return { locked: toLock.length, reminded: soon.length };
+    // 3. At the deadline, start AI evaluation of every submitted project (once per assessment).
+    const due = await this.db.assessment.findMany({ where: { status: 'published', autoEvaluatedAt: null, dueAt: { lte: now } }, select: { id: true } });
+    for (const { id } of due) {
+      const claimed = await this.db.assessment.updateMany({ where: { id, autoEvaluatedAt: null }, data: { autoEvaluatedAt: now } });
+      if (claimed.count) await this.q.send('eval.deadline', { assessmentId: id, ownerId: 'system' });
+    }
+    return { locked: toLock.length, reminded: soon.length, evaluating: due.length };
   }
 }

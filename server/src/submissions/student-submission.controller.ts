@@ -193,8 +193,9 @@ export class StudentSubmissionController {
   async replace(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     const { a, s } = await this.svc.context(u, id);
     if (s.status !== 'submitted') return this.out(u, a, s.id);
-    const w = this.svc.window(a);
-    if (w.state === 'closed') throw new ApiException('CONFLICT', w.text, HttpStatus.CONFLICT);
+    // Students may replace their submission once, before the deadline (pilot rule). A new required item from faculty allows an update.
+    const why = this.svc.cannotReplace(a, s);
+    if (why) throw new ApiException('CONFLICT', why, HttpStatus.CONFLICT);
     await this.db.submission.update({ where: { id: s.id }, data: { status: 'draft' } });
     return this.out(u, a, s.id);
   }

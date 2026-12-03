@@ -69,6 +69,14 @@ export class SubmissionService implements OnModuleInit {
     return { state: 'open' as const, text: '' };
   }
 
+  /** Why the student can't replace their submission now, or null if they can (once, before the deadline). */
+  cannotReplace(a: StudentAssessment, s: { versions: unknown[]; needsUpdate: boolean }) {
+    if (s.needsUpdate && a.dueAt && new Date() < a.dueAt) return null;
+    if (a.dueAt && new Date() >= a.dueAt) return 'The deadline has passed, so your submission can’t be replaced.';
+    if (s.versions.length >= 2) return 'You have already replaced your submission once. Only one resubmission is allowed.';
+    return null;
+  }
+
   claimWindowEnd(a: StudentAssessment) { return new Date(a.dueAt!.getTime() + CLAIM_WINDOW_H * 36e5); }
 
   /** What still stops the submit, in plain words. Empty = ready. */
@@ -197,8 +205,9 @@ export class SubmissionService implements OnModuleInit {
     }
     await this.db.submission.update({ where: { id: submissionId }, data: { processing: 'scanned' } });
     await this.db.submission.update({ where: { id: submissionId }, data: { processing: 'waiting_checks' } });
-    // Pilot: AI evaluation starts on its own as soon as the files are checked (each project is marked independently).
-    await this.q.send('eval.auto', { submissionId, ownerId: 'system' });
+    // AI evaluation starts automatically at the deadline (students may still replace their work before it).
+    // A submission that arrives after the deadline (late) is evaluated straight away.
+    if (s.assessment.dueAt && new Date() >= s.assessment.dueAt) await this.q.send('eval.auto', { submissionId, ownerId: 'system' });
     return { ok: true };
   }
 
@@ -216,20 +225,32 @@ export class SubmissionService implements OnModuleInit {
   }
 
   /** Student view of the submission. Never includes integrity results or scores (BR-02). */
-  /** How far the AI evaluation of this submission has got, without any marks (marks stay hidden until faculty publish, BR-02). */
-  async evaluationProgress(assessmentId: string, submissionId: string, resultsPublished: boolean) {
-    const [e, total] = await Promise.all([
-      this.db.evaluation.findFirst({ where: { submissionId, current: true }, select: { id: true, state: true, _count: { select: { scores: true } } } }),
+  /**
+   * Where this submission's AI evaluation is, without any marks (marks stay hidden until faculty publish, BR-02):
+   * scheduled (starts at the deadline) → queued (position in line) → running (criteria done) → done.
+   */
+  async evaluationProgress(assessmentId: string, submissionId: string, resultsPublished: boolean, dueAt: Date | null) {
+    const [e, total, running] = await Promise.all([
+      this.db.evaluation.findFirst({ where: { submissionId, current: true }, select: { id: true, state: true, createdAt: true, _count: { select: { scores: true } } } }),
       this.db.rubricCriterion.count({ where: { assessmentId } }),
+      this.db.evaluation.count({ where: { current: true, state: 'running' } }),
     ]);
-    if (!e) return { state: 'waiting' as const, done: 0, total, pct: 0, published: resultsPublished };
+    const base = { total, running, cap: env.EVAL_MAX_PARALLEL, published: resultsPublished, startsAt: null as string | null, position: null as number | null };
+    if (!e) {
+      const scheduled = !!dueAt && new Date() < dueAt;
+      return { ...base, state: scheduled ? 'scheduled' as const : 'waiting' as const, done: 0, pct: 0, startsAt: scheduled ? dueAt!.toISOString() : null };
+    }
+    if (e.state === 'queued') {
+      const ahead = await this.db.evaluation.count({ where: { current: true, state: 'queued', createdAt: { lt: e.createdAt } } });
+      return { ...base, state: 'queued' as const, done: 0, pct: 0, position: ahead + 1 };
+    }
     const done = e.state === 'done' ? total : Math.min(e._count.scores, total);
-    return { state: e.state === 'queued' ? 'waiting' as const : e.state, done, total, pct: total ? Math.round((done / total) * 100) : 0, published: resultsPublished };
+    return { ...base, state: e.state, done, pct: total ? Math.round((done / total) * 100) : 0 };
   }
 
   async view(u: AuthUser, a: StudentAssessment, s: FullSubmission) {
     const people = await this.work.people(s);
-    const evaluation = s.versions.length ? await this.evaluationProgress(a.id, s.id, !!a.resultsPublishedAt) : null;
+    const evaluation = s.versions.length ? await this.evaluationProgress(a.id, s.id, !!a.resultsPublishedAt, a.dueAt) : null;
     const declared = new Set(s.declarations.map((d) => d.userId));
     const v = s.versions[0];
     const reviewers = new Map(people.map((p) => [p.id, p.name]));
@@ -260,6 +281,7 @@ export class SubmissionService implements OnModuleInit {
       },
       versions: s.versions.length,
       evaluation,
+      replace: v ? { allowed: !this.cannotReplace(a, s), why: this.cannotReplace(a, s), left: Math.max(0, 2 - s.versions.length) } : null,
     };
   }
 }

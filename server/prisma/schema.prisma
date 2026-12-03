@@ -484,6 +484,8 @@ model Assessment {
   similarityThreshold  Int                   @default(40) @map("similarity_threshold")
   similarityPenaltyPct Int                   @default(20) @map("similarity_penalty_pct")
   resultsPublishedAt   DateTime?             @map("results_published_at") @db.Timestamptz
+  /// set when evaluation was started automatically at the deadline (once)
+  autoEvaluatedAt      DateTime?             @map("auto_evaluated_at") @db.Timestamptz
 
   @@index([courseId])
   @@map("assessments")

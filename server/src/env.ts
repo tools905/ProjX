@@ -44,6 +44,8 @@ const schema = z.object({
   GEMINI_MODEL_FALLBACK: z.string().default('gemini-flash-lite-latest'),
   /** Free-tier friendly: at most N calls at once, at least this many ms between call starts. */
   AI_CONCURRENCY: z.coerce.number().default(2),
+  /** At most this many projects are evaluated at the same time (per API instance); the rest wait in the queue. */
+  EVAL_MAX_PARALLEL: z.coerce.number().int().min(1).max(20).default(3),
   AI_MIN_GAP_MS: z.coerce.number().default(4500),
 });
 export const env = schema.parse(process.env);

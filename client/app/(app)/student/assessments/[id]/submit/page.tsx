@@ -21,7 +21,9 @@ interface View {
   receipt: null | { code: string; number: number; submittedAtText: string; submittedBy: string; late: boolean; lateDays: number; penaltyPct: number; fingerprint: string;
     files: { label: string; name: string; size: number; sha256: string }[]; answers: { label: string; kind: string; value: string | Repo }[] };
   versions: number;
-  evaluation: null | { state: 'waiting' | 'running' | 'done' | 'failed'; done: number; total: number; pct: number; published: boolean };
+  evaluation: null | { state: 'scheduled' | 'waiting' | 'queued' | 'running' | 'done' | 'failed'; done: number; total: number; pct: number; published: boolean;
+    startsAt: string | null; position: number | null; running: number; cap: number };
+  replace: null | { allowed: boolean; why: string | null; left: number };
 }
 const size = (b: number) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
@@ -44,7 +46,7 @@ function Submit({ id }: { id: string }) {
     return () => clearInterval(t);
   }, [v?.assessment.mode, v?.status, reload]);
   useEffect(() => { // follow the AI evaluation until it finishes
-    if (!v?.evaluation || v.evaluation.state === 'done' || v.status !== 'submitted') return;
+    if (!v?.evaluation || ['done', 'scheduled'].includes(v.evaluation.state) || v.status !== 'submitted') return;
     const t = setTimeout(reload, 4000); return () => clearTimeout(t);
   }, [v, reload]);
   useEffect(() => {
@@ -263,6 +265,8 @@ function Receipt({ v, base, setData }: { v: View; base: string; setData: (d: Vie
     ['AI evaluation', ev?.state === 'done' ? 'd' : v.processing === 'waiting_checks' ? 'c' : '',
       ev?.state === 'done' ? 'Done. Every criterion is marked, with a reason and quotes from your work.'
         : ev?.state === 'running' ? `Evaluating: ${ev.done} of ${ev.total} criteria (${ev.pct}%)`
+        : ev?.state === 'scheduled' ? `Starts automatically at the deadline (${when(ev.startsAt)}). You can still replace your work until then.`
+        : ev?.state === 'queued' ? `In the queue: #${ev.position}. ${ev.running} of ${ev.cap} evaluations are running now.`
         : ev?.state === 'failed' ? 'Something went wrong. It will be tried again.'
         : 'Queued. AI marks your work against your faculty’s standard, one criterion at a time.'],
     ['Results', ev?.published ? 'd' : ev?.state === 'done' ? 'c' : '', ev?.published ? 'Published. Open Grades to see your marks and the reasons.' : 'Your faculty check the marks and publish them. You’ll get an email.'],
@@ -286,8 +290,10 @@ function Receipt({ v, base, setData }: { v: View; base: string; setData: (d: Vie
           <div className="ms mono" style={{ wordBreak: 'break-all' }}>Fingerprint {r.fingerprint}</div>
           <div className="acts" style={{ justifyContent: 'flex-start' }}>
             <button className="btn" onClick={() => { navigator.clipboard?.writeText(text); toast('Receipt copied'); }}>Copy receipt</button>
-            {v.assessment.window.state !== 'closed' && <button className="btn" onClick={replace}>Replace submission</button>}
+            {v.replace?.allowed && <button className="btn" onClick={replace}>Replace submission{v.replace.left === 1 ? ' (1 left)' : ''}</button>}
           </div>
+          {v.replace && !v.replace.allowed && v.replace.why && <p className="ms" style={{ margin: 0 }}>{v.replace.why}</p>}
+          {v.replace?.allowed && <p className="ms" style={{ margin: 0 }}>You can replace your submission once, before the deadline.</p>}
           <p className="ms" style={{ margin: 0 }}>A copy was emailed to {v.members.length > 1 ? 'everyone on your team' : 'you'}. Keep it as proof.</p>
         </section>
         {v.assessment.mode === 'team' && (
@@ -314,7 +320,7 @@ function Receipt({ v, base, setData }: { v: View; base: string; setData: (d: Vie
           <div className="trail">{steps.map(([t, s, d]) => <div key={t}><i className={s === 'd' ? '' : s === 'c' ? 'o' : ''} style={s === 'f' ? { background: 'var(--r)' } : s === '' ? { opacity: 0.35 } : undefined} />
             <p style={{ margin: 0 }}><b>{t}{s === 'd' ? ' ✓' : ''}</b><span className={s === 'f' ? 't-r' : ''}>{d}</span></p></div>)}</div>
           {v.processing === 'failed' && <p className="t-r" style={{ margin: 0 }}>Please replace your submission and upload the file again.</p>}
-          {ev && ev.state !== 'done' && <div data-testid="eval-progress"><progress max={100} value={ev.pct} aria-label="AI evaluation progress" style={{ width: '100%' }} /><div className="ms">AI evaluation {ev.pct}%</div></div>}
+          {ev && ev.state === 'running' && <div data-testid="eval-progress"><progress max={100} value={ev.pct} aria-label="AI evaluation progress" style={{ width: '100%' }} /><div className="ms">AI evaluation {ev.pct}%</div></div>}
           {ev?.published && <a className="btn p" href={`/student/grades/${v.assessment.id}`}>Check results</a>}
         </section>
       </div>

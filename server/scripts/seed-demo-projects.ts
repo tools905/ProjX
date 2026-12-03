@@ -84,6 +84,8 @@ async function team(id: string, name: string, lead: string, mates: string[]) {
 }
 
 async function evaluated(id: string, n: number) {
+  // Deadlines are in the future, so start the evaluation the way faculty would: "Run AI evaluation".
+  await call(F, 'POST', `/v1/assessments/${id}/evaluate`);
   for (let i = 0; i < 240; i++) {
     const r = await call(F, 'GET', `/v1/assessments/${id}/results`);
     if (r.progress.done >= n && r.progress.queued === 0 && r.rows.every((x: any) => x.similarityPct != null)) return r;
