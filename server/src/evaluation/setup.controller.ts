@@ -89,7 +89,7 @@ export class SetupController {
     const data: Prisma.AssessmentUpdateInput = {};
     const set = <K extends keyof Prisma.AssessmentUpdateInput>(k: K, v: Prisma.AssessmentUpdateInput[K] | undefined | null, label: string) => { if (v != null && v !== '') { data[k] = v; filled.push(label); } };
     set('title', p.title?.slice(0, 120), 'Title');
-    if (p.mode) { set('mode', p.mode, 'Who submits'); if (p.mode === 'team') { data.teamMin = Math.max(2, p.teamMin ?? 2); data.teamMax = Math.max(data.teamMin as number, p.teamMax ?? 4); filled.push('Team size'); } }
+    if (p.mode) { set('mode', p.mode, 'Who submits'); if (p.mode === 'team') { const clamp = (n: number) => Math.min(8, Math.max(1, Math.round(n))); data.teamMin = clamp(p.teamMin ?? 2); data.teamMax = Math.max(data.teamMin as number, clamp(p.teamMax ?? 4)); filled.push('Team size'); } }
     for (const [k, l] of [['opensAt', 'Opens'], ['dueAt', 'Due'], ['teamLockAt', 'Team lock date']] as const) { const d = p[k] ? new Date(p[k]!) : null; if (d && !isNaN(d.getTime())) set(k, d, l); }
     set('weightPct', p.weightPct && p.weightPct >= 1 && p.weightPct <= 100 ? Math.round(p.weightPct) : null, 'Weight');
     set('latePolicy', p.latePolicy, 'Late policy');

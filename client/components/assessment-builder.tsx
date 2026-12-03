@@ -24,6 +24,7 @@ interface A {
   deliverables: Deliverable[]; crossSectionTeams: boolean; autoNudges: boolean;
   understanding: Record<string, string>; similarityThreshold: number; similarityPenaltyPct: number;
 }
+const TEAM_SIZES = [1, 2, 3, 4, 5, 6, 7, 8];
 const STEPS = ['Basics', 'Rubric', 'How you’ll judge it', 'Publish'];
 const toLocal = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
 const fromLocal = (v: string) => (v ? new Date(v).toISOString() : null);
@@ -180,10 +181,22 @@ function Basics({ a, live, patch, reload, onSaved }: { a: A; live: boolean; patc
       {a.mode === 'team' && (
         <div className="grid g2">
           <Field label="Team lock date" id="tl"><input id="tl" className="in" type="datetime-local" value={toLocal(a.teamLockAt)} onChange={(e) => patch({ teamLockAt: fromLocal(e.target.value) })} /></Field>
-          <Field label="Team size" id="tsz"><select id="tsz" className="in" disabled={live} value={`${a.teamMin ?? 2}-${a.teamMax ?? 4}`} onChange={(e) => { const [mn, mx] = e.target.value.split('-').map(Number); patch({ teamMin: mn, teamMax: mx }, true); }}>
-            {['2-3', '2-4', '3-4', '3-5'].map((v) => <option key={v} value={v}>{v.replace('-', ' to ')}</option>)}
-          </select>
-          {!live && <Suggest s={sug.teamSize} current={`${a.teamMin}-${a.teamMax}`} show={(v) => String(v).replace('-', ' to ')} onUse={(v) => { const [mn, mx] = String(v).split('-').map(Number); patch({ teamMin: mn, teamMax: mx }, true); }} />}</Field>
+          <div>
+            <span className="lbl">Team size (members)</span>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <label className="ms" htmlFor="tmin">Smallest</label>
+              <select id="tmin" aria-label="Smallest team" className="in" style={{ width: 'auto' }} disabled={live} value={a.teamMin ?? 2}
+                onChange={(e) => { const mn = Number(e.target.value); patch({ teamMin: mn, teamMax: Math.max(mn, a.teamMax ?? mn) }, true); }}>
+                {TEAM_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+              <label className="ms" htmlFor="tmax">Largest</label>
+              <select id="tmax" aria-label="Largest team" className="in" style={{ width: 'auto' }} disabled={live} value={a.teamMax ?? 4}
+                onChange={(e) => patch({ teamMax: Number(e.target.value) }, true)}>
+                {TEAM_SIZES.filter((n) => n >= (a.teamMin ?? 1)).map((n) => <option key={n} value={n}>{n}</option>)}
+              </select>
+            </div>
+            {!live && <Suggest s={sug.teamSize} current={`${a.teamMin}-${a.teamMax}`} show={(v) => String(v).replace('-', ' to ')} onUse={(v) => { const [mn, mx] = String(v).split('-').map(Number); patch({ teamMin: mn, teamMax: mx }, true); }} />}
+          </div>
           <label className="tog" style={{ gridColumn: '1 / -1' }}><input type="checkbox" checked={a.crossSectionTeams} disabled={live && a.status !== 'published'} onChange={(e) => patch({ crossSectionTeams: e.target.checked }, true)} /><span />Students can team up with classmates from other sections</label>
         </div>
       )}
