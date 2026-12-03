@@ -153,9 +153,12 @@ export class ResultsController {
     const evals = await this.db.evaluation.findMany({ where: { assessmentId: id, current: true, state: 'done' } });
     if (!evals.length) throw new ApiException('CONFLICT', 'Run the AI evaluation first.', HttpStatus.CONFLICT);
     if (await this.db.evaluation.count({ where: { assessmentId: id, current: true, state: { in: ['queued', 'running'] } } })) throw new ApiException('CONFLICT', 'Wait for the evaluation to finish.', HttpStatus.CONFLICT);
-    const first_ = !a.resultsPublishedAt;
+    const before = a.resultsPublishedAt;
     await this.db.assessment.update({ where: { id }, data: { resultsPublishedAt: new Date() } });
-    if (first_) for (const e of evals) {
+    // Email only students released by this publish: everyone the first time, then those marked since the last publish.
+    const firstMarked = before ? new Map((await this.db.evaluation.groupBy({ by: ['submissionId'], where: { assessmentId: id }, _min: { createdAt: true } })).map((g) => [g.submissionId, g._min.createdAt!])) : null;
+    for (const e of evals) {
+      if (firstMarked && firstMarked.get(e.submissionId)! <= before!) continue;
       const s = await this.db.submission.findUniqueOrThrow({ where: { id: e.submissionId } });
       for (const p of await this.work.people(s)) await this.email.send(p.email, 'results.published', `Your result: ${a.title}`, [
         `Hello ${first(p.name)},`, `Your result for ${a.title} is ready, with the reasons for each mark.`, 'If a reason looks wrong, you can raise a grievance from the result page.',
@@ -201,11 +204,17 @@ export class StudentGradesController {
 
   private async mine(u: AuthUser, assessmentId: string) {
     const { a } = await this.work.forStudent(u, assessmentId);
-    if (!a.resultsPublishedAt) return { a, e: null };
+    if (!a.resultsPublishedAt) return { a, e: null, submitted: false };
     const team = a.mode === 'team' ? await this.work.teamOf(a.id, u.id) : null;
     const sub = await this.db.submission.findUnique({ where: { assessmentId_ownerKey: { assessmentId, ownerKey: team?.id ?? u.id } } });
-    const e = sub && await this.db.evaluation.findFirst({ where: { submissionId: sub.id, current: true }, include: { scores: { orderBy: { position: 'asc' } }, grievances: { orderBy: { createdAt: 'desc' } } } });
-    return { a, e };
+    let e = sub && await this.db.evaluation.findFirst({ where: { submissionId: sub.id, current: true }, include: { scores: { orderBy: { position: 'asc' } }, grievances: { orderBy: { createdAt: 'desc' } } } });
+    // A project first marked after the last publish stays hidden until faculty publish again (no scores before faculty publish).
+    if (e) {
+      const firstEval = await this.db.evaluation.findFirst({ where: { submissionId: sub!.id }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
+      if (firstEval!.createdAt > a.resultsPublishedAt) e = null;
+    }
+    const submitted = !!sub && (await this.db.submissionVersion.count({ where: { submissionId: sub.id } })) > 0;
+    return { a, e, submitted };
   }
 
   @Get()
@@ -227,9 +236,10 @@ export class StudentGradesController {
   @Get(':id')
   @Can('grade.viewOwn')
   async one(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    const { a, e } = await this.mine(u, id);
+    const { a, e, submitted } = await this.mine(u, id);
     if (!a.resultsPublishedAt) return { id, title: a.title, published: false };
-    if (!e) return { id, title: a.title, published: true, result: null };
+    // Submitted after this batch's results went out: not marked yet (marking starts at the deadline), so say that rather than "no result".
+    if (!e) return { id, title: a.title, published: true, result: null, pending: submitted ? { startsAt: a.dueAt && a.dueAt > new Date() ? a.dueAt.toISOString() : null } : null };
     return {
       id, title: a.title, published: true, course: `${a.course.code} ${a.course.name}`,
       result: e.state !== 'done' ? { updating: true } : {

@@ -9,7 +9,7 @@ import { json, useApi } from '@/lib/hooks';
 interface Score { id: string; name: string; max: number; score: number; reasoning: string; evidence: { quote: string; source: string }[]; adjustReason: string | null }
 interface G { id: string; scoreId: string | null; text: string; state: 'open' | 'upheld' | 'rejected'; ruling: string | null; mine: boolean }
 interface R {
-  id: string; title: string; published: boolean; course?: string;
+  id: string; title: string; published: boolean; course?: string; pending?: { startsAt: string | null } | null;
   result?: null | { updating: boolean; final?: number; total?: number; max?: number; latePenaltyPct?: number; penaltyPct?: number; summary?: string | null; scores?: Score[] };
   grievances?: G[];
 }
@@ -33,7 +33,10 @@ function Result({ id }: { id: string }) {
       <Link className="back" href="/student/grades">← Grades</Link>
       <div className="head"><div><h1>{r.title}</h1>{r.course && <p className="sub">{r.course}</p>}</div></div>
       {!r.published && <div className="card" data-testid="not-published"><b>Being reviewed</b><p className="sub">Your faculty haven’t published results yet. You’ll get an email when they do.</p></div>}
-      {r.published && !res && <div className="card"><b>No result</b><p className="sub">We have no evaluated submission from you for this project.</p></div>}
+      {r.published && !res && r.pending && <div className="card" data-testid="pending"><b>Waiting for AI evaluation</b><p className="sub">{r.pending.startsAt
+        ? `Your submission is in. AI evaluation starts at the deadline, ${new Date(r.pending.startsAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}. Your faculty then review it, and your result appears here.`
+        : 'Your submission is in. It is being evaluated or waiting for your faculty to review it. Your result appears here once they publish it.'}</p></div>}
+      {r.published && !res && !r.pending && <div className="card"><b>No result</b><p className="sub">You didn’t submit anything for this project.</p></div>}
       {res?.updating && <div className="card"><b>Being updated</b><p className="sub">Your project is being evaluated again after a grievance ruling. Check back in a few minutes.</p></div>}
       {res && !res.updating && (
         <>
