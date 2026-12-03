@@ -15,7 +15,7 @@ export class EmailService {
       + (cta ? `<p><a href="${esc(cta.url)}" style="display:inline-block;background:#23432f;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:600">${esc(cta.label)}</a></p>` : '')
       + `<p style="color:#69736c;font-size:13px">ProjX${env.EMAIL_FOOTER ? `, ${esc(env.EMAIL_FOOTER)}` : ''}</p>`;
     const row = await this.db.emailOutbox.create({ data: { to, subject, html: body, text: paragraphs.join('\n\n') + (cta ? `\n\n${cta.label}: ${cta.url}` : ''), kind } });
-    await this.mailer.queue(row.id);
+    await this.mailer.queue(row.id, to);
     return row;
   }
 }

@@ -1,4 +1,5 @@
-import { Body, Controller, Get, HttpStatus, Inject, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpStatus, Inject, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { z } from 'zod';
 import { AiService } from '../ai/ai.service';
 import { Can, CurrentUser } from '../auth/decorators';
@@ -11,12 +12,26 @@ import { env } from '../env';
 import { first, iso, WorkService } from '../submissions/work.service';
 import { EvaluationService } from './evaluation.service';
 import { TruthService } from './truth.service';
+import { ReportsService } from './reports.service';
+import { sendXlsx } from './oversight.controller';
 
 /** Faculty: run the AI evaluation, see the ranked batch with reasons, adjust, publish, rule on grievances. */
 @Controller('v1')
 export class ResultsController {
   constructor(@Inject(DB) private db: Db, @Inject(WorkService) private work: WorkService, @Inject(EvaluationService) private evals: EvaluationService,
-    @Inject(TruthService) private truth: TruthService, @Inject(EmailService) private email: EmailService, @Inject(AiService) private ai: AiService) {}
+    @Inject(TruthService) private truth: TruthService, @Inject(EmailService) private email: EmailService, @Inject(AiService) private ai: AiService,
+    @Inject(ReportsService) private reports: ReportsService) {}
+
+  /** Faculty: the batch ranking as an Excel sheet (same numbers as the Results page). */
+  @Get('assessments/:id/results/export')
+  @Can('grade.edit')
+  async export(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
+    const a = await this.work.forFaculty(u, id);
+    const r = await this.reports.ranking(id);
+    await this.reports.audit(u, 'EXPORT results ranking', 'assessment', id);
+    const name = a.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+    sendXlsx(res, `projx-ranking-${name}.xlsx`, this.reports.workbook([{ ...this.reports.rankingSheet('Ranking', r) }]));
+  }
 
   @Post('assessments/:id/evaluate')
   @Can('grade.edit')

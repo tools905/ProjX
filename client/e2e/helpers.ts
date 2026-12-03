@@ -2,22 +2,19 @@ import { expect, type Page } from '@playwright/test';
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 export const D = '@demo.projx.in';
 
-/** Signs in through the real flow: request code → read it from the dev outbox → verify. */
+/**
+ * Signs in through the real login page: email → "Send code" → type the code → Verify.
+ * Supabase now emails real codes over SMTP, so the test never lets the browser ask Supabase to send one
+ * (demo addresses would bounce). Instead it gets a valid code from Supabase's admin API, which sends nothing.
+ */
 export async function signIn(page: Page, local: string) {
   const email = local + D;
+  await page.route('**/auth/v1/otp**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
   await page.goto('/login');
-  const since = Date.now();
   await page.getByLabel('University email').fill(email);
   await page.getByRole('button', { name: 'Send code' }).click();
   await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
-  let code = '';
-  await expect.poll(async () => {
-    const r = await page.request.get(`${API}/v1/dev/outbox?to=${encodeURIComponent(email)}`);
-    const m = (await r.json()).items.find((x: { createdAt: string }) => new Date(x.createdAt).getTime() > since - 5000);
-    code = m?.subject.match(/(\d{6})/)?.[1] ?? '';
-    return code;
-  }, { timeout: 20_000 }).not.toBe('');
-  await page.getByLabel('One-time code').fill(code);
+  await page.getByLabel('One-time code').fill(await otpFor(local));
   await page.getByRole('button', { name: 'Verify' }).click();
 }
 
@@ -57,6 +54,14 @@ loadEnv({ path: `${__dirname}/../../server/.env.local` });
 const SB_URL = process.env.SUPABASE_URL!;
 const ref = new URL(SB_URL).hostname.split('.')[0];
 const tokens = new Map<string, unknown>();
+
+/** A fresh 6-digit sign-in code for `local`, from Supabase's admin API (no email is sent). */
+export async function otpFor(local: string) {
+  const admin = createClient(SB_URL, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
+  const { data, error } = await admin.auth.admin.generateLink({ type: 'magiclink', email: local + D });
+  if (error) throw error;
+  return data.properties.email_otp;
+}
 
 /** Signs `local` in through Supabase's admin API (generateLink → verifyOtp) and returns the session. */
 export async function sessionFor(local: string) {

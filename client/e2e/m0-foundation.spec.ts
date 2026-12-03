@@ -26,10 +26,11 @@ for (const [who, home, nav] of [
   });
 }
 
-test('the code email shows up in /outlook', async ({ browser }) => {
-  const page = await pageAs(browser, 'rohan.mehta'); // real code flow; this user is not used by other suites
+test('the dev mailbox (/outlook) lists the app’s emails', async ({ browser }) => {
+  // Sign-in codes now go out by real email (Supabase SMTP); app emails are still logged here.
+  const page = await pageAs(browser, 'rohan.mehta');
   await page.goto('/outlook');
-  await expect(page.getByTestId('mail-row').first()).toContainText('Your ProjX sign-in code');
+  await expect(page.getByTestId('mail-row').first()).toBeVisible();
 });
 
 test('Prof. R. Menon switches between faculty and programme admin', async ({ browser }) => {

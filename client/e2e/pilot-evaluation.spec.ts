@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import * as XLSX from 'xlsx';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { loggedIn, sessionFor, useRole } from './helpers';
 
 /**
@@ -138,4 +138,35 @@ test('a student raises a grievance; faculty uphold it; the clarification re-eval
   await expect(fac.getByRole('status').filter({ hasText: 'Upheld' })).toBeVisible();
   await expect(fac.getByTestId('rank-row')).toHaveCount(2); // the re-evaluated project stays in the ranking
   await expect(fac.getByText(/source of truth v2/)).toBeVisible({ timeout: 700_000 });
+});
+
+test('faculty download the batch ranking as Excel', async () => {
+  await fac.goto(`/faculty/assessments/${assessmentId}/results`);
+  await expect(fac.getByTestId('rank-row')).toHaveCount(2);
+  const [dl] = await Promise.all([fac.waitForEvent('download'), fac.getByRole('button', { name: 'Download Excel' }).click()]);
+  const wb = XLSX.read(readFileSync(await dl.path()));
+  const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets['Ranking']!);
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toMatchObject({ Rank: 1 });
+  expect(Object.keys(rows[0]!)).toEqual(expect.arrayContaining(['Team / student', 'Members', 'Retrieval design (/3)', 'Final (/10)', 'Copying %']));
+});
+
+test('programme manager oversees faculty, batches, rankings, grievances and the learning loop, and downloads them', async ({ browser }) => {
+  const admin = await loggedIn(browser, 'vikram.nair', '/admin/overview');
+  await expect(admin.getByRole('heading', { name: 'Overview' })).toBeVisible();
+  await expect(admin.getByTestId('faculty-table')).toContainText('Prof. R. Menon');
+  await admin.getByRole('tab', { name: 'Batches' }).click();
+  await expect(admin.getByTestId('batches-table')).toContainText(BATCH);
+  await admin.getByRole('tab', { name: 'Rankings' }).click();
+  const opt = await admin.getByLabel('Assessment').locator('option', { hasText: `RAG assistant ${RUN}` }).getAttribute('value');
+  await admin.getByLabel('Assessment').selectOption(opt!);
+  await expect(admin.getByTestId('admin-rank-row')).toHaveCount(2);
+  await admin.getByRole('tab', { name: 'Grievances' }).click();
+  await expect(admin.getByTestId('grievances-table')).toContainText('appendix');
+  await admin.getByRole('tab', { name: 'Learning loop' }).click();
+  await expect(admin.getByTestId('learning-table')).toContainText('Citations listed in an appendix count as citing sources.');
+  const [dl] = await Promise.all([admin.waitForEvent('download'), admin.getByRole('button', { name: 'Download everything (Excel)' }).click()]);
+  const wb = XLSX.read(readFileSync(await dl.path()));
+  expect(wb.SheetNames).toEqual(expect.arrayContaining(['Faculty', 'Batches', 'Grievances', 'Learning loop']));
+  expect(wb.SheetNames.some((n) => n.startsWith(`RAG assistant ${RUN}`))).toBe(true);
 });

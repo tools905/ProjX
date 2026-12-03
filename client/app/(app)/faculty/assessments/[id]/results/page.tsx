@@ -4,6 +4,7 @@ import { use, useEffect, useState } from 'react';
 import { RoleGate } from '@/components/role-gate';
 import { Drawer, ErrorCard, Loading, Modal, errText, useConfirm, useToast } from '@/components/ui';
 import { api } from '@/lib/api';
+import { downloadFile } from '@/lib/download';
 import { json, useApi } from '@/lib/hooks';
 
 interface Row { evaluationId: string; rank: number; name: string; members: string[]; roll: string | null; final: number; total: number; similarityPct: number | null; penaltyPct: number; latePenaltyPct: number; needsReview: boolean; grievances: number; reevaluating: boolean; scores: { name: string; score: number; max: number; red: boolean; adjusted: boolean }[] }
@@ -55,6 +56,7 @@ function Page({ id }: { id: string }) {
         <div><h1>{r.title}: results</h1><p className="sub">{r.course} · marked against your source of truth v{r.truthVersion ?? 1}{r.ai === 'offline' ? ' · AI offline (no key): stand-in marking' : ''}</p></div>
         <div className="acts">
           <Link className="btn" href={`/faculty/assessments/${id}/students`}>Students</Link>
+          <button className="btn" disabled={!r.rows.length} onClick={() => downloadFile(`/v1/assessments/${id}/results/export`, 'projx-ranking.xlsx').then(() => toast('Ranking downloaded')).catch((e) => toast(errText(e)))}>Download Excel</button>
           {/* The one thing to do now is the primary button: evaluate when there is unmarked work, publish when marked and not yet published. */}
           <button className={`btn ${needEval ? 'p' : ''}`} disabled={running || !p.submitted} onClick={evaluate}>{p.done ? (p.stale ? `Re-evaluate ${p.stale} with clarifications` : 'Evaluate new submissions') : 'Run AI evaluation'}</button>
           <button className={`btn ${!needEval && !r.publishedAt ? 'p' : ''}`} disabled={running || comparing || !p.done} onClick={publish}>{r.publishedAt ? 'Publish again' : 'Publish results'}</button>

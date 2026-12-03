@@ -25,6 +25,8 @@ const schema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   EMAIL_FROM: z.string().default('ProjX <no-reply@projx.local>'),
+  /** Never deliver to these domains (seeded demo and test accounts). Comma-separated. They stay in the dev mailbox only. */
+  EMAIL_SKIP_DOMAINS: z.string().default('demo.projx.in'),
   /** Shown at the bottom of every email, e.g. "Deloitte AI Workshops". */
   EMAIL_FOOTER: z.string().default('Demo University'),
   /** Two different model generations, so the cross-check is real. The free tier has no Pro quota and Flash is often overloaded; these answer in ~1-2 s. */

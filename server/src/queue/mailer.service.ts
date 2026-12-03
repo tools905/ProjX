@@ -24,15 +24,19 @@ export class MailerService implements OnModuleInit {
     if (this.transport) this.log.log(`SMTP delivery on via ${env.SMTP_HOST} as ${env.EMAIL_FROM}`);
   }
 
-  /** Queue delivery of an outbox row. No-op without SMTP. */
-  async queue(outboxId: string) {
-    if (this.transport) await this.q.send('email.send', { outboxId, ownerId: 'system' });
+  private skip = env.EMAIL_SKIP_DOMAINS.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);
+  /** Demo and test addresses are never sent for real (they would bounce and use up the daily sending limit). */
+  deliverable(to: string) { return !this.skip.includes(to.split('@')[1]?.toLowerCase() ?? ''); }
+
+  /** Queue delivery of an outbox row. No-op without SMTP, or for demo/test addresses. */
+  async queue(outboxId: string, to?: string) {
+    if (this.transport && (!to || this.deliverable(to))) await this.q.send('email.send', { outboxId, ownerId: 'system' });
   }
 
   /** Idempotent: an email already marked sent is not sent again on a retry. */
   private async deliver(outboxId: string) {
     const m = await this.db.emailOutbox.findUnique({ where: { id: outboxId } });
-    if (!m || m.sentAt || !this.transport) return { skipped: true };
+    if (!m || m.sentAt || !this.transport || !this.deliverable(m.to)) return { skipped: true };
     await this.transport.sendMail({ from: env.EMAIL_FROM, to: m.to, subject: m.subject, html: m.html, text: m.text ?? undefined });
     await this.db.emailOutbox.update({ where: { id: outboxId }, data: { sentAt: new Date() } });
     return { sent: true };

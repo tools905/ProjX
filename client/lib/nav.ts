@@ -16,6 +16,7 @@ export const NAV: Record<Role, NavItem[]> = {
   // Simple admin experience (decision 2 Dec 2026): Dashboard is the action hub. Later items appear as milestones land.
   programme_admin: [
     { href: '/admin', label: 'Dashboard', icon: 'dash', milestone: 'M1', blurb: 'What needs your attention, and progress across courses.' },
+    { href: '/admin/overview', label: 'Overview', icon: 'results', milestone: 'P', blurb: 'Every faculty member, batch, ranking and grievance, with Excel downloads.' },
     { href: '/admin/students', label: 'Students', icon: 'people', milestone: 'M1', blurb: 'Rosters by section, and importing students or staff.' },
     { href: '/admin/settings', label: 'Settings', icon: 'gear', milestone: 'M1', blurb: 'Term and courses, people, policies, outcomes and rubric templates.' },
   ],
