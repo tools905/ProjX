@@ -9,6 +9,17 @@ import { primeMe } from '@/components/me-provider';
 
 const NOT_REGISTERED = "This email isn't registered with ProjX. Contact your programme office.";
 
+/** Seeded demo users (shown on the login page unless NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS=false). Their emails only go to /outlook. */
+const SHOW_DEMO = process.env.NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS !== 'false';
+const DEMO_ACCOUNTS = [
+  { role: 'Programme manager', name: 'Dr. Vikram Nair', email: 'vikram.nair@demo.projx.in' },
+  { role: 'Faculty + manager', name: 'Prof. R. Menon', email: 'r.menon@demo.projx.in' },
+  { role: 'Faculty', name: 'Prof. Divya Menon', email: 'divya.menon@demo.projx.in' },
+  { role: 'Student', name: 'Diya Malhotra', email: 'diya.malhotra@demo.projx.in' },
+  { role: 'Student', name: 'Kiran Patel', email: 'kiran.patel@demo.projx.in' },
+  { role: 'Student', name: 'Meera Krishnan', email: 'meera.krishnan@demo.projx.in' },
+];
+
 function LoginForm() {
   // Wake the API (Render may have it asleep) while the person types their email.
   useEffect(() => { fetch(`${API_URL}/v1/health`).catch(() => undefined); }, []);
@@ -20,10 +31,12 @@ function LoginForm() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
-  async function sendCode(e: React.FormEvent) {
-    e.preventDefault();
+  async function sendCode(e?: React.FormEvent, demo?: string) {
+    e?.preventDefault();
+    const addr = (demo ?? email).trim().toLowerCase();
+    if (demo) setEmail(demo);
     setErr(''); setBusy(true);
-    const { error } = await supabase().auth.signInWithOtp({ email: email.trim().toLowerCase(), options: { shouldCreateUser: false } });
+    const { error } = await supabase().auth.signInWithOtp({ email: addr, options: { shouldCreateUser: false } });
     setBusy(false);
     if (error) {
       // Supabase answers "Signups not allowed for otp" for unknown emails when shouldCreateUser=false.
@@ -70,6 +83,20 @@ function LoginForm() {
           </form>
           <p className="sub">Invite-only. Your university sets up your access.</p>
           <p className="sub" style={{ fontSize: 13 }}>Testing? Codes arrive in the <a className="lnk" href="/outlook" target="_blank">dev mailbox</a>.</p>
+          {SHOW_DEMO && (
+            <section className="card" style={{ marginTop: 6, background: 'var(--s2)' }} data-testid="demo-accounts">
+              <b>Demo accounts</b>
+              <p className="ms" style={{ margin: '4px 0 10px' }}>Click one to send its code, then copy the code from the <a className="lnk" href="/outlook" target="_blank">dev mailbox</a>. Demo emails are never really sent.</p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {DEMO_ACCOUNTS.map((d) => (
+                  <button key={d.email} type="button" className="lrow" disabled={busy} onClick={() => sendCode(undefined, d.email)}
+                    style={{ background: 'none', border: 0, borderTop: '1px solid var(--line)', padding: '8px 0', textAlign: 'left', cursor: 'pointer', color: 'inherit', display: 'flex', gap: 8 }}>
+                    <span style={{ flex: 1 }}><b>{d.name}</b><div className="ms mono">{d.email}</div></span><span className="pill n">{d.role}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
         </>
       ) : (
         <>
