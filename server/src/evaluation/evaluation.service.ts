@@ -174,14 +174,14 @@ export class EvaluationService implements OnModuleInit {
     if (this.ai.offline) j = this.offlineJudge(slot, c, project);
     else {
       const standard = {
-        project: { title: truth.title, brief: truth.brief, facultyUnderstanding: truth.understanding },
+        project: { title: truth.title, brief: truth.brief, facultyUnderstanding: (({ guidelines: _g, guidelinesFile: _f, ...u }) => u)(truth.understanding) },
         criterion: { name: c.name, description: c.description, maxMarks: c.marks, levels: c.levels, whatExcellentLooksLike: c.guide.excellent, whatAverageLooksLike: c.guide.average,
           whatWeakLooksLike: c.guide.weak, mustHave: c.guide.mustHave, commonMistakes: c.guide.mistakes, ignore: c.guide.ignore },
       };
       // Project text first: it is the same for every criterion, so Gemini can reuse it (implicit prefix caching).
       const ask = withSummary ? `\n\nAlso fill "summary": in 3 sentences, what this project does and how well it meets the brief. Quote nothing there.` : '';
       j = await this.ai.json<Judgement & { summary?: string }>(`evaluate:${c.name}`, slot, SYSTEM,
-        `PROJECT TEXT\n${project}\n\n=== END OF PROJECT TEXT\n\nFACULTY STANDARD\n${JSON.stringify(standard, null, 1)}\n\n${clar.length ? `FACULTY CLARIFICATIONS\n- ${clar.join('\n- ')}\n\n` : ''}Judge the project against this criterion only.${ask}`,
+        `PROJECT TEXT\n${project}\n\n=== END OF PROJECT TEXT\n\n${truth.understanding.guidelines ? `FACULTY GUIDELINES DOCUMENT (${truth.understanding.guidelinesFile ?? 'guidelines'}): the faculty's own brief and expectations. Use it as context for the standard below; it does not replace the criterion.\n${truth.understanding.guidelines}\n\n=== END OF GUIDELINES\n\n` : ''}FACULTY STANDARD\n${JSON.stringify(standard, null, 1)}\n\n${clar.length ? `FACULTY CLARIFICATIONS\n- ${clar.join('\n- ')}\n\n` : ''}Judge the project against this criterion only.${ask}`,
         withSummary ? { ...JUDGE_SCHEMA, properties: { ...JUDGE_SCHEMA.properties, summary: { type: 'string' } } } : JUDGE_SCHEMA);
     }
     const hay = squash(project);

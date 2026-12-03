@@ -1,44 +1,78 @@
 'use client';
 import Link from 'next/link';
-import { useState } from 'react';
-import { BatchUpload } from '@/components/batch-upload';
+import { Bars } from '@/components/charts';
+import { useMe } from '@/components/me-provider';
 import { RoleGate } from '@/components/role-gate';
-import { ErrorCard, Loading, useToast } from '@/components/ui';
+import { CountUp } from '@/components/swipe';
+import { ErrorCard, Loading } from '@/components/ui';
+import { countdown } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 
-interface C { id: string; code: string; name: string; programme: string; term: string; isOwner: boolean; sections: { name: string; students: number }[]; students: number; cos: { total: number; approved: number; pending: number }; assessments: { draft: number; published: number }; toGrade: number }
+export interface Batch {
+  id: string; title: string; status: string; mode: string; course: string; dueAt: string | null; resultsPublishedAt: string | null; students: number; submitted: number; late: number;
+  marking: number; marked: number; failed: number; check: number; copying: number; grievancesOpen: number; grievances: number; unreleased: number; max: number | null; avg: number | null; median: number | null; pass: number | null;
+}
+interface O {
+  totals: { open: number; submitted: number; marked: number; toPublish: number; check: number; grievances: number };
+  actions: { kind: string; text: string; href: string; tone: 'g' | 'a' | 'r' | 'b' }[]; upcoming: Batch[]; batches: Batch[];
+}
+const hello = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 
-/** Faculty landing: My courses (F-PROG-07). */
-export default function FacultyHome() { return <RoleGate role="faculty"><Courses /></RoleGate>; }
+/** Faculty landing: Overview. What needs doing now, and how each batch is doing. */
+export default function FacultyOverview() { return <RoleGate role="faculty"><Overview /></RoleGate>; }
 
-function Courses() {
-  const { data, error, loading, reload } = useApi<{ items: C[] }>('/v1/faculty/courses');
-  const [batch, setBatch] = useState(false);
-  const toast = useToast();
+function Overview() {
+  const { me } = useMe();
+  const { data, error, loading, reload } = useApi<O>('/v1/faculty/overview');
+  const name = me.user.name.replace(/^(Dr|Prof)\.\s+/, '').split(' ').slice(-1)[0];
+  const marked = data?.batches.filter((b) => b.avg != null && b.max) ?? [];
   return (
     <main className="wrap">
-      <div className="head"><div><h1>My courses</h1><p className="sub">Your live courses and batches.</p></div>
-        <div className="acts"><button className="btn" disabled={!data?.items.length} onClick={() => setBatch(true)}>+ Add a batch</button><Link className="btn p" href="/faculty/assessments">Assessments</Link></div></div>
-      {batch && data && <BatchUpload courses={data.items} onClose={() => setBatch(false)} onDone={(n) => { setBatch(false); toast(`${n} students added and emailed`); reload(); }} />}
+      <div className="head rise"><div><p className="eye" style={{ margin: 0 }}>{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+        <h1>{hello()}, {me.user.name.startsWith('Prof') ? 'Prof.' : me.user.name.startsWith('Dr') ? 'Dr' : ''} {name}</h1>
+        <p className="sub">{data ? (data.actions.length ? `${data.actions.length} thing${data.actions.length > 1 ? 's' : ''} need${data.actions.length > 1 ? '' : 's'} your attention.` : 'Nothing needs your attention right now.') : 'Loading…'}</p></div>
+        <Link className="btn p" href="/faculty/assessments">Assessments</Link></div>
       {loading && !data && <Loading />}
       {error && <ErrorCard error={error} retry={reload} />}
-      {data && !data.items.length && <div className="card" data-testid="no-courses"><b>No courses yet</b><p className="sub">Your programme office has not assigned you a course this term.</p></div>}
-      <div className="grid g2">
-        {data?.items.map((c) => (
-          <article className="card hcard" key={c.id} data-testid="course-card">
-            <div className="ch"><div><span className="eye">{c.programme} · {c.term}</span><h2>{c.code} {c.name}</h2></div>{c.toGrade > 0 && <span className="pill a">{c.toGrade} to grade</span>}</div>
-            <div className="grid g3">
-              <div className="stat"><b>{c.students}</b><span>Students</span></div>
-              <div className="stat" title={c.sections.map((s) => `${s.name} (${s.students})`).join('\n')}><b>{c.sections.length}</b><span>{c.sections.length === 1 ? c.sections[0]!.name : `Batches · ${c.sections.slice(-2).map((s) => s.name).join(', ')}${c.sections.length > 2 ? ` +${c.sections.length - 2} more` : ''}`}</span></div>
-              <div className="stat"><b>{c.assessments.published}</b><span>Assessments</span></div>
-            </div>
-            <div className="cardfoot">
-              {c.cos.pending ? <span className="pill a">Outcomes waiting for approval</span> : c.cos.total ? <span className="pill g">{c.cos.approved} outcomes approved</span> : <span className="pill n">Course outcomes (optional)</span>}
-              <Link className="btn" href={`/faculty/courses/${c.id}`}>{c.cos.total ? 'Course outcomes' : 'Add outcomes'}</Link>
-            </div>
-          </article>
-        ))}
-      </div>
+      {data && (
+        <>
+          <div className="grid g3 rise" style={{ animationDelay: '60ms' }} data-testid="faculty-totals">
+            {([['Open assessments', data.totals.open, 'var(--b)'], ['Projects submitted', data.totals.submitted, 'var(--ink)'], ['Marked by AI', data.totals.marked, 'var(--g)'],
+              ['Ready to publish', data.totals.toPublish, 'var(--g)'], ['Marked “Check”', data.totals.check, 'var(--a)'], ['Open grievances', data.totals.grievances, 'var(--r)']] as const).map(([l, n, c]) => (
+              <div key={l} className="card kpi"><b className="mono" style={{ color: n ? c : 'var(--ink3)' }}><CountUp to={n} /></b><span className="ms">{l}</span></div>
+            ))}
+          </div>
+          <div className="split rise" style={{ animationDelay: '120ms' }}>
+            <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <h2>Needs your attention</h2>
+              {!data.actions.length && <p className="sub">You’re all caught up.</p>}
+              {data.actions.map((x, i) => (
+                <Link key={i} href={x.href} className="act" data-testid="action" style={{ animation: `rise .4s ${i * 50}ms both` }}>
+                  <span className="adot" style={{ background: `var(--${x.tone})` }} /><span style={{ flex: 1 }}>{x.text}</span><span className="t-g">→</span>
+                </Link>
+              ))}
+            </section>
+            <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <h2>Coming up</h2>
+              {!data.upcoming.length && <p className="sub">No deadlines ahead.</p>}
+              {data.upcoming.map((b) => (
+                <Link key={b.id} href={`/faculty/assessments/${b.id}/insights`} className="act" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                  <span className="ch"><b>{b.title}</b><span className="pill b">{countdown(b.dueAt)}</span></span>
+                  <span className="sbar"><i style={{ width: `${b.students ? (b.submitted / b.students) * 100 : 0}%`, background: 'var(--g)' }} /></span>
+                  <span className="ms">{b.submitted} {b.mode === 'team' ? 'teams submitted' : `of ${b.students} submitted`}</span>
+                </Link>
+              ))}
+            </section>
+          </div>
+          {marked.length > 0 && (
+            <section className="card rise" style={{ animationDelay: '180ms', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="ch"><h2>Batch averages</h2><Link className="ms" href="/faculty/reports">All reports →</Link></div>
+              <Bars label="Average mark by assessment" unit="%" max={100}
+                data={marked.map((b) => ({ label: b.title, value: Math.round((b.avg! / b.max!) * 100), hint: `${b.marked} marked · pass ${b.pass ?? '—'}%` }))} />
+            </section>
+          )}
+        </>
+      )}
     </main>
   );
 }

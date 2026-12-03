@@ -15,7 +15,7 @@ test('signed-out users are sent to login', async ({ page }) => {
 
 for (const [who, home, nav] of [
   ['vikram.nair', '/admin', 'Dashboard'],
-  ['divya.menon', '/faculty', 'My courses'],
+  ['divya.menon', '/faculty', 'Overview'],
   ['rohan.mehta', '/student', 'Today'],
 ] as const) {
   test(`${who} signs in and lands on ${home}`, async ({ browser }) => {

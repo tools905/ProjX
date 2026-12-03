@@ -210,6 +210,7 @@ function Basics({ a, live, patch, reload, onSaved }: { a: A; live: boolean; patc
       <p className="ms" style={{ margin: '-8px 0 0' }}>Term runs {a.term.startsOn} to {a.term.endsOn}.</p>
       <Field label="Brief for students" id="br"><textarea id="br" className="in" rows={4} value={a.brief} onChange={(e) => patch({ brief: e.target.value })} placeholder="What students should build, and what to submit." /></Field>
       <DeliverablesEditor<A> assessmentId={a.id} items={a.deliverables} live={live} onSaved={onSaved} />
+      <Guidelines a={a} live={live} reload={reload} />
       <div>
         <span className="lbl">Starter code or templates to exclude from similarity</span>
         <label className="drop" htmlFor="excl" style={{ padding: 18 }}>
@@ -221,6 +222,39 @@ function Basics({ a, live, patch, reload, onSaved }: { a: A; live: boolean; patc
         ))}
       </div>
     </>
+  );
+}
+
+/** Faculty's guidelines document (PDF/Word): its text joins the source of truth so the AI reads it for every project. */
+function Guidelines({ a, live, reload }: { a: A; live: boolean; reload: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  const g = a.understanding.guidelines, name = a.understanding.guidelinesFile;
+  async function up(f: File) {
+    setBusy(true);
+    try { const fd = new FormData(); fd.append('file', f); const r = await api<{ chars: number }>(`/v1/assessments/${a.id}/guidelines`, { method: 'POST', body: fd }); toast(`Read ${f.name}: ${Math.round(r.chars / 100) / 10}k characters. The AI will use it as context.`); reload(); }
+    catch (e) { toast(errText(e)); } finally { setBusy(false); }
+  }
+  async function drop() { try { await api(`/v1/assessments/${a.id}/guidelines`, json('DELETE')); toast('Guidelines removed'); reload(); } catch (e) { toast(errText(e)); } }
+  return (
+    <div data-testid="guidelines">
+      <span className="lbl">Guidelines document for the AI (optional)</span>
+      {g ? (
+        <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="ch"><span><b>{name ?? 'Guidelines'}</b> <span className="ms">· {Math.round(g.length / 100) / 10}k characters read</span></span>
+            <span className="acts" style={{ margin: 0 }}><button className="abtn" onClick={() => setOpen(!open)}>{open ? 'Hide text' : 'Show what was read'}</button>{!live && <button className="abtn del" onClick={drop}>Remove</button>}</span></div>
+          <p className="ms" style={{ margin: 0 }}>The AI reads this with every project, alongside your rubric and “How you’ll judge it”.</p>
+          <div className={`reveal ${open ? 'open' : ''}`}><div><pre className="ms" style={{ whiteSpace: 'pre-wrap', maxHeight: 320, overflow: 'auto', margin: 0, background: 'var(--s2)', padding: 12, borderRadius: 8 }}>{g}</pre></div></div>
+        </div>
+      ) : live ? <p className="ms" style={{ margin: 0 }}>No guidelines document was attached.</p> : (
+        <label className="drop" htmlFor="guide" style={{ padding: 18 }}>
+          <b>{busy ? 'Reading the document…' : 'Upload your guidelines (PDF or Word)'}</b>
+          <div className="sub">Project ideas, minimum requirements, what the demo should show. The AI uses it as context when marking every project.</div>
+          <input id="guide" type="file" className="sr" accept=".pdf,.docx" disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) up(f); e.target.value = ''; }} />
+        </label>
+      )}
+    </div>
   );
 }
 

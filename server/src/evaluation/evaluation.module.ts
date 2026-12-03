@@ -7,6 +7,7 @@ import { ResultsController, StudentGradesController } from './results.controller
 import { TruthService } from './truth.service';
 import { SetupController } from './setup.controller';
 import { OversightController } from './oversight.controller';
+import { InsightsController } from './insights.controller';
 import { ReportsService } from './reports.service';
 import { ScopeService } from '../common/scope.service';
 import { AssessmentsModule } from '../assessments/assessments.module';
@@ -14,7 +15,7 @@ import { AssessmentsModule } from '../assessments/assessments.module';
 /** Pilot: source of truth, AI evaluation, ranking, grievances. */
 @Module({
   imports: [SubmissionsModule, AssessmentsModule],
-  controllers: [ResultsController, StudentGradesController, SetupController, OversightController],
+  controllers: [ResultsController, StudentGradesController, SetupController, OversightController, InsightsController],
   providers: [AiService, TruthService, EvaluationService, EmailService, ReportsService, ScopeService],
   exports: [AiService, TruthService, EvaluationService],
 })

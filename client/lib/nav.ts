@@ -10,8 +10,10 @@ export const NAV: Record<Role, NavItem[]> = {
     { href: '/student/grades', label: 'Grades', icon: 'results', milestone: 'P', blurb: 'Your results with the reason for each mark.' },
   ],
   faculty: [
-    { href: '/faculty', label: 'My courses', icon: 'dash', milestone: 'M1', blurb: 'Courses assigned to you, and their course outcomes.' },
-    { href: '/faculty/assessments', label: 'Assessments', icon: 'create', milestone: 'M2', blurb: 'Create, publish and clone assessments.' },
+    { href: '/faculty', label: 'Overview', icon: 'dash', milestone: 'P', blurb: 'What needs your attention, and how your batches are doing.' },
+    { href: '/faculty/assessments', label: 'Assessments', icon: 'create', milestone: 'M2', blurb: 'Create, publish and track assessments.' },
+    { href: '/faculty/reports', label: 'Reports', icon: 'results', milestone: 'P', blurb: 'Batch performance, students and grievances, with Excel download.' },
+    { href: '/faculty/courses', label: 'My courses', icon: 'people', milestone: 'M1', blurb: 'Courses assigned to you, batches and course outcomes.' },
   ],
   // Simple admin experience (decision 2 Dec 2026): Dashboard is the action hub. Later items appear as milestones land.
   programme_admin: [

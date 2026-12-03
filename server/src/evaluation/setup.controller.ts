@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpStatus, Inject, Param, ParseUUIDPipe, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpStatus, Inject, Param, ParseUUIDPipe, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Prisma } from '@prisma/client';
 import { DEFAULT_DELIVERABLES, FILE_TYPES, judgingPutSchema, type FileType } from '@projx/shared';
@@ -35,6 +35,9 @@ const SUGGEST_SCHEMA: Schema = {
 
 type BriefSuggest = { summary?: string | null; goals?: string | null; mustHave?: string | null; criteria?: { name: string; excellent?: string; weak?: string; mustHave?: string }[] };
 
+const MAX_GUIDELINES = 30_000;
+const keepGuidelines = (u: unknown) => { const x = (u ?? {}) as Understanding; return x.guidelines ? { guidelines: x.guidelines, guidelinesFile: x.guidelinesFile } : {}; };
+
 /** Pilot assessment setup: the "How you'll judge it" interview, create-from-document, and suggestions. */
 @Controller('v1/assessments/:id')
 export class SetupController {
@@ -50,7 +53,7 @@ export class SetupController {
     if (a.status !== 'draft') throw new ApiException('CONFLICT', 'Students can already see this assessment, so how it is judged is locked. Grievance rulings add clarifications.', HttpStatus.CONFLICT);
     const ids = new Set(a.criteria.map((c) => c.id));
     await this.db.$transaction([
-      this.db.assessment.update({ where: { id }, data: { understanding: v.understanding, similarityThreshold: v.similarityThreshold, similarityPenaltyPct: v.similarityPenaltyPct } }),
+      this.db.assessment.update({ where: { id }, data: { understanding: { ...v.understanding, ...keepGuidelines(a.understanding) }, similarityThreshold: v.similarityThreshold, similarityPenaltyPct: v.similarityPenaltyPct } }),
       ...v.guides.filter((g) => ids.has(g.criterionId)).map((g) => this.db.rubricCriterion.update({ where: { id: g.criterionId }, data: { guide: g.guide } })),
     ]);
     return { ok: true, issues: await this.svc.issues(await this.svc.own(u, id)) };
@@ -81,7 +84,42 @@ export class SetupController {
         understanding: Object.fromEntries(Object.entries({ summary: r.summary, goals: r.goals }).filter(([, x]) => x)) as Record<string, string> };
     }
     if (!p) { via = 'text'; p = { brief: text.slice(0, 5000) }; }
-    return { ...(await this.apply(a.id, p)), via };
+    const out = await this.apply(a.id, p);
+    await this.saveGuidelines(a.id, file.originalname, text);
+    return { ...out, filled: [...out.filled, 'Guidelines for the AI'], via };
+  }
+
+  /**
+   * Attach a guidelines document (PDF / Word). Its full text joins the source of truth, so the AI reads it for every
+   * project and criterion. Drafts only: after publish the standard is locked.
+   */
+  @Post('guidelines')
+  @Can('assessment.manage')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 20 * 1024 * 1024 } }))
+  async guidelines(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @UploadedFile() file: Express.Multer.File | undefined) {
+    if (!file) throw new ApiException('VALIDATION', 'Choose a .pdf or .docx file.', HttpStatus.BAD_REQUEST);
+    const a = await this.svc.own(u, id);
+    if (a.status !== 'draft') throw new ApiException('CONFLICT', 'Students can already see this assessment, so how it is judged is locked.', HttpStatus.CONFLICT);
+    const text = await fileText(file.originalname, file.buffer);
+    if (text.trim().length < 30) throw new ApiException('VALIDATION', 'We couldn’t read any text in that file. Use a .docx or a text-based .pdf.', HttpStatus.BAD_REQUEST);
+    return this.saveGuidelines(id, file.originalname, text);
+  }
+
+  @Delete('guidelines')
+  @Can('assessment.manage')
+  async dropGuidelines(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    const a = await this.svc.own(u, id);
+    if (a.status !== 'draft') throw new ApiException('CONFLICT', 'Students can already see this assessment, so how it is judged is locked.', HttpStatus.CONFLICT);
+    const { guidelines: _g, guidelinesFile: _f, ...rest } = (a.understanding ?? {}) as Understanding;
+    await this.db.assessment.update({ where: { id }, data: { understanding: rest } });
+    return { ok: true };
+  }
+
+  private async saveGuidelines(id: string, name: string, text: string) {
+    const cur = (await this.db.assessment.findUniqueOrThrow({ where: { id }, select: { understanding: true } })).understanding as Understanding | null;
+    const clean = text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_GUIDELINES);
+    await this.db.assessment.update({ where: { id }, data: { understanding: { ...(cur ?? {}), guidelines: clean, guidelinesFile: name.slice(0, 120) } } });
+    return { file: name, chars: clean.length, preview: clean.slice(0, 600) };
   }
 
   private async apply(id: string, p: Prefill) {

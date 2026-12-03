@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { DB, type Db } from '../common/db';
 
 export interface Guide { excellent?: string; average?: string; weak?: string; mustHave?: string; mistakes?: string; ignore?: string }
-export interface Understanding { summary?: string; goals?: string; mustHave?: string; ignore?: string; notes?: string }
+export interface Understanding { summary?: string; goals?: string; mustHave?: string; ignore?: string; notes?: string; /** full text of the faculty's guidelines document */ guidelines?: string; guidelinesFile?: string }
 export interface TruthCriterion { id: string; name: string; description: string; marks: number; levels: { label: string; points: number; descriptor: string }[] | null; guide: Guide }
 export interface Clarification { criterionId: string | null; text: string; fromGrievanceId: string; at: string }
 export interface Truth {
