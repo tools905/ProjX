@@ -372,3 +372,12 @@ tr[class*="lb-"] td:first-child,tr[class*="lt-"] td:first-child{box-shadow:inset
 @media(max-width:760px){.hrow{grid-template-columns:1fr 70px}.hrow .ht{grid-column:1/-1;order:3}}
 .stretch{position:absolute;inset:0;z-index:0;border-radius:10px}
 .acard>*:not(.stretch){position:relative;z-index:1;pointer-events:none}.acard .acts,.acard .acts *{pointer-events:auto}
+/* Faculty home: course cards with assessment rows */
+.course{display:flex;flex-direction:column;gap:16px}
+.alist{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.arow{display:flex;align-items:center;gap:14px;padding:12px 14px;border-top:1px solid var(--line);transition:background .15s}
+.arow:first-child{border-top:0}.arow:hover{background:var(--s2)}
+.amain{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:3px;color:var(--ink);text-decoration:none}
+.amain b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.amini{width:90px;flex:none}
+@media(max-width:700px){.arow{flex-wrap:wrap}.amain{flex-basis:100%}.amini{display:none}}

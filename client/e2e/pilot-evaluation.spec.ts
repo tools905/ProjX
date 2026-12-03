@@ -28,7 +28,7 @@ let fac: Page;
 let assessmentId = '';
 test.beforeAll(async ({ browser }) => {
   await useRole('r.menon', 'faculty');
-  fac = await loggedIn(browser, 'r.menon', '/faculty/courses');
+  fac = await loggedIn(browser, 'r.menon', '/faculty');
 });
 
 test('faculty add a batch from the student template; students get a welcome email', async () => {

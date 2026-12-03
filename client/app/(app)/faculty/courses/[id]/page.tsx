@@ -10,7 +10,7 @@ export default function CoursePage({ params }: { params: Promise<{ id: string }>
   return (
     <RoleGate role="faculty">
       <main className="wrap">
-        <Link className="back" href="/faculty/courses">← My courses</Link>
+        <Link className="back" href="/faculty">← Overview</Link>
         <div className="head"><div><h1>Course outcomes</h1><p className="sub">What students should be able to do, and how each outcome maps to the programme outcomes. The programme admin approves changes.</p></div></div>
         <CoEditor courseId={id} />
       </main>

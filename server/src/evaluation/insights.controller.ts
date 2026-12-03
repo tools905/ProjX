@@ -45,7 +45,7 @@ export class InsightsController {
       const unreleased = a.resultsPublishedAt ? done.filter((e) => (first.get(e.submissionId) ?? new Date(0)) > a.resultsPublishedAt!).length : done.length;
       const students = a.sections.reduce((n, s) => n + s.section._count.enrolments, 0);
       return {
-        id: a.id, title: a.title, status: a.status, mode: a.mode, course: `${a.course.code} ${a.course.name}`, dueAt: a.dueAt?.toISOString() ?? null,
+        id: a.id, courseId: a.courseId, title: a.title, status: a.status, mode: a.mode, course: `${a.course.code} ${a.course.name}`, dueAt: a.dueAt?.toISOString() ?? null,
         resultsPublishedAt: a.resultsPublishedAt?.toISOString() ?? null, students, submitted: sub.length, late: sub.filter((s) => s.versions[0]?.late).length,
         marking: ev.filter((e) => e.state === 'queued' || e.state === 'running').length, marked: done.length, failed: ev.filter((e) => e.state === 'failed').length,
         check: done.filter((e) => e.needsReview).length, copying: done.filter((e) => (e.similarityPct ?? 0) >= a.similarityThreshold).length,
@@ -70,14 +70,12 @@ export class InsightsController {
       const dueIn = x.dueAt ? new Date(x.dueAt).getTime() - now : null;
       if (dueIn != null && dueIn > 0 && dueIn < 3 * 864e5 && x.submitted < x.students && x.mode !== 'team') actions.push({ kind: 'nudge', tone: 'b', text: `${x.students - x.submitted} students haven’t submitted · ${x.title} is due soon`, href: `/faculty/assessments/${x.id}/students` });
     }
-    const drafts = b.filter((x) => x.status === 'draft');
-    if (drafts.length) actions.push({ kind: 'draft', tone: 'b', text: `${drafts.length} draft${drafts.length > 1 ? 's' : ''} not published yet`, href: '/faculty/assessments' });
     return {
       totals: {
         open: live.filter((x) => !x.dueAt || new Date(x.dueAt).getTime() > now).length, submitted: live.reduce((n, x) => n + x.submitted, 0), marked: live.reduce((n, x) => n + x.marked, 0),
         toPublish: live.reduce((n, x) => n + x.unreleased, 0), check: live.reduce((n, x) => n + x.check, 0), grievances: live.reduce((n, x) => n + x.grievancesOpen, 0),
       },
-      actions, upcoming: live.filter((x) => x.dueAt && new Date(x.dueAt).getTime() > now).slice(0, 5), batches: live,
+      actions, upcoming: live.filter((x) => x.dueAt && new Date(x.dueAt).getTime() > now).slice(0, 5), batches: b,
     };
   }
 

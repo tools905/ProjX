@@ -8,7 +8,7 @@ let admin: Page;
 test.beforeAll(async ({ browser }) => { admin = await loggedIn(browser, 'vikram.nair', '/admin'); });
 
 test('faculty sees only their course and proposes outcomes by keyboard', async ({ browser }) => {
-  const page = await loggedIn(browser, 'divya.menon', '/faculty/courses');
+  const page = await loggedIn(browser, 'divya.menon', '/faculty');
   const cards = page.getByTestId('course-card');
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText('CS3202 DBMS');

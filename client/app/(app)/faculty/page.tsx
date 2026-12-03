@@ -1,78 +1,104 @@
 'use client';
 import Link from 'next/link';
-import { Bars } from '@/components/charts';
+import { useRouter } from 'next/navigation';
+import { useState } from 'react';
+import { BatchUpload } from '@/components/batch-upload';
+import { CreateModal } from '@/components/create-assessment';
 import { useMe } from '@/components/me-provider';
 import { RoleGate } from '@/components/role-gate';
-import { CountUp } from '@/components/swipe';
-import { ErrorCard, Loading } from '@/components/ui';
+import { ErrorCard, Loading, useToast } from '@/components/ui';
 import { countdown } from '@/lib/format';
 import { useApi } from '@/lib/hooks';
 
 export interface Batch {
-  id: string; title: string; status: string; mode: string; course: string; dueAt: string | null; resultsPublishedAt: string | null; students: number; submitted: number; late: number;
+  id: string; courseId: string; title: string; status: string; mode: string; course: string; dueAt: string | null; resultsPublishedAt: string | null; students: number; submitted: number; late: number;
   marking: number; marked: number; failed: number; check: number; copying: number; grievancesOpen: number; grievances: number; unreleased: number; max: number | null; avg: number | null; median: number | null; pass: number | null;
 }
-interface O {
-  totals: { open: number; submitted: number; marked: number; toPublish: number; check: number; grievances: number };
-  actions: { kind: string; text: string; href: string; tone: 'g' | 'a' | 'r' | 'b' }[]; upcoming: Batch[]; batches: Batch[];
-}
-const hello = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
+interface O { actions: { kind: string; text: string; href: string; tone: 'g' | 'a' | 'r' | 'b' }[]; batches: Batch[] }
+interface C { id: string; code: string; name: string; programme: string; term: string; sections: { name: string; students: number }[]; students: number; cos: { total: number; approved: number; pending: number } }
 
-/** Faculty landing: Overview. What needs doing now, and how each batch is doing. */
+/** Where one assessment is, in a teacher's words, and the one thing to do next. */
+function stage(b: Batch): { pill: [string, string]; line: string; cta: [string, string, boolean] } {
+  const base = `/faculty/assessments/${b.id}`;
+  const subs = `${b.submitted}${b.mode === 'team' ? ' teams' : `/${b.students}`} submitted`;
+  if (b.status === 'draft') return { pill: ['n', 'Draft'], line: 'Not visible to students yet', cta: ['Continue editing', base, false] };
+  const due = b.dueAt ? new Date(b.dueAt).getTime() : null;
+  if (b.marking > 0) return { pill: ['b', 'AI marking'], line: `${b.marked} of ${b.marked + b.marking} marked`, cta: ['Watch', `${base}/insights`, false] };
+  if (due && due > Date.now()) {
+    const ai = b.marked ? ` · ${b.marked} marked by AI${b.check ? `, ${b.check} to check` : ''}` : '';
+    return { pill: ['b', 'Open'], line: `${subs} · closes ${countdown(b.dueAt)}${ai}`, cta: b.check ? ['Review “Check”', `${base}/results`, true] : ['Track & nudge', `${base}/students`, false] };
+  }
+  if (!b.resultsPublishedAt || b.unreleased > 0) {
+    if (!b.marked) return { pill: ['n', 'Closed'], line: `${subs} · nothing marked yet`, cta: ['Open', `${base}/insights`, false] };
+    return { pill: ['a', 'Ready to publish'], line: `${b.marked} marked${b.check ? ` · ${b.check} to check` : ''}${b.avg != null ? ` · average ${b.avg}/${b.max}` : ''}`, cta: [b.check ? 'Review & publish' : 'Publish results', `${base}/results`, true] };
+  }
+  if (b.grievancesOpen) return { pill: ['r', `${b.grievancesOpen} grievance${b.grievancesOpen > 1 ? 's' : ''}`], line: `Published · average ${b.avg ?? '—'}/${b.max ?? '—'}`, cta: ['Answer', `${base}/results`, true] };
+  return { pill: ['g', 'Published'], line: `Average ${b.avg ?? '—'}/${b.max ?? '—'}${b.pass != null ? ` · ${b.pass}% passed` : ''}`, cta: ['See results', `${base}/insights`, false] };
+}
+
+/** Faculty home: my courses, each with its assessments and the next step for each. */
 export default function FacultyOverview() { return <RoleGate role="faculty"><Overview /></RoleGate>; }
 
 function Overview() {
   const { me } = useMe();
-  const { data, error, loading, reload } = useApi<O>('/v1/faculty/overview');
-  const name = me.user.name.replace(/^(Dr|Prof)\.\s+/, '').split(' ').slice(-1)[0];
-  const marked = data?.batches.filter((b) => b.avg != null && b.max) ?? [];
+  const router = useRouter();
+  const toast = useToast();
+  const courses = useApi<{ items: C[] }>('/v1/faculty/courses');
+  const ov = useApi<O>('/v1/faculty/overview');
+  const [create, setCreate] = useState<string | null>(null);
+  const [batch, setBatch] = useState(false);
+  const todo = ov.data?.actions.length ?? 0;
+  const h = new Date().getHours();
   return (
     <main className="wrap">
-      <div className="head rise"><div><p className="eye" style={{ margin: 0 }}>{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
-        <h1>{hello()}, {me.user.name.startsWith('Prof') ? 'Prof.' : me.user.name.startsWith('Dr') ? 'Dr' : ''} {name}</h1>
-        <p className="sub">{data ? (data.actions.length ? `${data.actions.length} thing${data.actions.length > 1 ? 's' : ''} need${data.actions.length > 1 ? '' : 's'} your attention.` : 'Nothing needs your attention right now.') : 'Loading…'}</p></div>
-        <Link className="btn p" href="/faculty/assessments">Assessments</Link></div>
-      {loading && !data && <Loading />}
-      {error && <ErrorCard error={error} retry={reload} />}
-      {data && (
-        <>
-          <div className="grid g3 rise" style={{ animationDelay: '60ms' }} data-testid="faculty-totals">
-            {([['Open assessments', data.totals.open, 'var(--b)'], ['Projects submitted', data.totals.submitted, 'var(--ink)'], ['Marked by AI', data.totals.marked, 'var(--g)'],
-              ['Ready to publish', data.totals.toPublish, 'var(--g)'], ['Marked “Check”', data.totals.check, 'var(--a)'], ['Open grievances', data.totals.grievances, 'var(--r)']] as const).map(([l, n, c]) => (
-              <div key={l} className="card kpi"><b className="mono" style={{ color: n ? c : 'var(--ink3)' }}><CountUp to={n} /></b><span className="ms">{l}</span></div>
-            ))}
-          </div>
-          <div className="split rise" style={{ animationDelay: '120ms' }}>
-            <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <h2>Needs your attention</h2>
-              {!data.actions.length && <p className="sub">You’re all caught up.</p>}
-              {data.actions.map((x, i) => (
-                <Link key={i} href={x.href} className="act" data-testid="action" style={{ animation: `rise .4s ${i * 50}ms both` }}>
-                  <span className="adot" style={{ background: `var(--${x.tone})` }} /><span style={{ flex: 1 }}>{x.text}</span><span className="t-g">→</span>
-                </Link>
-              ))}
-            </section>
-            <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <h2>Coming up</h2>
-              {!data.upcoming.length && <p className="sub">No deadlines ahead.</p>}
-              {data.upcoming.map((b) => (
-                <Link key={b.id} href={`/faculty/assessments/${b.id}/insights`} className="act" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
-                  <span className="ch"><b>{b.title}</b><span className="pill b">{countdown(b.dueAt)}</span></span>
-                  <span className="sbar"><i style={{ width: `${b.students ? (b.submitted / b.students) * 100 : 0}%`, background: 'var(--g)' }} /></span>
-                  <span className="ms">{b.submitted} {b.mode === 'team' ? 'teams submitted' : `of ${b.students} submitted`}</span>
-                </Link>
-              ))}
-            </section>
-          </div>
-          {marked.length > 0 && (
-            <section className="card rise" style={{ animationDelay: '180ms', display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div className="ch"><h2>Batch averages</h2><Link className="ms" href="/faculty/reports">All reports →</Link></div>
-              <Bars label="Average mark by assessment" unit="%" max={100}
-                data={marked.map((b) => ({ label: b.title, value: Math.round((b.avg! / b.max!) * 100), hint: `${b.marked} marked · pass ${b.pass ?? '—'}%` }))} />
-            </section>
-          )}
-        </>
-      )}
+      <div className="head rise"><div>
+        <h1>{h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'}, {me.user.name}</h1>
+        <p className="sub">{ov.data ? (todo ? `${todo} thing${todo > 1 ? 's' : ''} need${todo > 1 ? '' : 's'} you — marked below.` : 'You’re all caught up.') : 'Your courses and assessments.'}</p></div>
+        <div className="acts"><button className="btn" disabled={!courses.data?.items.length} onClick={() => setBatch(true)}>+ Add students</button>
+          <button className="btn p" disabled={!courses.data?.items.length} onClick={() => setCreate(courses.data!.items[0]!.id)}>+ New assessment</button></div></div>
+
+      {(courses.loading && !courses.data) && <Loading />}
+      {courses.error && <ErrorCard error={courses.error} retry={courses.reload} />}
+      {courses.data && !courses.data.items.length && <div className="card" data-testid="no-courses"><b>No courses yet</b><p className="sub">Your programme office has not assigned you a course this term.</p></div>}
+
+      {courses.data?.items.map((c, ci) => {
+        const items = (ov.data?.batches ?? []).filter((b) => b.courseId === c.id)
+          .sort((a, b) => (a.status === 'draft' ? 1 : 0) - (b.status === 'draft' ? 1 : 0) || (b.dueAt ?? '').localeCompare(a.dueAt ?? ''));
+        return (
+          <section key={c.id} className="card rise course" data-testid="course-card" style={{ animationDelay: `${ci * 60}ms` }}>
+            <div className="ch">
+              <div><span className="eye">{c.programme} · {c.term}</span><h2>{c.code} {c.name}</h2>
+                <span className="ms">{c.students} students · {c.sections.map((s) => s.name).join(', ') || 'no batch yet'}</span></div>
+              <div className="acts">
+                <Link className="btn" href={`/faculty/courses/${c.id}`}>{c.cos.pending ? 'Outcomes (awaiting approval)' : 'Course outcomes'}</Link>
+                <button className="btn" onClick={() => setCreate(c.id)}>+ Assessment</button>
+              </div>
+            </div>
+            {!ov.data && !ov.error ? <Loading /> : !items.length ? (
+              <p className="sub" style={{ margin: 0 }}>No assessments yet. <button className="lnk" onClick={() => setCreate(c.id)}>Create the first one</button> — upload your brief and the AI fills it in.</p>
+            ) : (
+              <div className="alist">
+                {items.map((b) => {
+                  const s = stage(b);
+                  return (
+                    <div key={b.id} className="arow" data-testid="course-assessment">
+                      <Link href={b.status === 'draft' ? `/faculty/assessments/${b.id}` : `/faculty/assessments/${b.id}/insights`} className="amain">
+                        <b>{b.title}</b><span className="ms">{s.line}</span>
+                      </Link>
+                      {b.status !== 'draft' && b.students > 0 && <span className="sbar amini" title={`${b.submitted} of ${b.students} submitted`}><i style={{ width: `${Math.min(100, (b.submitted / b.students) * 100)}%`, background: 'var(--g)' }} /></span>}
+                      <span className={`pill ${s.pill[0]}`}>{s.pill[1]}</span>
+                      <Link className={`btn ${s.cta[2] ? 'p' : ''}`} href={s.cta[1]}>{s.cta[0]}</Link>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+      })}
+
+      {create && courses.data && <CreateModal courses={courses.data.items} initial={create} onClose={() => setCreate(null)} onCreated={(id) => router.push(`/faculty/assessments/${id}`)} />}
+      {batch && courses.data && <BatchUpload courses={courses.data.items} onClose={() => setBatch(false)} onDone={(n) => { setBatch(false); toast(`${n} students added and emailed`); courses.reload(); }} />}
     </main>
   );
 }
