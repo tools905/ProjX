@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { RoleGate } from '@/components/role-gate';
+import { ScoreRing } from '@/components/swipe';
 import { ErrorCard, Loading } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
 
@@ -18,13 +19,16 @@ function Grades() {
       {error && <ErrorCard error={error} retry={reload} />}
       {data && !data.items.length && <div className="card"><b>No projects yet</b><p className="sub">Results appear here once your faculty publish them.</p></div>}
       <div className="grid g2">
-        {data?.items.map((g) => (
-          <Link key={g.id} href={`/student/grades/${g.id}`} className="card hcard srow" data-testid="grade-card">
-            <span className="eye">{g.course}</span>
-            <h2>{g.title}</h2>
-            {g.published && g.final != null
-              ? <b className="mono" style={{ fontSize: 28 }} data-testid="grade">{g.final}<span className="ms"> / {g.max}</span></b>
-              : <span className="pill n">{g.updating ? 'Being updated' : g.published ? 'No result' : 'Being reviewed'}</span>}
+        {data?.items.map((g, i) => (
+          <Link key={g.id} href={`/student/grades/${g.id}`} className="card lift rise" data-testid="grade-card" style={{ display: 'flex', alignItems: 'center', gap: 18, animationDelay: `${Math.min(i, 8) * 60}ms` }}>
+            {g.published && g.final != null && <ScoreRing value={g.final} max={g.max!} size={84} />}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
+              <span className="eye">{g.course}</span>
+              <h2>{g.title}</h2>
+              {g.published && g.final != null
+                ? <span className="go"><span data-testid="grade" className="mono">{g.final} / {g.max}</span> <span>See why →</span></span>
+                : <span className="pill n" style={{ alignSelf: 'flex-start' }}>{g.updating ? 'Being updated' : g.published ? 'Waiting for your result' : 'Being reviewed'}</span>}
+            </div>
           </Link>
         ))}
       </div>

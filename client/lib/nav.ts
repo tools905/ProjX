@@ -6,7 +6,7 @@ export interface NavItem { href: string; label: string; icon: string; milestone:
 export const NAV: Record<Role, NavItem[]> = {
   // Pilot (2 Dec 2026): two student views only.
   student: [
-    { href: '/student', label: 'Live projects', icon: 'tasks', milestone: 'M3', blurb: 'Your projects: team, what to submit, and your receipt.' },
+    { href: '/student', label: 'Today', icon: 'tasks', milestone: 'M3', blurb: 'What to do now, what is being evaluated, and your results.' },
     { href: '/student/grades', label: 'Grades', icon: 'results', milestone: 'P', blurb: 'Your results with the reason for each mark.' },
   ],
   faculty: [

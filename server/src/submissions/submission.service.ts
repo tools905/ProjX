@@ -229,6 +229,13 @@ export class SubmissionService implements OnModuleInit {
    * Where this submission's AI evaluation is, without any marks (marks stay hidden until faculty publish, BR-02):
    * scheduled (starts at the deadline) → queued (position in line) → running (criteria done) → done.
    */
+  /** Has this project's result been released? Only if it was first marked before the latest publish (later ones wait for "Publish again"). */
+  async released(submissionId: string, publishedAt: Date | null) {
+    if (!publishedAt) return false;
+    const first = await this.db.evaluation.findFirst({ where: { submissionId }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
+    return !!first && first.createdAt <= publishedAt;
+  }
+
   async evaluationProgress(assessmentId: string, submissionId: string, resultsPublished: boolean, dueAt: Date | null) {
     const [e, total, running] = await Promise.all([
       this.db.evaluation.findFirst({ where: { submissionId, current: true }, select: { id: true, state: true, createdAt: true, _count: { select: { scores: true } } } }),
@@ -250,7 +257,7 @@ export class SubmissionService implements OnModuleInit {
 
   async view(u: AuthUser, a: StudentAssessment, s: FullSubmission) {
     const people = await this.work.people(s);
-    const evaluation = s.versions.length ? await this.evaluationProgress(a.id, s.id, !!a.resultsPublishedAt, a.dueAt) : null;
+    const evaluation = s.versions.length ? await this.evaluationProgress(a.id, s.id, await this.released(s.id, a.resultsPublishedAt), a.dueAt) : null;
     const declared = new Set(s.declarations.map((d) => d.userId));
     const v = s.versions[0];
     const reviewers = new Map(people.map((p) => [p.id, p.name]));

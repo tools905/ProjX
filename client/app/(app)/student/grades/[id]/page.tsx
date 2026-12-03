@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { use, useState } from 'react';
 import { RoleGate } from '@/components/role-gate';
+import { Bar, ScoreRing, Swipe } from '@/components/swipe';
 import { ErrorCard, Loading, Modal, errText, useToast } from '@/components/ui';
 import { api } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
@@ -40,32 +41,45 @@ function Result({ id }: { id: string }) {
       {res?.updating && <div className="card"><b>Being updated</b><p className="sub">Your project is being evaluated again after a grievance ruling. Check back in a few minutes.</p></div>}
       {res && !res.updating && (
         <>
-          <section className="card phero" data-testid="result">
-            <span className="eye">Your result</span>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}><b className="mono" style={{ fontSize: 44 }} data-testid="final">{res.final}</b><span className="sub">out of {res.max}</span></div>
-            {(res.latePenaltyPct || res.penaltyPct) ? <p className="ms" style={{ margin: 0 }}>{res.total} before {[res.latePenaltyPct ? `${res.latePenaltyPct}% late penalty` : '', res.penaltyPct ? `${res.penaltyPct}% similarity penalty` : ''].filter(Boolean).join(' and ')}.</p> : null}
-            {res.summary && <p style={{ marginBottom: 0 }}>{res.summary}</p>}
+          <section className="card phero rise" data-testid="result" style={{ display: 'flex', gap: 24, alignItems: 'center', flexWrap: 'wrap' }}>
+            <ScoreRing value={res.final!} max={res.max!} testId="final" />
+            <div style={{ flex: '1 1 260px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <span className="eye">Your result</span>
+              {res.summary && <p style={{ margin: 0 }}>{res.summary}</p>}
+              {(res.latePenaltyPct || res.penaltyPct) ? <p className="ms" style={{ margin: 0 }}>{res.total} before {[res.latePenaltyPct ? `${res.latePenaltyPct}% late penalty` : '', res.penaltyPct ? `${res.penaltyPct}% similarity penalty` : ''].filter(Boolean).join(' and ')}.</p> : null}
+              <span className="ms">Swipe through each criterion below to see why.</span>
+            </div>
           </section>
-          {res.scores!.map((s) => {
-            const g = open(s.id);
-            const done = r.grievances?.filter((x) => x.scoreId === s.id && x.state !== 'open') ?? [];
-            return (
-              <section key={s.id} className="card hcard" data-testid="criterion">
-                <div className="ch"><h2>{s.name}</h2><b className="mono">{s.score} / {s.max}</b></div>
-                <p style={{ margin: 0 }}>{s.reasoning}</p>
-                {s.evidence.length > 0 && <div className="ms">{s.evidence.map((e, i) => <div key={i}>“{e.quote}” <span className="ms">— {e.source}</span></div>)}</div>}
-                {s.adjustReason && <p className="ms" style={{ margin: 0 }}>Adjusted by your faculty: {s.adjustReason}</p>}
-                {done.map((x, i) => <p key={i} className="ms" style={{ margin: 0 }}>Grievance {x.state}: {x.ruling}</p>)}
-                <div>{g ? <span className="pill a">Grievance sent · waiting for faculty</span> : <button className="abtn" onClick={() => setAsk(s)}>This reason looks wrong</button>}</div>
-              </section>
-            );
-          })}
+          <section className="rise" style={{ animationDelay: '120ms' }}>
+            <Swipe label="Marks by criterion" tabs={res.scores!.map((s) => s.name)} full>
+              {res.scores!.map((s) => <Criterion key={s.id} s={s} open={open(s.id)} done={r.grievances?.filter((x) => x.scoreId === s.id && x.state !== 'open') ?? []} onAsk={() => setAsk(s)} />)}
+            </Swipe>
+          </section>
         </>
       )}
       {ask && <Grievance score={ask} onClose={() => setAsk(null)} onSend={async (text) => {
         try { setData(await api<R>(`/v1/student/grades/${id}/grievances`, json('POST', { scoreId: ask.id, text }))); setAsk(null); toast('Grievance sent to your faculty'); } catch (e) { toast(errText(e)); }
       }} />}
     </main>
+  );
+}
+
+/** One criterion: mark with an animated bar, the reason, evidence on tap, and the grievance button. */
+function Criterion({ s, open, done, onAsk }: { s: Score; open?: G; done: G[]; onAsk: () => void }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="card hcard" data-testid="criterion" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div className="ch"><h2>{s.name}</h2><b className="mono" style={{ fontSize: 22 }}>{s.score}<span className="ms"> / {s.max}</span></b></div>
+      <Bar value={s.score} max={s.max} />
+      <p style={{ margin: 0 }}>{s.reasoning}</p>
+      {s.evidence.length > 0 && <>
+        <button className="abtn" style={{ alignSelf: 'flex-start' }} aria-expanded={show} onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'} evidence from your work ({s.evidence.length})</button>
+        <div className={`reveal ${show ? 'open' : ''}`}><div>{s.evidence.map((e, i) => <div key={i} className="quote">“{e.quote}” <span className="ms">— {e.source}</span></div>)}</div></div>
+      </>}
+      {s.adjustReason && <p className="ms" style={{ margin: 0 }}>Adjusted by your faculty: {s.adjustReason}</p>}
+      {done.map((x, i) => <p key={i} className="ms" style={{ margin: 0 }}>Grievance {x.state}: {x.ruling}</p>)}
+      <div>{open ? <span className="pill a">Grievance sent · waiting for faculty</span> : <button className="abtn" onClick={onAsk}>This reason looks wrong</button>}</div>
+    </div>
   );
 }
 

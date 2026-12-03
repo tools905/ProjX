@@ -96,7 +96,7 @@ test('Sec A student sees it with the rubric; a Sec B student does not', async ({
   await expect(diya.getByText(/viva/i)).toHaveCount(0);
 
   const vikram = await loggedIn(browser, 'vikram.singh', '/student');
-  await expect(vikram.getByRole('heading', { name: 'Live projects' })).toBeVisible();
+  await expect(vikram.getByTestId('today-line')).toBeVisible();
   await expect(vikram.getByTestId('assessment-card').filter({ hasText: TITLE })).toHaveCount(0);
 });
 

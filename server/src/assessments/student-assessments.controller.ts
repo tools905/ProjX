@@ -28,13 +28,14 @@ export class StudentAssessmentsController {
     ]);
     const sub = await this.db.submission.findUnique({ where: { assessmentId_ownerKey: { assessmentId: a.id, ownerKey: team?.id ?? u.id } }, include: subInclude });
     const v = sub?.versions[0];
+    const released = !!v && !!sub && await this.subs.released(sub.id, a.resultsPublishedAt);
     const status = v ? 'submitted' as const : sub && (sub._count.files || Object.keys(sub.answers as object).length) ? 'in_progress' as const : 'not_started' as const;
     const next = a.mode === 'team' && !team ? (invites ? 'You have a team invite' : a.teamsLocked ? 'Waiting for faculty to place you on a team' : 'Form or join a team')
-      : a.resultsPublishedAt && v ? 'Results are out' : sub?.needsUpdate ? 'Update needed' : sub?.processing === 'failed' ? 'Upload again' : v ? (sub!.status === 'draft' ? 'Replacing: submit again' : 'Submitted') : 'Submit your work';
+      : released ? 'Results are out' : sub?.needsUpdate ? 'Update needed' : sub?.processing === 'failed' ? 'Upload again' : v ? (sub!.status === 'draft' ? 'Replacing: submit again' : 'Submitted') : 'Submit your work';
     // AI evaluation progress (no marks): scheduled at the deadline → queued → evaluating % → done.
-    const evaluation = v && sub ? await this.subs.evaluationProgress(a.id, sub.id, !!a.resultsPublishedAt, a.dueAt) : null;
+    const evaluation = v && sub ? await this.subs.evaluationProgress(a.id, sub.id, released, a.dueAt) : null;
     const when = (d: string | null) => (d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '');
-    const nextText = next === 'Submitted' && evaluation && !a.resultsPublishedAt
+    const nextText = next === 'Submitted' && evaluation && !released
       ? (evaluation.state === 'done' ? 'AI evaluation done · waiting for faculty to publish'
         : evaluation.state === 'running' ? `AI evaluating · ${evaluation.pct}%`
         : evaluation.state === 'queued' ? `In the AI queue · #${evaluation.position}`
@@ -42,7 +43,7 @@ export class StudentAssessmentsController {
         : evaluation.state === 'failed' ? 'AI evaluation will be retried' : 'Waiting for AI evaluation')
       : next;
     return { status, next: nextText, team: team?.name ?? null, receipt: v?.receiptCode ?? null, late: v?.late ?? false, evaluation,
-      step: !v ? (a.mode === 'team' && !team ? 0 : 1) : a.resultsPublishedAt ? 3 : evaluation?.state === 'done' ? 3 : 2 };
+      step: !v ? (a.mode === 'team' && !team ? 0 : 1) : released ? 3 : evaluation?.state === 'done' ? 3 : 2 };
   }
 
   @Get()

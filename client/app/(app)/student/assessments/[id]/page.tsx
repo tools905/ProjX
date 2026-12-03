@@ -33,7 +33,7 @@ function Brief({ id }: { id: string }) {
   const needTeam = b.mode === 'team' && !p.team;
   return (
     <main className="wrap">
-      <Link className="back" href="/student">← Live projects</Link>
+      <Link className="back" href="/student">← Today</Link>
       <section className="card phero">
         <div className="ch"><span className="eye">{b.course.code} {b.course.name}{b.course.faculty ? ` · ${b.course.faculty}` : ''}</span><span className={`pill ${p.status === 'submitted' ? 'g' : 'n'}`}>{STUDENT_STATUS_LABEL[p.status]}</span></div>
         <h1 style={{ marginTop: 6 }}>{b.title}</h1>
