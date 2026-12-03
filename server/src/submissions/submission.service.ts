@@ -88,6 +88,8 @@ export class SubmissionService implements OnModuleInit {
       }
     }
     if (a.mode === 'team') {
+      const min = a.teamMin ?? 1;
+      if (members.length < min) out.push({ ok: false, text: `Your team needs at least ${min} members (you have ${members.length}). Invite a classmate first.` });
       const unowned = s.parts.filter((p) => !p.ownerId);
       const owners = new Set(s.parts.map((p) => p.ownerId));
       const without = members.filter((m) => !owners.has(m.id));
@@ -101,13 +103,13 @@ export class SubmissionService implements OnModuleInit {
   }
 
   /** Checks a public GitHub repository and pins the default branch's latest commit. */
-  async github(url: string): Promise<RepoAnswer> {
+  async github(url: string, timeoutMs = 8000): Promise<RepoAnswer> {
     const p = parseGithub(url);
     if (!p) throw new ApiException('VALIDATION', 'Paste a GitHub link like https://github.com/your-team/project.', HttpStatus.BAD_REQUEST);
     const headers: Record<string, string> = { Accept: 'application/vnd.github+json', 'User-Agent': 'projx' };
     if (env.GITHUB_TOKEN) headers.Authorization = `Bearer ${env.GITHUB_TOKEN}`;
     const get = async (path: string) => {
-      const r = await fetch(`https://api.github.com${path}`, { headers, signal: AbortSignal.timeout(8000) }).catch(() => null);
+      const r = await fetch(`https://api.github.com${path}`, { headers, signal: AbortSignal.timeout(timeoutMs) }).catch(() => null);
       if (!r) throw new ApiException('INTERNAL', 'GitHub did not answer. Try again in a minute.', HttpStatus.BAD_GATEWAY);
       if (r.status === 404) throw new ApiException('VALIDATION', 'We can’t see this repository. Check the link, and make sure it is public.', HttpStatus.BAD_REQUEST);
       if (!r.ok) throw new ApiException('INTERNAL', 'GitHub is busy. Try again in a minute.', HttpStatus.BAD_GATEWAY);
@@ -134,7 +136,8 @@ export class SubmissionService implements OnModuleInit {
     for (const item of a.deliverables) {
       let v = answers[item.id];
       if (v === undefined || v === '') continue;
-      if (item.kind === 'repo') v = await this.github((v as RepoAnswer).url).catch(() => v); // pin the newest commit; keep the checked one if GitHub is down
+      // Repo: the receipt pins the commit the student checked and saw on screen ("Check and add" again to update it).
+      // No GitHub call here, so the receipt is never held up by GitHub (BR-12: receipt in < 5 s).
       out.push({ itemId: item.id, label: item.label, kind: item.kind, value: v as string | RepoAnswer });
     }
     const labels = new Map(a.deliverables.map((d) => [d.id, d.label]));
@@ -142,7 +145,8 @@ export class SubmissionService implements OnModuleInit {
     const now = new Date();
     const late = lateness(now, a.dueAt!, a.latePolicy as LatePolicy);
     const fingerprint = createHash('sha256').update(JSON.stringify({ files: files.map((f) => `${f.itemId}:${f.sha256}`).sort(), answers: out })).digest('hex');
-    const receiptCode = `PX-${now.toISOString().slice(2, 10).replace(/-/g, '')}-${randomBytes(4).toString('hex').toUpperCase()}`;
+    const istDay = new Date(now.getTime() + 330 * 6e4).toISOString().slice(2, 10).replace(/-/g, ''); // receipt dates follow IST, like the receipt itself
+    const receiptCode = `PX-${istDay}-${randomBytes(4).toString('hex').toUpperCase()}`;
     const number = (s.versions[0]?.number ?? 0) + 1;
     await this.db.$transaction([
       this.db.submissionVersion.create({ data: {
@@ -161,9 +165,12 @@ export class SubmissionService implements OnModuleInit {
       ...out.filter((x) => x.kind === 'repo').map((x) => `${(x.value as RepoAnswer).fullName} at commit ${(x.value as RepoAnswer).commit.slice(0, 12)}`),
       `Fingerprint ${fingerprint}`,
     ];
-    for (const p of people) await this.email.send(p.email, 'submission.receipt', `Receipt: ${a.title}${number > 1 ? ` (version ${number})` : ''}`, [
-      `Hello ${first(p.name)},`, `${p.id === u.id ? 'You' : u.name} submitted ${a.mode === 'team' ? 'your team’s work' : 'your work'} for ${a.title}. Keep this email as proof.`, ...lines,
-    ], { label: 'View receipt', url: `${env.WEB_ORIGIN}/student/assessments/${a.id}/submit` });
+    // Emails go out after the receipt is returned (the student sees it at once; BR-12 receipt < 5 s).
+    void (async () => {
+      for (const p of people) await this.email.send(p.email, 'submission.receipt', `Receipt: ${a.title}${number > 1 ? ` (version ${number})` : ''}`, [
+        `Hello ${first(p.name)},`, `${p.id === u.id ? 'You' : u.name} submitted ${a.mode === 'team' ? 'your team’s work' : 'your work'} for ${a.title}. Keep this email as proof.`, ...lines,
+      ], { label: 'View receipt', url: `${env.WEB_ORIGIN}/student/assessments/${a.id}/submit` });
+    })().catch((e) => this.log.error(`receipt email failed: ${(e as Error).message}`));
     return receiptCode;
   }
 

@@ -6,7 +6,7 @@ import { Drawer, ErrorCard, Loading, Modal, errText, useConfirm, useToast } from
 import { api } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
 
-interface Row { evaluationId: string; rank: number; name: string; members: string[]; roll: string | null; final: number; total: number; similarityPct: number | null; penaltyPct: number; latePenaltyPct: number; needsReview: boolean; grievances: number; scores: { name: string; score: number; max: number; red: boolean; adjusted: boolean }[] }
+interface Row { evaluationId: string; rank: number; name: string; members: string[]; roll: string | null; final: number; total: number; similarityPct: number | null; penaltyPct: number; latePenaltyPct: number; needsReview: boolean; grievances: number; reevaluating: boolean; scores: { name: string; score: number; max: number; red: boolean; adjusted: boolean }[] }
 interface Gr { id: string; evaluationId: string; who: string; project: string; criterion: string; text: string; state: 'open' | 'upheld' | 'rejected'; ruling: string | null; createdAt: string }
 interface Results {
   id: string; title: string; mode: string; course: string; publishedAt: string | null; truthVersion: number | null; ai: 'offline' | 'gemini'; threshold: number; penalty: number;
@@ -39,6 +39,7 @@ function Page({ id }: { id: string }) {
   if (loading && !r) return <main className="wrap"><Loading /></main>;
   if (error || !r) return <main className="wrap"><ErrorCard error={error} retry={reload} /></main>;
   const p = r.progress;
+  const needEval = p.submitted > p.done || p.stale > 0;
   const openG = r.grievances.filter((g) => g.state === 'open');
   async function evaluate() {
     try { const x = await api<{ queued: number }>(`/v1/assessments/${id}/evaluate`, json('POST')); toast(x.queued ? `Evaluating ${x.queued} project${x.queued > 1 ? 's' : ''}` : 'Everything is already evaluated'); reload(); } catch (e) { toast(errText(e)); }
@@ -54,8 +55,9 @@ function Page({ id }: { id: string }) {
         <div><h1>{r.title}: results</h1><p className="sub">{r.course} · marked against your source of truth v{r.truthVersion ?? 1}{r.ai === 'offline' ? ' · AI offline (no key): stand-in marking' : ''}</p></div>
         <div className="acts">
           <Link className="btn" href={`/faculty/assessments/${id}/students`}>Students</Link>
-          <button className="btn" disabled={running || !p.submitted} onClick={evaluate}>{p.done ? (p.stale ? `Re-evaluate ${p.stale} with clarifications` : 'Evaluate new submissions') : 'Run AI evaluation'}</button>
-          <button className="btn p" disabled={running || comparing || !p.done} onClick={publish}>{r.publishedAt ? 'Publish again' : 'Publish results'}</button>
+          {/* The one thing to do now is the primary button: evaluate when there is unmarked work, publish when marked and not yet published. */}
+          <button className={`btn ${needEval ? 'p' : ''}`} disabled={running || !p.submitted} onClick={evaluate}>{p.done ? (p.stale ? `Re-evaluate ${p.stale} with clarifications` : 'Evaluate new submissions') : 'Run AI evaluation'}</button>
+          <button className={`btn ${!needEval && !r.publishedAt ? 'p' : ''}`} disabled={running || comparing || !p.done} onClick={publish}>{r.publishedAt ? 'Publish again' : 'Publish results'}</button>
         </div>
       </div>
       {r.publishedAt && <div className="banner"><span>Published {new Date(r.publishedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. Students can see their results and raise grievances.</span></div>}
@@ -92,7 +94,7 @@ function Page({ id }: { id: string }) {
                   <td className="mono">{x.rank}</td>
                   <td><button className="lnk qname" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setOpen(x.evaluationId)}>{x.name}</button>
                     <div className="ms">{r.mode === 'team' ? x.members.join(', ') : x.roll}</div>
-                    {x.needsReview && <span className="pill r">Check</span>} {x.grievances > 0 && <span className="pill a">Grievance</span>}</td>
+                    {x.needsReview && <span className="pill r">Check</span>} {x.grievances > 0 && <span className="pill a">Grievance</span>} {x.reevaluating && <span className="pill b">Re-evaluating</span>}</td>
                   <td><b className="mono">{x.final}</b>{(x.penaltyPct || x.latePenaltyPct) ? <div className="ms">{x.total} before penalties</div> : null}</td>
                   {x.scores.map((s, i) => <td key={i} className={`mono ${s.red ? 't-r' : ''}`} title={s.red ? 'The two models disagree by more than 1 mark' : s.adjusted ? 'Adjusted by you' : ''}>{s.score}{s.adjusted ? '*' : ''}</td>)}
                   <td className={`ms ${x.penaltyPct ? 't-r' : ''}`}>{x.similarityPct == null ? '…' : `${x.similarityPct}%`}{x.penaltyPct ? ` (−${x.penaltyPct}%)` : ''}</td>

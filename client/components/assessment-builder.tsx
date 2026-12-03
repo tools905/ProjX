@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { VIVA_FOCUS, VIVA_FOCUS_LABEL, type VivaConfig } from '@projx/shared';
+import type { VivaConfig } from '@projx/shared';
 import { api, ApiFailure } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
 import { DeliverablesEditor, type Item as Deliverable } from './deliverables-editor';
@@ -48,7 +48,7 @@ export function AssessmentBuilder({ id }: { id: string }) {
     window.addEventListener('pagehide', leave);
     return () => { window.removeEventListener('pagehide', leave); leave(); };
   }, []);
-  useEffect(() => { if (step === 4) reload(); }, [step, reload]); // fresh publish checklist
+  useEffect(() => { window.scrollTo({ top: 0 }); if (step === 4) reload(); }, [step, reload]); // each step opens at the top; fresh publish checklist
   const [filling, setFilling] = useState(false);
   async function fillFrom(f: File) {
     setFilling(true);
@@ -112,7 +112,7 @@ export function AssessmentBuilder({ id }: { id: string }) {
         {step === 2 && <Rubric a={a} live={live} register={(fn) => { beforeLeave.current = fn; }} onSaved={(d) => { setData(d); toast(live ? 'Rubric updated and change recorded' : 'Rubric saved'); }} />}
         {step === 3 && <JudgeStep id={a.id} live={live} criteria={a.criteria.map((c) => ({ id: c.id, name: c.name, marks: c.marks, description: c.description, guide: c.guide ?? {} }))}
           understanding={a.understanding} threshold={a.similarityThreshold} penalty={a.similarityPenaltyPct} onIssues={(issues) => setData((cur) => (cur ? { ...cur, issues } : cur))} />}
-        {step === 4 && <VivaPublish a={a} live={live} onSaved={setData} onPublished={(n) => { toast(`Published. ${n} students notified.`); router.push('/faculty/assessments'); }} />}
+        {step === 4 && <PublishStep a={a} live={live} onPublished={(n) => { toast(`Published. ${n} students notified.`); router.push('/faculty/assessments'); }} />}
         <div className="cardfoot" style={{ marginTop: 0 }}>
           {step > 1 ? <button className="btn" onClick={async () => { await beforeLeave.current(); setStep(step - 1); }}>Back</button>
             : <button className="btn" onClick={async () => { await flush(); await inflight.current; router.push('/faculty/assessments'); }}>{live ? 'Done' : 'Save and close'}</button>}
@@ -142,14 +142,19 @@ function Basics({ a, live, patch, reload, onSaved }: { a: A; live: boolean; patc
       <Field label="Title" id="ti"><input id="ti" className="in" value={a.title} disabled={live} onChange={(e) => patch({ title: e.target.value })} /></Field>
       <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend className="lbl">Who submits?</legend>
         <div className="grid g2">
-          {([['individual', 'Individual', 'One submission and one viva each'], ['team', 'Team', 'Each member tags their part and takes their own viva']] as const).map(([v, t, s]) => (
+          {([['individual', 'Individual', 'Each student submits their own work'], ['team', 'Team', 'Students form teams; each member claims the parts they built']] as const).map(([v, t, s]) => (
             <button key={v} type="button" className={`kc radioc ${a.mode === v ? 'on' : ''}`} aria-pressed={a.mode === v} disabled={live} onClick={() => patch({ mode: v }, true)}>
               <span className="rdot" /><span><b>{t}</b><br /><span className="ms">{s}</span></span>
             </button>
           ))}
         </div>
       </fieldset>
-      <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend className="lbl">Sections</legend>
+      <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend className="lbl">Who gets it (sections or batches)</legend>
+        {!live && <div className="ms" style={{ display: 'flex', gap: 12, marginBottom: 6 }}>
+          <span style={{ flex: 1 }}>{a.sections.some((x) => x.chosen) ? `${a.sections.filter((x) => x.chosen).reduce((n, x) => n + x.students, 0)} students will get this.` : 'Pick who gets this assessment.'}</span>
+          <button type="button" className="lnk" style={{ background: 'none', border: 0, padding: 0 }} onClick={() => patch({ sectionIds: a.sections.map((x) => x.id) }, true)}>All</button>
+          <button type="button" className="lnk" style={{ background: 'none', border: 0, padding: 0 }} onClick={() => patch({ sectionIds: [] }, true)}>None</button>
+        </div>}
         <div className="chips">{a.sections.map((s) => {
           const ids = a.sections.filter((x) => x.chosen).map((x) => x.id);
           return <button type="button" key={s.id} className={`chip ${s.chosen ? 'on' : ''}`} aria-pressed={s.chosen} disabled={live}
@@ -167,6 +172,7 @@ function Basics({ a, live, patch, reload, onSaved }: { a: A; live: boolean; patc
             <option value="none">No late submissions</option>
             <option value="1-20">1 day, 20% penalty</option>
             <option value="3-10">3 days, 10% a day</option>
+            {!['default', 'none', '1-20', '3-10'].includes(lateValue) && lp && <option value={lateValue}>{lp.graceDays} day{lp.graceDays === 1 ? '' : 's'}, {lp.penaltyPctPerDay}% a day</option>}
           </select>
           {!live && <Suggest s={sug.latePolicy} current={a.latePolicy} show={(v) => { const x = v as { allowed: boolean; graceDays: number; penaltyPctPerDay: number }; return x.allowed ? `${x.graceDays} days, ${x.penaltyPctPerDay}% a day` : 'no late work'; }} onUse={(v) => patch({ latePolicy: v }, true)} />}
         </Field>
@@ -304,21 +310,14 @@ function ReasonModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (r:
   );
 }
 
-// ---------------- Step 3 ----------------
-function VivaPublish({ a, live, onSaved, onPublished }: { a: A; live: boolean; onSaved: (d: A) => void; onPublished: (n: number) => void }) {
+// ---------------- Step 4: Publish ----------------
+/** Pilot (2 Dec 2026): no viva yet, so this step is just "who gets it, by when, what they submit" and the publish button. */
+function PublishStep({ a, live, onPublished }: { a: A; live: boolean; onPublished: (n: number) => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [issues, setIssues] = useState(a.issues);
   useEffect(() => setIssues(a.issues), [a.issues]);
-  // Local copy so quick successive changes never send stale values.
-  const [v, setV] = useState<VivaConfig>(a.viva);
-  const latest = useRef(a.viva);
-  async function save(p: Partial<VivaConfig>) {
-    const next = { ...latest.current, ...p };
-    latest.current = next; setV(next);
-    try { const d = await api<A>(`/v1/assessments/${a.id}/viva`, json('PUT', next)); if (latest.current === next) onSaved(d); } catch (e) { toast(errText(e)); }
-  }
   async function publish() {
     setBusy(true);
     try { const r = await api<A & { notified: number }>(`/v1/assessments/${a.id}/publish`, json('POST')); onPublished(r.notified); }
@@ -328,36 +327,32 @@ function VivaPublish({ a, live, onSaved, onPublished }: { a: A; live: boolean; o
       else toast(errText(e));
     } finally { setBusy(false); }
   }
-  const students = a.sections.filter((s) => s.chosen).reduce((n, s) => n + s.students, 0);
+  const chosen = a.sections.filter((s) => s.chosen);
+  const students = chosen.reduce((n, s) => n + s.students, 0);
+  const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Not set');
   return (
     <>
-      <div className="grid g2">
-        <Field label="Viva length" id="vl"><select id="vl" className="in" disabled={live} value={v.lengthMin} onChange={(e) => save({ lengthMin: Number(e.target.value) as 5 | 6 | 8 })}>{[5, 6, 8].map((n) => <option key={n} value={n}>{n} minutes</option>)}</select></Field>
-        <Field label="Questions" id="vq"><select id="vq" className="in" disabled={live} value={v.questions} onChange={(e) => save({ questions: Number(e.target.value) as 4 | 6 | 8 })}>{[4, 6, 8].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field>
+      <div className="facts" data-testid="publish-summary" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))' }}>
+        <div><span>Who gets it</span><b>{chosen.length ? `${students} students · ${chosen.map((s) => s.name).join(', ')}` : 'No section chosen'}</b></div>
+        <div><span>Opens</span><b>{when(a.opensAt)}</b></div>
+        <div><span>Due</span><b>{when(a.dueAt)}</b></div>
+        <div><span>Work</span><b>{a.mode === 'team' ? `Teams of ${a.teamMin} to ${a.teamMax}` : 'Individual'}</b></div>
+        <div><span>What they submit</span><b>{a.deliverables.map((d) => d.label).join(', ')}</b></div>
+        <div><span>Marked on</span><b>{a.criteria.length} criteria, out of {a.criteria.reduce((n, c) => n + c.marks, 0)}</b></div>
       </div>
-      <div><span className="lbl">The AI examiner should focus on</span>
-        <div className="chips">{VIVA_FOCUS.map((f) => {
-          const on = v.focus.includes(f);
-          return <button key={f} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={on} disabled={live || (on && v.focus.length === 1)} onClick={() => save({ focus: on ? v.focus.filter((x) => x !== f) : [...v.focus, f] })}>{VIVA_FOCUS_LABEL[f]}</button>;
-        })}</div>
-        {a.mode === 'team' && <p className="ms" style={{ marginTop: 6 }}>For teams, 70% of questions are about each student’s own part.</p>}
-      </div>
-      <div><span className="lbl">Languages students can take the viva in</span>
-        <div className="chips">{a.policy.languages.map((l) => <span key={l} className="chip on">{l}</span>)}</div>
-        <p className="ms" style={{ marginTop: 6 }}>Set by the programme admin. Answers are scored on meaning, not accent or grammar.</p>
-      </div>
-      <label className="tog"><input type="checkbox" checked={v.requireCamera} disabled={live} onChange={(e) => save({ requireCamera: e.target.checked })} /><span />Require camera and face match during the viva</label>
+      <p className="ms" style={{ margin: 0 }}>After the deadline, the AI marks each project on its own against what you wrote under “How you’ll judge it”. You review the ranking and publish results.</p>
       {!live && (
         <div className="card" style={{ background: 'var(--s2)' }} data-testid="checklist">
           {issues.length ? (
             <><b>Before you publish</b><ul className="rules">{issues.map((x, i) => <li key={i}>{x.message} <span className="ms">(step {x.step})</span></li>)}</ul></>
-          ) : <span className="t-g"><b>Ready to publish.</b> {students} students in {a.sections.filter((s) => s.chosen).map((s) => s.name).join(', ')} will get an email.</span>}
+          ) : <span className="t-g"><b>Ready to publish.</b> {students} students in {chosen.map((s) => s.name).join(', ')} will get an email.</span>}
         </div>
       )}
       {!live && <div className="acts"><button className="btn p lg" disabled={busy} onClick={() => setConfirm(true)}>Publish assessment</button></div>}
       {confirm && (
         <Modal title="Publish this assessment?" onClose={() => setConfirm(false)}>
-          <p style={{ margin: 0 }}>{students} students will be emailed. After publishing, rubric changes need a reason and viva settings are locked.</p>
+          <p style={{ margin: 0 }}>{students} student{students === 1 ? '' : 's'} in {chosen.map((s) => s.name).join(', ')} will be emailed.</p>
+          <p style={{ marginBottom: 0 }}>“How you’ll judge it” will be <b>locked</b>, so every project is marked against the same standard. Rubric changes will need a reason.</p>
           <div className="acts" style={{ marginTop: 18 }}><button className="btn" onClick={() => setConfirm(false)}>Cancel</button><button className="btn p" disabled={busy} onClick={publish}>{busy ? 'Publishing…' : 'Publish'}</button></div>
         </Modal>
       )}

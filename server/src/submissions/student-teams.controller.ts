@@ -25,11 +25,14 @@ export class StudentTeamsController {
 
   private async view(a: StudentAssessment, u: AuthUser) {
     if (a.mode !== 'team') return { mode: 'individual' as const };
-    const team = await this.work.teamOf(a.id, u.id);
-    const invites = team ? [] : await this.db.teamInvite.findMany({
-      where: { inviteeId: u.id, status: 'pending', team: { assessmentId: a.id } },
-      include: { team: { include: { members: { include: { user: true } } } } }, orderBy: { createdAt: 'desc' },
-    });
+    const [team, pending] = await Promise.all([
+      this.work.teamOf(a.id, u.id),
+      this.db.teamInvite.findMany({
+        where: { inviteeId: u.id, status: 'pending', team: { assessmentId: a.id } },
+        include: { team: { include: { members: { include: { user: true } } } } }, orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+    const invites = team ? [] : pending;
     const inviters = new Map((await this.db.user.findMany({ where: { id: { in: invites.map((i) => i.invitedBy) } } })).map((x) => [x.id, x.name]));
     return {
       mode: 'team' as const, min: a.teamMin!, max: a.teamMax!, locked: a.teamsLocked, lockAt: iso(a.teamLockAt), crossSection: a.crossSectionTeams,

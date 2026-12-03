@@ -26,7 +26,8 @@ test('faculty creates a draft; leaving and coming back keeps it', async () => {
     fac.on('console', (m) => { if (m.type() === 'error') console.log('CONSOLE', m.text().slice(0, 200)); });
   }
 
-  await fac.getByRole('button', { name: /^CSE Sec B/ }).click(); // only Sec A
+  await expect(fac.getByText('Pick who gets this assessment.')).toBeVisible(); // nothing is ticked by default
+  await fac.getByRole('button', { name: /^CSE Sec A/ }).click(); // only Sec A
   await fac.getByRole('button', { name: /^Team/ }).click();
   await fac.getByLabel('Opens').fill('2027-01-10T09:00');
   await fac.getByLabel('Due').fill('2027-02-10T17:00');
@@ -71,11 +72,10 @@ test('rubric from a template; publish is blocked until marks total 10', async ()
   await expect(fac.getByRole('status').filter({ hasText: 'Rubric saved' })).toBeVisible();
 });
 
-test('viva settings and publish; Sec A students are emailed', async () => {
+test('publish summary and publish; Sec A students are emailed', async () => {
   await fac.getByRole('button', { name: '4. Publish' }).click();
-  await fac.getByLabel('Viva length').selectOption('6');
-  await fac.getByRole('button', { name: 'Sources used' }).click();
-  await expect(fac.getByRole('button', { name: 'Sources used' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(fac.getByTestId('publish-summary')).toContainText('63 students · CSE Sec A');
+  await expect(fac.getByLabel('Viva length')).toHaveCount(0); // no viva in the pilot
   await expect(fac.getByTestId('checklist')).toContainText('Ready to publish');
   await fac.getByRole('button', { name: 'Publish assessment' }).click();
   await fac.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();
@@ -92,8 +92,8 @@ test('Sec A student sees it with the rubric; a Sec B student does not', async ({
   await card.click();
   await expect(diya.getByRole('heading', { name: TITLE })).toBeVisible();
   await expect(diya.getByTestId('rubric-row')).toHaveCount(6);
-  await expect(diya.getByText('70% of questions are about the part you own.')).toBeVisible();
-  await expect(diya.getByText('6 min, 6 questions')).toBeVisible();
+  await expect(diya.getByTestId('how-marked')).toContainText('AI marks your project against the standard your faculty set');
+  await expect(diya.getByText(/viva/i)).toHaveCount(0);
 
   const vikram = await loggedIn(browser, 'vikram.singh', '/student');
   await expect(vikram.getByRole('heading', { name: 'Live projects' })).toBeVisible();
@@ -111,7 +111,7 @@ test('after publishing, a rubric change needs a reason and is recorded', async (
   await dlg.getByLabel('Reason for the change').fill('Moved half a mark to design after the class discussion');
   await dlg.getByRole('button', { name: 'Save change' }).click();
   await expect(fac.getByText(/1 change so far/)).toBeVisible();
-  await expect(fac.getByLabel('Viva length')).toHaveCount(0); // still on step 2
+  await expect(fac.getByTestId('publish-summary')).toHaveCount(0); // still on step 2
 });
 
 test('clone makes a new draft, which can be deleted', async () => {

@@ -98,12 +98,12 @@ export const DBMS_COS = [
 
 /** Rubric templates from the prototype (S.templates). Marks total 10. */
 export const TEMPLATES = [
-  { name: 'Capstone project', description: 'Problem, design, build, testing, viva and team work.', kind: 'capstone', published: true, usedCount: 3,
-    criteria: [['Problem understanding', 2, 'States the real problem and who it affects'], ['Design', 2, 'Compares options and justifies the chosen design'], ['Implementation', 2, 'Working build that matches the design'], ['Testing and results', 1, 'Tests that show where it works and fails'], ['Viva: explains own work', 2, 'Explains their part and its trade-offs clearly'], ['Team contribution', 1, 'Fair, visible share of the team work']] },
-  { name: 'Lab report', description: 'Method, results, analysis and a short viva.', kind: 'report', published: true, usedCount: 5,
-    criteria: [['Method', 3, 'Steps another student could repeat'], ['Results', 3, 'Clear tables and figures'], ['Analysis', 2, 'Explains why results look the way they do'], ['Viva', 2, 'Answers questions about own lab work']] },
+  { name: 'Capstone project', description: 'Problem, design, build, testing, report and team work.', kind: 'capstone', published: true, usedCount: 3,
+    criteria: [['Problem understanding', 2, 'States the real problem and who it affects'], ['Design', 2, 'Compares options and justifies the chosen design'], ['Implementation', 2, 'Working build that matches the design'], ['Testing and results', 1, 'Tests that show where it works and fails'], ['Report and explanation', 2, 'Explains the choices, trade-offs and each member’s part clearly'], ['Team contribution', 1, 'Fair, visible share of the team work']] },
+  { name: 'Lab report', description: 'Method, results, analysis and conclusions.', kind: 'report', published: true, usedCount: 5,
+    criteria: [['Method', 3, 'Steps another student could repeat'], ['Results', 3, 'Clear tables and figures'], ['Analysis', 2, 'Explains why results look the way they do'], ['Conclusions', 2, 'Draws conclusions the results support']] },
   { name: 'Mini project', description: 'A lighter capstone for 2 to 3 week projects.', kind: 'capstone', published: false, usedCount: 0,
-    criteria: [['Problem', 3, ''], ['Build', 4, ''], ['Viva', 3, '']] },
-  { name: 'Thesis milestone', description: 'For M.Tech research milestones with a longer viva.', kind: 'report', published: true, usedCount: 1,
-    criteria: [['Literature review', 2, ''], ['Research question', 2, ''], ['Method', 2, ''], ['Progress', 2, ''], ['Viva', 2, '']] },
+    criteria: [['Problem', 3, ''], ['Build', 4, ''], ['Report', 3, 'Explains the work clearly']] },
+  { name: 'Thesis milestone', description: 'For M.Tech research milestones.', kind: 'report', published: true, usedCount: 1,
+    criteria: [['Literature review', 2, ''], ['Research question', 2, ''], ['Method', 2, ''], ['Progress', 2, ''], ['Writing', 2, 'Clear, well-structured writing']] },
 ] as const;

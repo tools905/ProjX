@@ -62,6 +62,8 @@ test('create from our Word template: one click fills basics, rubric and how each
   assessmentId = fac.url().split('/').pop()!;
   await expect(fac.getByLabel('Title')).toHaveValue('GenAI Customer Support Assistant');
   await expect(fac.getByLabel('Brief for students')).toHaveValue(/retrieval-augmented assistant/);
+  await expect(fac.getByLabel('Late policy').locator('option:checked')).toHaveText('2 days, 10% a day'); // the document's policy, not the default
+  await expect(fac.getByText('Pick who gets this assessment.')).toBeVisible(); // nothing ticked, so nobody is emailed by mistake
   // Pilot set-up for the test: individual work, open now, due in 2 days, only the new batch; a written report.
   const a = await call('r.menon', 'GET', `/v1/assessments/${assessmentId}`);
   const batch = a.sections.find((s: { name: string }) => s.name === BATCH);
@@ -134,5 +136,6 @@ test('a student raises a grievance; faculty uphold it; the clarification re-eval
   await dlg.getByLabel('Clarification for the AI').fill('Citations listed in an appendix count as citing sources.');
   await dlg.getByRole('button', { name: 'Send decision' }).click();
   await expect(fac.getByRole('status').filter({ hasText: 'Upheld' })).toBeVisible();
+  await expect(fac.getByTestId('rank-row')).toHaveCount(2); // the re-evaluated project stays in the ranking
   await expect(fac.getByText(/source of truth v2/)).toBeVisible({ timeout: 700_000 });
 });

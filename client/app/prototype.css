@@ -288,3 +288,5 @@ tr[class*="lb-"] td:first-child,tr[class*="lt-"] td:first-child{box-shadow:inset
 .journey li.d{background:var(--s3);color:inherit}
 .journey li.d::before{content:"✓ "}
 .journey li.c{border-color:currentColor;font-weight:600;color:inherit}
+/* Selected option in a segmented control must stand out in dark mode */
+.seg button.on{background:var(--gTint);color:var(--g);box-shadow:inset 0 0 0 1px var(--gEdge)}

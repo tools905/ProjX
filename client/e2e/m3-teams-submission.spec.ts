@@ -73,6 +73,10 @@ test('students form a team: invite a classmate from the same section, accept', a
   await card.getByRole('button', { name: 'Create team' }).click();
   await expect(card.getByTestId('team-name')).toHaveText(TEAM);
   await expect(card.getByText('Your team needs 1 more member.')).toBeVisible();
+  // A team below the minimum size cannot submit yet.
+  await kiran.goto(`/student/assessments/${A.id}/submit`);
+  await expect(kiran.getByTestId('checklist')).toContainText('Your team needs at least 2 members (you have 1)');
+  await kiran.goto(`/student/assessments/${A.id}`);
 
   await card.getByRole('button', { name: '+ Invite a classmate' }).click();
   const dlg = kiran.getByRole('dialog', { name: 'Invite a classmate' });
@@ -120,6 +124,14 @@ test('team submits: upload with fingerprint, fake file rejected, repo pinned, pa
   await meera.getByRole('checkbox', { name: /own work/ }).check();
   await expect(meera.getByTestId('checklist')).toContainText('Waiting for Kiran');
 
+  // Kiran edits after Meera ticked: her tick is cleared and she is emailed to confirm again.
+  await kiran.reload();
+  await kiran.getByLabel('Reflection').fill('We built a booking app, split the work early and tested every part.');
+  await kiran.getByLabel('Reflection').blur();
+  await expect.poll(async () => (await mail('meera.krishnan', `Please confirm again: ${TITLE}`)).length).toBe(1);
+  await meera.reload();
+  await meera.getByRole('checkbox', { name: /own work/ }).check();
+  await expect(meera.getByTestId('checklist')).toContainText('Waiting for Kiran');
   await kiran.reload();
   await kiran.getByRole('checkbox', { name: /own work/ }).check();
   await expect(kiran.getByTestId('checklist')).toContainText('Everyone confirmed it is their own work');
@@ -132,6 +144,7 @@ test('team submits: upload with fingerprint, fake file rejected, repo pinned, pa
   await expect(kiran.getByTestId('processing')).toContainText('Every file is readable');
   const code = await kiran.getByTestId('receipt-code').innerText();
   for (const who of ['kiran.patel', 'meera.krishnan']) {
+    await expect.poll(async () => (await mail(who, `Receipt: ${TITLE}`)).length).toBe(1); // sent just after the receipt is shown
     const m = await mail(who, `Receipt: ${TITLE}`);
     expect(m[0]?.text).toContain(code);
     expect(m[0]?.text).toMatch(/report\.pdf: SHA-256 [0-9a-f]{64}/);

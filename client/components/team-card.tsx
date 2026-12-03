@@ -21,7 +21,8 @@ export function TeamCard({ assessmentId, onChange }: { assessmentId: string; onC
   const [name, setName] = useState(`${me.user.name.split(' ')[0]}’s team`);
   const [busy, setBusy] = useState(false);
   const [picker, setPicker] = useState(false);
-  if (!t || t.mode !== 'team') return null;
+  if (!t) return <section className="card hcard" data-testid="team-card-loading" aria-busy="true"><h2>Your team</h2><p className="sub" style={{ margin: 0 }}>Loading your team…</p></section>;
+  if (t.mode !== 'team') return null;
 
   async function run(path: string, method: string, body?: unknown, done?: string) {
     setBusy(true);
@@ -47,7 +48,7 @@ export function TeamCard({ assessmentId, onChange }: { assessmentId: string; onC
           <p className="sub" style={{ margin: 0 }}>{t.invites.length ? 'Or start your own team.' : 'Start a team and invite classmates, or wait for someone to invite you.'}</p>
           <div style={{ display: 'flex', gap: 8 }}>
             <input className="in" aria-label="Team name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} />
-            <button className="btn p" disabled={busy || name.trim().length < 2}>Create team</button>
+            <button className={`btn ${t.invites.length ? '' : 'p'}`} disabled={busy || name.trim().length < 2}>Create team</button>
           </div>
         </form>
       )}

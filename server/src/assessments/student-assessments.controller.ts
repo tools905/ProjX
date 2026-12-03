@@ -18,15 +18,19 @@ export class StudentAssessmentsController {
   }
 
   /** Where the student stands and the one thing to do next (journey: brief → team → submit → checks → viva → graded). */
-  private async progress(u: AuthUser, a: { id: string; mode: string; teamsLocked: boolean }) {
-    const team = a.mode === 'team' ? await this.db.team.findFirst({ where: { assessmentId: a.id, members: { some: { userId: u.id } } }, select: { id: true, name: true } }) : null;
-    const invites = a.mode === 'team' && !team ? await this.db.teamInvite.count({ where: { inviteeId: u.id, status: 'pending', team: { assessmentId: a.id } } }) : 0;
-    const sub = await this.db.submission.findUnique({ where: { assessmentId_ownerKey: { assessmentId: a.id, ownerKey: team?.id ?? u.id } }, include: { versions: { orderBy: { number: 'desc' }, take: 1 }, _count: { select: { files: true } } } });
+  private async progress(u: AuthUser, a: { id: string; mode: string; teamsLocked: boolean; resultsPublishedAt: Date | null }) {
+    // One round of queries in parallel (the database is far away; sequential calls made pages feel slow).
+    const subInclude = { versions: { orderBy: { number: 'desc' as const }, take: 1 }, _count: { select: { files: true } } };
+    const [team, invites] = await Promise.all([
+      a.mode === 'team' ? this.db.team.findFirst({ where: { assessmentId: a.id, members: { some: { userId: u.id } } }, select: { id: true, name: true } }) : null,
+      a.mode === 'team' ? this.db.teamInvite.count({ where: { inviteeId: u.id, status: 'pending', team: { assessmentId: a.id } } }) : 0,
+    ]);
+    const sub = await this.db.submission.findUnique({ where: { assessmentId_ownerKey: { assessmentId: a.id, ownerKey: team?.id ?? u.id } }, include: subInclude });
     const v = sub?.versions[0];
     const status = v ? 'submitted' as const : sub && (sub._count.files || Object.keys(sub.answers as object).length) ? 'in_progress' as const : 'not_started' as const;
     const next = a.mode === 'team' && !team ? (invites ? 'You have a team invite' : a.teamsLocked ? 'Waiting for faculty to place you on a team' : 'Form or join a team')
-      : sub?.needsUpdate ? 'Update needed' : sub?.processing === 'failed' ? 'Upload again' : v ? (sub!.status === 'draft' ? 'Replacing: submit again' : 'Submitted') : 'Submit your work';
-    return { status, next, team: team?.name ?? null, receipt: v?.receiptCode ?? null, late: v?.late ?? false, step: !v ? (a.mode === 'team' && !team ? 0 : 1) : 2 };
+      : a.resultsPublishedAt && v ? 'Results are out' : sub?.needsUpdate ? 'Update needed' : sub?.processing === 'failed' ? 'Upload again' : v ? (sub!.status === 'draft' ? 'Replacing: submit again' : 'Submitted') : 'Submit your work';
+    return { status, next, team: team?.name ?? null, receipt: v?.receiptCode ?? null, late: v?.late ?? false, step: !v ? (a.mode === 'team' && !team ? 0 : 1) : a.resultsPublishedAt ? 3 : 2 };
   }
 
   @Get()

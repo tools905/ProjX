@@ -43,7 +43,19 @@ export class StudentSubmissionController {
   private async out(u: AuthUser, a: StudentAssessment, sid: string) { return this.svc.view(u, a, await this.svc.reload(sid)); }
 
   /** Clears declarations: anyone's edit means everyone confirms again. */
-  private changed(s: FullSubmission) { return this.db.declaration.deleteMany({ where: { submissionId: s.id } }); }
+  /**
+   * Files or answers changed: everyone confirms the new version again. Teammates whose tick was cleared are emailed,
+   * so the last person to finish doesn't have to chase them. (Editing parts does not clear ticks; claims are checked after submit.)
+   */
+  private async changed(s: FullSubmission, u: AuthUser, a: StudentAssessment) {
+    const cleared = s.declarations.filter((d) => d.userId !== u.id).map((d) => d.userId);
+    await this.db.declaration.deleteMany({ where: { submissionId: s.id } });
+    if (!cleared.length) return;
+    const people = await this.db.user.findMany({ where: { id: { in: cleared } } });
+    for (const p of people) await this.email.send(p.email, 'submission.retick', `Please confirm again: ${a.title}`, [
+      `Hello ${first(p.name)},`, `${u.name} changed your team’s submission, so your “own work” tick was cleared.`, 'Open the submission, check it, and tick again so your team can submit.',
+    ], { label: 'Open the submission', url: `${env.WEB_ORIGIN}/student/assessments/${a.id}/submit` });
+  }
 
   /** Text and link answers. */
   @Put('answers/:itemId')
@@ -55,7 +67,7 @@ export class StudentSubmissionController {
     if (it.kind === 'url' && value.trim() && !/^https?:\/\/[^\s.]+\.[^\s]+$/i.test(value.trim())) throw new ApiException('VALIDATION', 'Enter a full link starting with https://', HttpStatus.BAD_REQUEST);
     if (it.kind !== 'url' && it.kind !== 'text') throw new ApiException('VALIDATION', 'Use the upload or repository box for this item.', HttpStatus.BAD_REQUEST);
     await this.db.submission.update({ where: { id: s.id }, data: { answers: JSON.parse(JSON.stringify({ ...(s.answers as object), [itemId]: value.trim() ? value : undefined })) } });
-    await this.changed(s);
+    await this.changed(s, u, a);
     return this.out(u, a, s.id);
   }
 
@@ -68,7 +80,7 @@ export class StudentSubmissionController {
     this.item(a, itemId, 'repo');
     const value = url.trim() ? await this.svc.github(url) : undefined;
     await this.db.submission.update({ where: { id: s.id }, data: { answers: JSON.parse(JSON.stringify({ ...(s.answers as object), [itemId]: value })) } });
-    await this.changed(s);
+    await this.changed(s, u, a);
     return this.out(u, a, s.id);
   }
 
@@ -91,7 +103,7 @@ export class StudentSubmissionController {
     const { data, error } = await this.work.storage.createSignedUploadUrl(path);
     if (error || !data) { await this.db.submissionFile.delete({ where: { id: row.id } }); throw new ApiException('INTERNAL', 'Could not start the upload. Try again.', HttpStatus.BAD_GATEWAY); }
     await this.db.submissionFile.update({ where: { id: row.id }, data: { path } });
-    await this.changed(s);
+    await this.changed(s, u, a);
     return { fileId: row.id, uploadUrl: data.signedUrl };
   }
 
@@ -125,7 +137,7 @@ export class StudentSubmissionController {
       const kept = s.versions.some((v) => (v.files as { path: string }[]).some((x) => x.path === f.path)); // submitted files stay in storage (BR-12)
       if (!kept) await this.work.storage.remove([f.path]);
       await this.db.submissionFile.delete({ where: { id: f.id } });
-      await this.changed(s);
+      await this.changed(s, u, a);
     }
     return this.out(u, a, s.id);
   }
@@ -153,7 +165,6 @@ export class StudentSubmissionController {
           await tx.modulePart.update({ where: { id: before.id }, data: { position: i, name: p.name, ownerId: p.ownerId } });
         } else await tx.modulePart.create({ data: { submissionId: s.id, position: i, name: p.name, ownerId: p.ownerId } });
       }
-      await tx.declaration.deleteMany({ where: { submissionId: s.id } });
     });
     return this.out(u, a, s.id);
   }

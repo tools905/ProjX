@@ -89,13 +89,13 @@ function CreateModal({ courses, onClose, onCreated }: { courses: C[]; onClose: (
       <form onSubmit={go} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {err && <div className="banner warn" role="alert"><span>{err}</span></div>}
         <Field label="Course" id="cr-course"><select id="cr-course" className="in" value={courseId} onChange={(e) => setCourseId(e.target.value)}>{courses.map((c) => <option key={c.id} value={c.id}>{c.code} {c.name}</option>)}</select></Field>
-        <Field label="Title" id="cr-title"><input id="cr-title" className="in" required={!doc} minLength={3} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={doc ? 'Taken from the document' : 'Capstone: final project submission'} /></Field>
         <div>
-          <span className="lbl">Start from a document (optional)</span>
+          <span className="lbl">Start from a document (quickest)</span>
           <label className="drop" htmlFor="cr-doc" style={{ padding: 14 }}><b>{doc ? doc.name : 'Choose a .docx or .pdf brief'}</b>
             <div className="ms">Our <a className="lnk" href="/templates/projx-assessment-template.docx" download onClick={(e) => e.stopPropagation()}>Word template</a> fills every field. Any other brief: the AI fills what it finds.</div>
             <input id="cr-doc" type="file" className="sr" accept=".docx,.pdf" onChange={(e) => setDoc(e.target.files?.[0] ?? null)} /></label>
         </div>
+        <Field label={doc ? 'Title (optional)' : 'Title'} id="cr-title"><input id="cr-title" className="in" required={!doc} minLength={3} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={doc ? 'Taken from the document' : 'Capstone: final project submission'} /></Field>
         <div className="acts"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn p" disabled={!courseId || busy}>{busy ? (doc ? 'Reading the document…' : 'Creating…') : doc ? 'Create from document' : 'Create draft'}</button></div>
       </form>
     </Modal>

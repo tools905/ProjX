@@ -108,7 +108,7 @@ function Form({ v, base, setData, reload }: { v: View; base: string; setData: (d
           </ul>
           <label className="tog" style={{ alignItems: 'flex-start' }}>
             <input type="checkbox" checked={declared} disabled={!v.canEdit} onChange={(e) => { const on = e.target.checked; setDeclared(on); call('/declare', 'POST', { agree: on }).then((d) => { if (!d) setDeclared(!on); }); }} /><span />
-            <div style={{ fontWeight: 400 }}>{team ? 'My part is my own work, and our claims are honest.' : 'This is my own work.'} I can explain it in the viva.</div>
+            <div style={{ fontWeight: 400 }}>{team ? 'My part is my own work, and our claims are honest.' : 'This is my own work.'} I can explain how it works.</div>
           </label>
           {team && <p className="ms" style={{ margin: 0 }}>Each teammate ticks this on their own account. Any change to the submission clears the ticks.</p>}
           <button className="btn p lg" disabled={!ready || busy} onClick={submit}>{busy ? 'Submitting…' : v.receipt ? 'Submit again' : 'Submit'}</button>
@@ -220,7 +220,7 @@ function Parts({ v, onSave }: { v: View; onSave: (p: { id?: string; name: string
   return (
     <section className="card hcard" data-testid="parts">
       <div className="ch"><h2>Who built what</h2><span className="ms">{v.members.length} members</span></div>
-      <p className="sub" style={{ margin: 0 }}>List the parts of your project and claim the ones you built. Everyone claims at least one. Your viva questions focus on your parts.</p>
+      <p className="sub" style={{ margin: 0 }}>List the parts of your project and claim the ones you built. Everyone claims at least one. Your faculty see who built what when they review the marks.</p>
       {rows.map((r, i) => (
         <div key={r.id ?? `n${i}`} data-testid="part" style={{ display: 'grid', gridTemplateColumns: 'minmax(0,2fr) minmax(0,1.2fr) 36px', gap: 8 }}>
           <input className="in" aria-label={`Part ${i + 1} name`} placeholder="e.g. Login and accounts API" value={r.name} disabled={!v.canEdit} onChange={(e) => change(rows.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
@@ -254,15 +254,15 @@ function Receipt({ v, base, setData }: { v: View; base: string; setData: (d: Vie
   const steps: [string, 'd' | 'c' | 'f' | '', string][] = [
     ['Received', 'd', r.submittedAtText],
     ['File check', v.processing === 'failed' ? 'f' : v.processing === 'received' ? 'c' : 'd', v.processing === 'failed' ? (v.processingNote ?? 'Failed') : v.processing === 'received' ? 'Checking your files…' : 'Every file is readable and matches its fingerprint'],
-    ['Integrity checks', v.processing === 'waiting_checks' ? 'c' : '', 'Similarity, authorship and citations. We’ll email you when they are done.'],
-    ['Viva', '', 'Unlocks after the checks'],
+    ['AI evaluation', v.processing === 'waiting_checks' ? 'c' : '', 'After the deadline, AI marks your work against your faculty’s standard, with a reason for every mark.'],
+    ['Results', '', 'Your faculty check the marks and publish them. You’ll get an email.'],
   ];
   return (
     <div className="split">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <section className="card hcard" data-testid="receipt">
           <div className="ch"><h2>Receipt</h2><span className={`pill ${r.late ? 'a' : 'g'}`}>{r.late ? `Late · ${r.lateDays} day${r.lateDays > 1 ? 's' : ''} · ${r.penaltyPct}% off` : 'On time'}</span></div>
-          <div className="facts">
+          <div className="facts" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))' }}>
             <div><span>Receipt</span><b className="mono" data-testid="receipt-code">{r.code}</b></div>
             <div><span>Received</span><b>{r.submittedAtText}</b></div>
             <div><span>Submitted by</span><b>{r.submittedBy}</b></div>

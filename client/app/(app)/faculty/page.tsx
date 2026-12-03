@@ -29,11 +29,11 @@ function Courses() {
             <div className="ch"><div><span className="eye">{c.programme} · {c.term}</span><h2>{c.code} {c.name}</h2></div>{c.toGrade > 0 && <span className="pill a">{c.toGrade} to grade</span>}</div>
             <div className="grid g3">
               <div className="stat"><b>{c.students}</b><span>Students</span></div>
-              <div className="stat"><b>{c.sections.length}</b><span>{c.sections.map((s) => s.name).join(', ')}</span></div>
+              <div className="stat" title={c.sections.map((s) => `${s.name} (${s.students})`).join('\n')}><b>{c.sections.length}</b><span>{c.sections.length === 1 ? c.sections[0]!.name : `Batches · ${c.sections.slice(-2).map((s) => s.name).join(', ')}${c.sections.length > 2 ? ` +${c.sections.length - 2} more` : ''}`}</span></div>
               <div className="stat"><b>{c.assessments.published}</b><span>Assessments</span></div>
             </div>
             <div className="cardfoot">
-              {c.cos.pending ? <span className="pill a">Outcomes waiting for approval</span> : c.cos.total ? <span className="pill g">{c.cos.approved} outcomes approved</span> : <span className="pill r">Add course outcomes</span>}
+              {c.cos.pending ? <span className="pill a">Outcomes waiting for approval</span> : c.cos.total ? <span className="pill g">{c.cos.approved} outcomes approved</span> : <span className="pill n">Course outcomes (optional)</span>}
               <Link className="btn" href={`/faculty/courses/${c.id}`}>{c.cos.total ? 'Course outcomes' : 'Add outcomes'}</Link>
             </div>
           </article>

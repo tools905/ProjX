@@ -33,8 +33,11 @@ export class WorkService {
   /** A published assessment the student is enrolled for, plus the section they take it in. */
   async forStudent(u: AuthUser, id: string) {
     if (u.activeRole !== 'student') throw forbidden();
-    const a = await this.db.assessment.findFirst({ where: { id, status: { in: ['published', 'closed'] } }, include: assessmentInclude });
-    const enrolment = a && await this.db.enrolment.findFirst({ where: { userId: u.id, status: 'active', sectionId: { in: a.sections.map((s) => s.sectionId) } } });
+    // Both lookups at once: every round trip to the database costs ~200 ms.
+    const [a, enrolment] = await Promise.all([
+      this.db.assessment.findFirst({ where: { id, status: { in: ['published', 'closed'] } }, include: assessmentInclude }),
+      this.db.enrolment.findFirst({ where: { userId: u.id, status: 'active', section: { assessments: { some: { assessmentId: id } } } } }),
+    ]);
     if (!a || !enrolment) throw new ApiException('NOT_FOUND', 'This assessment is not available to you.', HttpStatus.NOT_FOUND);
     return { a, sectionId: enrolment.sectionId };
   }

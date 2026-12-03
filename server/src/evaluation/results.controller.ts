@@ -28,8 +28,11 @@ export class ResultsController {
 
   /** Display names per submission: team name, or the student's name. */
   private async owners(assessmentId: string) {
-    const subs = await this.db.submission.findMany({ where: { assessmentId } });
-    const teams = new Map((await this.db.team.findMany({ where: { assessmentId }, include: { members: { include: { user: true } } } })).map((t) => [t.id, t]));
+    const [subs, teamRows] = await Promise.all([
+      this.db.submission.findMany({ where: { assessmentId } }),
+      this.db.team.findMany({ where: { assessmentId }, include: { members: { include: { user: true } } } }),
+    ]);
+    const teams = new Map(teamRows.map((t) => [t.id, t]));
     const users = new Map((await this.db.user.findMany({ where: { id: { in: subs.map((s) => s.userId).filter((x): x is string => !!x) } } })).map((x) => [x.id, x]));
     return new Map(subs.map((s) => {
       const t = s.teamId ? teams.get(s.teamId) : null;
@@ -41,25 +44,34 @@ export class ResultsController {
   @Get('assessments/:id/results')
   @Can('grade.edit')
   async results(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    const a = await this.work.forFaculty(u, id);
-    const [evals, submitted, owners, t, grievances] = await Promise.all([
+    // The scope check runs alongside the queries; nothing is returned unless it passes.
+    const [a, evals, submitted, owners, t, grievances] = await Promise.all([
+      this.work.forFaculty(u, id),
       this.db.evaluation.findMany({ where: { assessmentId: id, current: true }, include: { scores: { orderBy: { position: 'asc' } }, grievances: { where: { state: 'open' } } } }),
       this.db.submission.count({ where: { assessmentId: id, versions: { some: {} } } }),
       this.owners(id),
       this.db.sourceOfTruth.findFirst({ where: { assessmentId: id }, orderBy: { version: 'desc' } }),
       this.db.grievance.findMany({ where: { evaluation: { assessmentId: id } }, include: { score: true, evaluation: true }, orderBy: { createdAt: 'desc' } }),
     ]);
-    const done = evals.filter((e) => e.state === 'done').sort((x, y) => (y.final ?? 0) - (x.final ?? 0));
+    // While a project is evaluated again (e.g. after a grievance), keep showing its last finished result, marked "re-evaluating".
+    const busy = evals.filter((e) => e.state === 'queued' || e.state === 'running');
+    const previous = busy.length ? await this.db.evaluation.findMany({
+      where: { submissionId: { in: busy.map((e) => e.submissionId) }, current: false, state: 'done' }, orderBy: { createdAt: 'desc' },
+      include: { scores: { orderBy: { position: 'asc' } }, grievances: { where: { state: 'open' } } },
+    }) : [];
+    const shown = [...evals.filter((e) => e.state === 'done'), ...busy.map((b) => previous.find((p) => p.submissionId === b.submissionId)).filter((p): p is NonNullable<typeof p> => !!p)];
+    const reevaluating = new Set(busy.map((b) => b.submissionId));
+    const done = shown.sort((x, y) => (y.final ?? 0) - (x.final ?? 0));
     const people = new Map((await this.db.user.findMany({ where: { id: { in: grievances.map((g) => g.raisedBy) } } })).map((x) => [x.id, x.name]));
     return {
       id: a.id, title: a.title, mode: a.mode, course: `${a.course.code} ${a.course.name}`, publishedAt: iso(a.resultsPublishedAt), truthVersion: t?.version ?? null,
       ai: this.ai.offline ? 'offline' : 'gemini', threshold: a.similarityThreshold, penalty: a.similarityPenaltyPct,
-      progress: { submitted, queued: evals.filter((e) => e.state === 'queued' || e.state === 'running').length, done: done.length, failed: evals.filter((e) => e.state === 'failed').length,
+      progress: { submitted, queued: busy.length, done: evals.filter((e) => e.state === 'done').length, failed: evals.filter((e) => e.state === 'failed').length,
         stale: evals.filter((e) => e.state === 'done' && t && e.truthVersion < t.version).length },
       criteria: (t ? (t.data as { criteria: { name: string; marks: number }[] }).criteria : []).map((c) => ({ name: c.name, max: c.marks })),
       rows: done.map((e, i) => ({
         evaluationId: e.id, rank: i + 1, ...owners.get(e.submissionId)!, final: e.final, total: e.total, similarityPct: e.similarityPct, penaltyPct: e.penaltyPct, latePenaltyPct: e.latePenaltyPct,
-        needsReview: e.needsReview, grievances: e.grievances.length, scores: e.scores.map((s) => ({ name: s.name, score: s.adjusted ?? s.score, max: s.max, red: s.red, adjusted: s.adjusted != null })),
+        needsReview: e.needsReview, grievances: e.grievances.length, reevaluating: reevaluating.has(e.submissionId), scores: e.scores.map((s) => ({ name: s.name, score: s.adjusted ?? s.score, max: s.max, red: s.red, adjusted: s.adjusted != null })),
       })),
       failed: evals.filter((e) => e.state === 'failed').map((e) => ({ evaluationId: e.id, name: owners.get(e.submissionId)?.name, error: e.error })),
       grievances: grievances.map((g) => ({ id: g.id, evaluationId: g.evaluationId, who: people.get(g.raisedBy) ?? '—', project: owners.get(g.evaluation.submissionId)?.name, criterion: g.score?.name ?? 'Overall',

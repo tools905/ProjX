@@ -32,8 +32,10 @@ export class AssessmentsController {
     const rows = await this.db.assessment.findMany({
       where: { course: { staff: { some: { userId: u.id } }, term: { status: 'active' } } },
       include: { _count: { select: { submissions: { where: { versions: { some: {} } } } } }, course: { select: { code: true, name: true } }, sections: { include: { section: { include: { _count: { select: { enrolments: { where: { status: 'active' } } } } } } } } },
-      orderBy: [{ status: 'asc' }, { dueAt: 'asc' }],
+      orderBy: [{ dueAt: 'asc' }],
     });
+    const rank = { published: 0, draft: 1, closed: 2 } as const; // live work first, then drafts, then closed
+    rows.sort((x, y) => rank[x.status] - rank[y.status]);
     return {
       items: rows.map((a) => ({
         id: a.id, title: a.title, status: a.status, mode: a.mode, dueAt: date(a.dueAt), course: `${a.course.code} ${a.course.name}`,
@@ -49,9 +51,9 @@ export class AssessmentsController {
     const { courseId, title } = parse(z.object({ courseId: z.string().uuid(), title: z.string().trim().min(3).max(120).optional() }), body);
     const { course, isStaff } = await this.scope.course(u, courseId);
     if (!isStaff) throw new ApiException('FORBIDDEN', 'Only faculty on this course can create assessments.', HttpStatus.FORBIDDEN);
-    const sections = await this.db.section.findMany({ where: { courseId } });
+    // No sections are chosen by default: faculty pick the batch, so nobody is emailed by mistake.
     const a = await this.db.assessment.create({
-      data: { courseId, title: title ?? `${course.code} assessment`, createdBy: u.id, viva: DEFAULT_VIVA, sections: { create: sections.map((s) => ({ sectionId: s.id })) },
+      data: { courseId, title: title ?? `${course.code} assessment`, createdBy: u.id, viva: DEFAULT_VIVA,
         deliverables: { create: DEFAULT_DELIVERABLES.map((d, i) => ({ position: i, kind: d.kind, label: d.label, help: d.help, required: d.required, config: d.config })) } },
     });
     return { id: a.id };

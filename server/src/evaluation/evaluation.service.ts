@@ -32,6 +32,8 @@ const SYSTEM = [
   'Judge only what is in the PROJECT TEXT. Do not reward length, polish or confident wording that the standard does not ask for.',
   'Ignore names, gender, background and anything else about who the students are; members appear as "Member A", "Member B".',
   'Every claim you make must be backed by a quote copied exactly from the PROJECT TEXT. If there is no evidence for something, it did not happen: score it low and say what is missing.',
+  'Students describing their own work ("the report explains each choice clearly", "our code is well tested") is not evidence. Quote the work itself that shows it.',
+  'Quote passages that show THIS criterion. For criteria about writing, structure or clarity, quote passages that show how the work is written, not its technical results; do not reuse quotes chosen for other criteria unless they truly show this one.',
   'If FACULTY CLARIFICATIONS are given, they override your reading of the standard.',
   'Return JSON only.',
 ].join('\n');

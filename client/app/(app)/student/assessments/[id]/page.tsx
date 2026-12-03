@@ -37,19 +37,21 @@ function Brief({ id }: { id: string }) {
       <section className="card phero">
         <div className="ch"><span className="eye">{b.course.code} {b.course.name}{b.course.faculty ? ` · ${b.course.faculty}` : ''}</span><span className={`pill ${p.status === 'submitted' ? 'g' : 'n'}`}>{STUDENT_STATUS_LABEL[p.status]}</span></div>
         <h1 style={{ marginTop: 6 }}>{b.title}</h1>
-        <div className="facts">
+        <div className="facts" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))' }}>
           <div><span>Due</span><b>{when(b.dueAt)}</b></div>
           <div><span>Time left</span><b>{countdown(b.dueAt)}</b></div>
           <div><span>Work</span><b>{b.mode === 'team' ? `Team of ${b.team?.min} to ${b.team?.max}` : 'Individual'}</b></div>
-          <div><span>Viva</span><b>{b.viva.lengthMin} min, {b.viva.questions} questions</b></div>
           <div><span>Weight</span><b>{b.weightPct ? `${b.weightPct}% of final grade` : '—'}</b></div>
           <div><span>Opens</span><b>{when(b.opensAt)}</b></div>
         </div>
         <div style={{ marginTop: 14 }}><Journey team={b.mode === 'team'} at={p.step} /></div>
         <div className="acts" style={{ justifyContent: 'flex-start', marginTop: 14, alignItems: 'center' }}>
           {needTeam
-            ? <span className="ms" data-testid="next-step">{p.next}: use “Your team” below. Your team submits together.</span>
-            : <><Link className="btn p" href={`/student/assessments/${b.id}/submit`} data-testid="primary-action">{p.receipt && p.status === 'submitted' ? 'View receipt' : p.status === 'in_progress' ? 'Continue submission' : 'Submit work'}</Link>
+            ? <span className="ms" data-testid="next-step">{p.next}: use “Your team” just below. Your team submits together.</span>
+            : p.next === 'Results are out'
+              ? <><Link className="btn p" href={`/student/grades/${b.id}`} data-testid="primary-action">See my result</Link>
+                <Link className="btn" href={`/student/assessments/${b.id}/submit`}>View receipt</Link></>
+              : <><Link className="btn p" href={`/student/assessments/${b.id}/submit`} data-testid="primary-action">{p.receipt && p.status === 'submitted' ? 'View receipt' : p.status === 'in_progress' ? 'Continue submission' : 'Submit work'}</Link>
               {p.receipt && <span className="ms mono">Receipt {p.receipt}{p.late ? ' · late' : ''}</span>}</>}
         </div>
       </section>
@@ -82,13 +84,12 @@ function Brief({ id }: { id: string }) {
               <div><i className="o" /><p style={{ margin: 0 }}><b>Due</b><span>{when(b.dueAt)}</span></p></div></div>
             <p className="ms" style={{ margin: 0 }}>{b.late}</p>
           </section>
-          <section className="card hcard"><h2>The viva</h2>
-            <p style={{ margin: 0 }}>After you submit, you take a {b.viva.lengthMin}-minute voice viva with an AI examiner about your own work.</p>
-            <ul className="rules">
-              {b.viva.ownPartPct && <li>{b.viva.ownPartPct}% of questions are about the part you own.</li>}
-              <li>It focuses on: {b.viva.focus.join(', ').toLowerCase()}.</li>
-              {b.viva.requireCamera && <li>Your camera stays on, and we check it is you.</li>}
-              <li>You can answer in any language your programme allows. Accent and grammar are never marked.</li>
+          <section className="card hcard" data-testid="how-marked"><h2>How your work is marked</h2>
+            <ul className="rules" style={{ marginTop: 0 }}>
+              <li>After the deadline, AI marks your project against the standard your faculty set, one criterion at a time.</li>
+              <li>Every mark comes with the reason and quotes from your own work.</li>
+              <li>Your faculty check the results and publish them. You get an email.</li>
+              <li>If a reason looks wrong, you can raise a grievance and your faculty decide.</li>
             </ul>
           </section>
         </div>

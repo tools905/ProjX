@@ -5,6 +5,7 @@ import { ROLE_HOME, type Me } from '@projx/shared';
 import { Icon, Logo } from '@/components/icons';
 import { api, ApiFailure } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
+import { primeMe } from '@/components/me-provider';
 
 const NOT_REGISTERED = "This email isn't registered with ProjX. Contact your programme office.";
 
@@ -38,6 +39,7 @@ function LoginForm() {
     if (error) { setBusy(false); setErr('That code is wrong or has expired. Check the latest email, or ask for a new code.'); return; }
     try {
       const me = await api<Me>('/v1/me');
+      primeMe(me);
       router.replace(next && next.startsWith('/') ? next : ROLE_HOME[me.activeRole]);
     } catch (e) {
       setBusy(false);
@@ -91,8 +93,8 @@ export default function LoginPage() {
       <section style={{ background: 'var(--card)', borderRight: '1px solid var(--line)', padding: 'clamp(28px,5vw,64px)', display: 'flex', flexDirection: 'column', gap: 32 }}>
         <div className="logo" style={{ color: 'var(--ink)' }}><Logo />ProjX <span className="pill n" style={{ marginLeft: 4 }}>Assessment Studio</span></div>
         <div>
-          <h1 style={{ fontSize: 'clamp(32px,4vw,46px)', lineHeight: 1.08 }}>Grades backed by proof of who did the work.</h1>
-          <p style={{ color: 'var(--ink2)', fontSize: 17, maxWidth: 520 }}>Students submit projects and explain them in a short AI viva. Faculty grade with the evidence in front of them.</p>
+          <h1 style={{ fontSize: 'clamp(32px,4vw,46px)', lineHeight: 1.08 }}>Every mark comes with its reason.</h1>
+          <p style={{ color: 'var(--ink2)', fontSize: 17, maxWidth: 520 }}>Faculty set the standard. AI marks each project against it, quoting the work itself. Faculty publish, and students can question any reason.</p>
         </div>
         <div className="card" style={{ maxWidth: 460 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'start' }}>
@@ -100,9 +102,9 @@ export default function LoginPage() {
           </div>
           <div className="trail" style={{ marginTop: 16, borderTop: '1px solid var(--line)', paddingTop: 16 }}>
             <div><i /><p style={{ margin: 0 }}><b>Submitted</b><span className="mono">12 Mar · hash a3f9…c21</span></p></div>
-            <div><i /><p style={{ margin: 0 }}><b>Checks clear: similarity 8%, authorship 94%</b><span>Automatic</span></p></div>
-            <div><i /><p style={{ margin: 0 }}><b>AI viva, 9 minutes</b><span>14 Mar</span></p></div>
-            <div><i className="o" /><p style={{ margin: 0 }}><b>Approved by Prof. R. Menon</b><span>16 Mar</span></p></div>
+            <div><i /><p style={{ margin: 0 }}><b>Marked against the faculty’s standard, with quotes</b><span>AI · 13 Mar</span></p></div>
+            <div><i /><p style={{ margin: 0 }}><b>Copying check: no matches</b><span>Automatic</span></p></div>
+            <div><i className="o" /><p style={{ margin: 0 }}><b>Published by Prof. R. Menon</b><span>16 Mar</span></p></div>
           </div>
         </div>
       </section>
