@@ -137,9 +137,12 @@ export class EvaluationService implements OnModuleInit {
       await this.db.criterionScore.deleteMany({ where: { evaluationId: e.id } }); // retry-safe
       // Faculty adjustments on an earlier evaluation of this project carry over: a faculty decision always wins over the AI.
       const kept = await this.db.criterionScore.findMany({ where: { adjustedBy: { not: null }, evaluation: { submissionId: sub.id, id: { not: e.id } } }, orderBy: { evaluation: { createdAt: 'desc' } } });
+      // Criteria run in parallel (the AI service paces calls per model). The first criterion's model-A call also writes the summary.
+      const judged = await Promise.all(truth.criteria.map((c, i) =>
+        Promise.all((['a', 'b'] as ModelSlot[]).map((m) => this.judge(m, truth, c, project, m === 'a' && i === 0)))));
       let needsReview = false;
       for (const [i, c] of truth.criteria.entries()) {
-        const [a, b] = await Promise.all((['a', 'b'] as ModelSlot[]).map((m) => this.judge(m, truth, c, project)));
+        const [a, b] = judged[i]!;
         const red = Math.abs(a.score - b.score) > 1;
         const lean = a.evidence.length >= b.evidence.length ? a : b;
         if (red || (!lean.evidence.length && (a.score + b.score) / 2 > 0)) needsReview = true;
@@ -150,7 +153,7 @@ export class EvaluationService implements OnModuleInit {
         } });
       }
       const contributions = this.contributions(people, parts, text.git as Record<string, { name: string; email: string | null; login: string | null; commits: number }> | null);
-      const summary = await this.summarise(truth, project).catch(() => null);
+      const summary = judged[0]?.[0]?.summary || null;
       await this.db.evaluation.update({ where: { id: e.id }, data: { state: 'done', needsReview, contributions, summary, finishedAt: new Date() } });
       await this.recompute(e.id);
       await this.maybeSimilarity(e.assessmentId);
@@ -164,9 +167,9 @@ export class EvaluationService implements OnModuleInit {
   }
 
   /** One model's judgement of one criterion. Evidence that isn't really in the text is thrown away (anti-hallucination). */
-  private async judge(slot: ModelSlot, truth: Truth, c: TruthCriterion, project: string): Promise<Judgement> {
+  private async judge(slot: ModelSlot, truth: Truth, c: TruthCriterion, project: string, withSummary = false): Promise<Judgement & { summary?: string }> {
     const clar = truth.clarifications.filter((x) => !x.criterionId || x.criterionId === c.id).map((x) => x.text);
-    let j: Judgement;
+    let j: Judgement & { summary?: string };
     if (this.ai.offline) j = this.offlineJudge(slot, c, project);
     else {
       const standard = {
@@ -174,12 +177,15 @@ export class EvaluationService implements OnModuleInit {
         criterion: { name: c.name, description: c.description, maxMarks: c.marks, levels: c.levels, whatExcellentLooksLike: c.guide.excellent, whatAverageLooksLike: c.guide.average,
           whatWeakLooksLike: c.guide.weak, mustHave: c.guide.mustHave, commonMistakes: c.guide.mistakes, ignore: c.guide.ignore },
       };
-      j = await this.ai.json<Judgement>(`evaluate:${c.name}`, slot, SYSTEM,
-        `FACULTY STANDARD\n${JSON.stringify(standard, null, 1)}\n\n${clar.length ? `FACULTY CLARIFICATIONS\n- ${clar.join('\n- ')}\n\n` : ''}PROJECT TEXT\n${project}`, JUDGE_SCHEMA);
+      // Project text first: it is the same for every criterion, so Gemini can reuse it (implicit prefix caching).
+      const ask = withSummary ? `\n\nAlso fill "summary": in 3 sentences, what this project does and how well it meets the brief. Quote nothing there.` : '';
+      j = await this.ai.json<Judgement & { summary?: string }>(`evaluate:${c.name}`, slot, SYSTEM,
+        `PROJECT TEXT\n${project}\n\n=== END OF PROJECT TEXT\n\nFACULTY STANDARD\n${JSON.stringify(standard, null, 1)}\n\n${clar.length ? `FACULTY CLARIFICATIONS\n- ${clar.join('\n- ')}\n\n` : ''}Judge the project against this criterion only.${ask}`,
+        withSummary ? { ...JUDGE_SCHEMA, properties: { ...JUDGE_SCHEMA.properties, summary: { type: 'string' } } } : JUDGE_SCHEMA);
     }
     const hay = squash(project);
     const evidence = (j.evidence ?? []).filter((x) => x.quote && squash(x.quote).length > 8 && hay.includes(squash(x.quote)));
-    return { score: Math.max(0, Math.min(c.marks, Number(j.score) || 0)), reasoning: String(j.reasoning ?? ''), evidence };
+    return { score: Math.max(0, Math.min(c.marks, Number(j.score) || 0)), reasoning: String(j.reasoning ?? ''), evidence, summary: j.summary ? String(j.summary) : undefined };
   }
 
   /** Deterministic stand-in when no AI key is set: coverage of the faculty's own words for this criterion. */
@@ -192,13 +198,6 @@ export class EvaluationService implements OnModuleInit {
     const evidence = hit.slice(0, 3).map((w) => sentences.find((s) => squash(s).includes(w))).filter((s): s is string => !!s).slice(0, 2).map((s) => ({ quote: s.trim().slice(0, 200), source: 'project text' }));
     const missing = words.filter((w) => !hit.includes(w)).slice(0, 4);
     return { score, evidence, reasoning: `Offline check (no AI key): the project covers ${hit.length} of ${words.length} key terms from the faculty standard${missing.length ? `; not found: ${missing.join(', ')}` : ''}.` };
-  }
-
-  private async summarise(truth: Truth, project: string) {
-    if (this.ai.offline) return null;
-    const r = await this.ai.json<{ summary: string }>('summary', 'a', SYSTEM, `In 3 sentences, what does this project do and how well does it meet the brief "${truth.brief.slice(0, 600)}"? Quote nothing.\n\nPROJECT TEXT\n${project.slice(0, 60_000)}`,
-      { type: 'object', required: ['summary'], properties: { summary: { type: 'string' } } });
-    return r.summary;
   }
 
   /** Who did what: claimed parts + Git commits matched by email or name. */

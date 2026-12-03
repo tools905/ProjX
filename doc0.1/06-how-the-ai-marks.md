@@ -56,4 +56,4 @@ The AI model itself is never trained on student data. It "learns" because the fa
 
 ## Speed and cost (free key)
 
-About 1–2 minutes per project today on the free Gemini key. A paid key is needed for real data and for big batches.
+About 10–15 seconds per project (3 criteria) on the free Gemini key: thinking is set to minimal, criteria run in parallel, each model is paced separately, flaky errors retry at once, and the summary comes with the first criterion's answer. A paid key is needed for real data and for big batches.

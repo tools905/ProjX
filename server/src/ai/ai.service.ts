@@ -6,49 +6,59 @@ import { env } from '../env';
 export type Schema = { type: 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean'; properties?: Record<string, Schema>; items?: Schema; required?: string[]; description?: string; nullable?: boolean };
 export type ModelSlot = 'a' | 'b';
 
+/** Rate limits are per model, so each model gets its own lane: at most AI_CONCURRENCY calls, starts spaced AI_MIN_GAP_MS apart. */
+class Lane {
+  active = 0;
+  last = 0;
+  waiting: (() => void)[] = [];
+}
+
 /**
- * Every AI call goes through here (docs: one AiService). Gemini with structured JSON output, a small concurrency limit
- * and spacing for free-tier rate limits, retries with backoff, and a log row per call (no student text stored).
+ * Every AI call goes through here (docs: one AiService). Gemini with structured JSON output, per-model pacing for
+ * free-tier rate limits, fast retries for flaky errors, and a log row per call (no student text stored).
  * With no GEMINI_API_KEY, `offline` is true and callers use their deterministic fallback, so the loop still runs in tests and demos.
  */
 @Injectable()
 export class AiService {
   private log = new Logger('AI');
-  private active = 0;
-  private queue: (() => void)[] = [];
-  private last = 0;
+  private lanes = new Map<string, Lane>();
   constructor(@Inject(DB) private db: Db) {}
 
   get offline() { return !env.GEMINI_API_KEY; }
   model(slot: ModelSlot) { return slot === 'a' ? env.GEMINI_MODEL_A : env.GEMINI_MODEL_B; }
 
-  private async slot<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.active >= env.AI_CONCURRENCY) await new Promise<void>((r) => this.queue.push(r));
-    this.active++;
+  private async slot<T>(model: string, fn: () => Promise<T>): Promise<T> {
+    const lane = this.lanes.get(model) ?? this.lanes.set(model, new Lane()).get(model)!;
+    if (lane.active >= env.AI_CONCURRENCY) await new Promise<void>((r) => lane.waiting.push(r));
+    lane.active++;
     try {
-      const wait = this.last + env.AI_MIN_GAP_MS - Date.now();
-      this.last = Math.max(Date.now(), this.last + env.AI_MIN_GAP_MS);
+      const wait = lane.last + env.AI_MIN_GAP_MS - Date.now();
+      lane.last = Math.max(Date.now(), lane.last + env.AI_MIN_GAP_MS);
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       return await fn();
-    } finally { this.active--; this.queue.shift()?.(); }
+    } finally { lane.active--; lane.waiting.shift()?.(); }
   }
 
-  /** Ask for JSON matching `schema`. Temperature 0 so the same input gives the same answer as far as the model allows. */
-  /** `quick`: one try with a short timeout, for things a page waits on (suggestions). */
+  /**
+   * Ask for JSON matching `schema`. Temperature 0 so the same input gives the same answer as far as the model allows;
+   * thinking set to minimal (the schema already structures the answer). `quick`: one try with a short timeout, for
+   * things a page waits on (suggestions).
+   */
   async json<T>(purpose: string, slot: ModelSlot, system: string, user: string, schema: Schema, quick = false): Promise<T> {
     if (this.offline) throw new Error('AI is offline (no GEMINI_API_KEY)');
     let model = this.model(slot);
+    let unavailableCount = 0;
     for (let attempt = 1; ; attempt++) {
       const t0 = Date.now();
       try {
-        const out = await this.slot(async () => {
+        const out = await this.slot(model, async () => {
           const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
             method: 'POST', signal: AbortSignal.timeout(quick ? 12_000 : 60_000),
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY! },
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: system }] },
               contents: [{ role: 'user', parts: [{ text: user }] }],
-              generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema },
+              generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: schema, ...(env.AI_THINKING ? { thinkingConfig: { thinkingLevel: env.AI_THINKING } } : {}) },
             }),
           });
           const body = await r.json().catch(() => ({})) as { candidates?: { content?: { parts?: { text?: string }[] } }[]; usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number }; error?: { message?: string } };
@@ -62,14 +72,17 @@ export class AiService {
         const err = e as Error & { status?: number };
         await this.record(purpose, model, Date.now() - t0, false, err.message.slice(0, 300));
         if (quick) throw err;
-        const unavailable = err.status === 404 || (err.status ?? 0) >= 500 || err.name === 'TimeoutError' || /timeout|aborted/i.test(err.message);
-        if (unavailable && attempt >= 2 && model !== env.GEMINI_MODEL_FALLBACK) { this.log.warn(`${model} unavailable, falling back to ${env.GEMINI_MODEL_FALLBACK}`); model = env.GEMINI_MODEL_FALLBACK; continue; }
-        // Gemini sometimes answers "User location is not supported" intermittently (the next call works), so retry it too.
-        const transient = /location is not supported/i.test(err.message);
-        const retry = attempt < 5 && (!err.status || err.status === 429 || err.status >= 500 || transient);
+        // "User location is not supported" is intermittent (it depends on which outgoing address the server used): retry at once.
+        const location = /location is not supported/i.test(err.message);
+        const quota = err.status === 429;
+        const unavailable = !location && (err.status === 404 || (err.status ?? 0) >= 500 || err.name === 'TimeoutError' || /timeout|aborted/i.test(err.message));
+        if (unavailable && ++unavailableCount >= 2 && model !== env.GEMINI_MODEL_FALLBACK) { this.log.warn(`${model} unavailable, falling back to ${env.GEMINI_MODEL_FALLBACK}`); model = env.GEMINI_MODEL_FALLBACK; continue; }
+        const retry = attempt < (location ? 10 : 6) && (location || quota || unavailable || !err.status || err.name === 'SyntaxError');
         if (!retry) throw err;
-        this.log.warn(`${purpose} attempt ${attempt} failed (${err.message.slice(0, 80)}), retrying`);
-        await new Promise((r) => setTimeout(r, 2000 * 2 ** attempt));
+        // Flaky errors: try again almost at once. Quota (429): wait for the per-minute window to move on.
+        const delay = quota ? 8000 * attempt : location ? 250 : 600 * attempt;
+        this.log.warn(`${purpose} attempt ${attempt} failed (${err.message.slice(0, 80)}), retrying in ${delay} ms`);
+        await new Promise((r) => setTimeout(r, delay));
       }
     }
   }

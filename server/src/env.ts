@@ -42,10 +42,12 @@ const schema = z.object({
   GEMINI_MODEL_B: z.string().default('gemini-3.1-flash-lite'),
   /** Used when a model stays overloaded (503) or is unavailable (404) after retries. */
   GEMINI_MODEL_FALLBACK: z.string().default('gemini-flash-lite-latest'),
-  /** Free-tier friendly: at most N calls at once, at least this many ms between call starts. */
+  /** Free-tier friendly, per model (limits are per model): at most N calls at once, at least this many ms between call starts. */
   AI_CONCURRENCY: z.coerce.number().default(2),
   /** At most this many projects are evaluated at the same time (per API instance); the rest wait in the queue. */
   EVAL_MAX_PARALLEL: z.coerce.number().int().min(1).max(20).default(3),
   AI_MIN_GAP_MS: z.coerce.number().default(4500),
+  /** Gemini thinking level for marking ('minimal' is fastest; empty = model default). */
+  AI_THINKING: z.string().default('minimal'),
 });
 export const env = schema.parse(process.env);
