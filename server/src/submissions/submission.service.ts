@@ -196,7 +196,9 @@ export class SubmissionService implements OnModuleInit {
       return { failed: bad };
     }
     await this.db.submission.update({ where: { id: submissionId }, data: { processing: 'scanned' } });
-    await this.db.submission.update({ where: { id: submissionId }, data: { processing: 'waiting_checks' } }); // M4 picks up from here
+    await this.db.submission.update({ where: { id: submissionId }, data: { processing: 'waiting_checks' } });
+    // Pilot: AI evaluation starts on its own as soon as the files are checked (each project is marked independently).
+    await this.q.send('eval.auto', { submissionId, ownerId: 'system' });
     return { ok: true };
   }
 
@@ -214,8 +216,20 @@ export class SubmissionService implements OnModuleInit {
   }
 
   /** Student view of the submission. Never includes integrity results or scores (BR-02). */
+  /** How far the AI evaluation of this submission has got, without any marks (marks stay hidden until faculty publish, BR-02). */
+  async evaluationProgress(assessmentId: string, submissionId: string, resultsPublished: boolean) {
+    const [e, total] = await Promise.all([
+      this.db.evaluation.findFirst({ where: { submissionId, current: true }, select: { id: true, state: true, _count: { select: { scores: true } } } }),
+      this.db.rubricCriterion.count({ where: { assessmentId } }),
+    ]);
+    if (!e) return { state: 'waiting' as const, done: 0, total, pct: 0, published: resultsPublished };
+    const done = e.state === 'done' ? total : Math.min(e._count.scores, total);
+    return { state: e.state === 'queued' ? 'waiting' as const : e.state, done, total, pct: total ? Math.round((done / total) * 100) : 0, published: resultsPublished };
+  }
+
   async view(u: AuthUser, a: StudentAssessment, s: FullSubmission) {
     const people = await this.work.people(s);
+    const evaluation = s.versions.length ? await this.evaluationProgress(a.id, s.id, !!a.resultsPublishedAt) : null;
     const declared = new Set(s.declarations.map((d) => d.userId));
     const v = s.versions[0];
     const reviewers = new Map(people.map((p) => [p.id, p.name]));
@@ -245,6 +259,7 @@ export class SubmissionService implements OnModuleInit {
         answers: (v.answers as unknown as VersionAnswer[]).map(({ label, kind, value }) => ({ label, kind, value })),
       },
       versions: s.versions.length,
+      evaluation,
     };
   }
 }

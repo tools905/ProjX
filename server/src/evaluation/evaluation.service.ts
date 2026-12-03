@@ -52,18 +52,24 @@ export class EvaluationService implements OnModuleInit {
   async onModuleInit() {
     await this.q.register<{ evaluationId: string }>('eval.project', (d) => this.runProject(d.evaluationId));
     await this.q.register<{ assessmentId: string }>('eval.similarity', (d) => this.similarity(d.assessmentId));
+    // Started automatically after a submission's files are checked.
+    await this.q.register<{ submissionId: string }>('eval.auto', async (d) => {
+      const sub = await this.db.submission.findUnique({ where: { id: d.submissionId } });
+      return sub ? this.start(sub.assessmentId, 'system', [sub.id]) : { skipped: true };
+    });
   }
 
   /** Queues an evaluation for every submitted project that has no current one at the latest truth version. */
   async start(assessmentId: string, userId: string, only?: string[]) {
     const t = (await this.truth.latest(assessmentId))!;
     const subs = await this.db.submission.findMany({ where: { assessmentId, versions: { some: {} }, ...(only ? { id: { in: only } } : {}) }, include: { versions: { orderBy: { number: 'desc' }, take: 1 } } });
-    if (!subs.length) throw new ApiException('CONFLICT', 'Nothing has been submitted yet.', HttpStatus.CONFLICT);
+    if (!subs.length) { if (only) return { queued: 0, truthVersion: t.version }; throw new ApiException('CONFLICT', 'Nothing has been submitted yet.', HttpStatus.CONFLICT); }
     let queued = 0;
     for (const s of subs) {
       const v = s.versions[0]!;
       const cur = await this.db.evaluation.findFirst({ where: { submissionId: s.id, current: true } });
-      if (!only && cur && cur.version === v.number && cur.truthVersion === t.version && cur.state !== 'failed') continue;
+      // Already evaluated (or being evaluated) on this version and these rules: nothing to do. Retry-safe.
+      if (cur && cur.version === v.number && cur.truthVersion === t.version && cur.state !== 'failed') continue;
       await this.db.evaluation.updateMany({ where: { submissionId: s.id, current: true }, data: { current: false } });
       const e = await this.db.evaluation.create({ data: { assessmentId, submissionId: s.id, version: v.number, truthVersion: t.version, latePenaltyPct: v.penaltyPct } });
       await this.q.send('eval.project', { evaluationId: e.id, ownerId: userId });

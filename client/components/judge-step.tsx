@@ -20,7 +20,7 @@ export function Suggest({ s, current, show, onUse }: { s?: { value: unknown; sou
   const text = show ? show(s.value) : String(s.value);
   return (
     <div className="ms" data-testid="suggestion" style={{ display: 'flex', gap: 8, alignItems: 'baseline', marginTop: 4 }}>
-      <span style={{ flex: 1 }}>Suggested: <span style={{ color: 'var(--ink2)' }}>{text.length > 220 ? `${text.slice(0, 220)}…` : text}</span> <i>({s.source})</i></span>
+      <span style={{ flex: 1 }}>Suggested: <span style={{ color: 'var(--ink2)' }}>{text.length > 220 ? `${text.slice(0, 220)}…` : text}</span></span>
       <button type="button" className="lnk" style={{ background: 'none', border: 0, padding: 0 }} onClick={() => onUse(s.value)}>{current !== '' && current != null ? 'Replace mine' : 'Use'}</button>
     </div>
   );

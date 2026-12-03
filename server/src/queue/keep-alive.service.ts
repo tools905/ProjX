@@ -14,11 +14,14 @@ export class KeepAliveService implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     const base = (env.KEEPALIVE_URL || env.RENDER_EXTERNAL_URL || '').replace(/\/$/, '');
     if (!base || env.KEEPALIVE_MINUTES <= 0) return;
-    const ping = () => fetch(`${base}/v1/health`, { signal: AbortSignal.timeout(20_000) })
-      .then((r) => { if (!r.ok) this.log.warn(`ping ${r.status}`); })
-      .catch((e) => this.log.warn(`ping failed: ${(e as Error).message}`));
+    // Also keep the web app awake when it is hosted on Render too (WEB_ORIGIN, unless it's localhost).
+    const web = env.WEB_ORIGIN.split(',').map((x) => x.trim().replace(/\/$/, '')).filter((x) => x.startsWith('https://'));
+    const targets = [`${base}/v1/health`, ...web.map((w) => `${w}/login`)];
+    const ping = () => Promise.all(targets.map((url) => fetch(url, { signal: AbortSignal.timeout(30_000) })
+      .then((r) => { if (!r.ok) this.log.warn(`ping ${url} ${r.status}`); })
+      .catch((e) => this.log.warn(`ping ${url} failed: ${(e as Error).message}`))));
     this.timer = setInterval(ping, env.KEEPALIVE_MINUTES * 60_000);
-    this.log.log(`pinging ${base}/v1/health every ${env.KEEPALIVE_MINUTES} min so Render does not put the API to sleep`);
+    this.log.log(`pinging ${targets.join(', ')} every ${env.KEEPALIVE_MINUTES} min so Render does not put them to sleep`);
   }
 
   onModuleDestroy() { if (this.timer) clearInterval(this.timer); }

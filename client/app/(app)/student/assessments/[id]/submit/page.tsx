@@ -21,6 +21,7 @@ interface View {
   receipt: null | { code: string; number: number; submittedAtText: string; submittedBy: string; late: boolean; lateDays: number; penaltyPct: number; fingerprint: string;
     files: { label: string; name: string; size: number; sha256: string }[]; answers: { label: string; kind: string; value: string | Repo }[] };
   versions: number;
+  evaluation: null | { state: 'waiting' | 'running' | 'done' | 'failed'; done: number; total: number; pct: number; published: boolean };
 }
 const size = (b: number) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
@@ -42,6 +43,10 @@ function Submit({ id }: { id: string }) {
     const t = setInterval(() => { if (document.visibilityState === 'visible') reload(); }, 8000);
     return () => clearInterval(t);
   }, [v?.assessment.mode, v?.status, reload]);
+  useEffect(() => { // follow the AI evaluation until it finishes
+    if (!v?.evaluation || v.evaluation.state === 'done' || v.status !== 'submitted') return;
+    const t = setTimeout(reload, 4000); return () => clearTimeout(t);
+  }, [v, reload]);
   useEffect(() => {
     if (v?.processing !== 'received' && v?.processing !== 'scanned') return;
     const t = setTimeout(reload, 1500); return () => clearTimeout(t);
@@ -251,11 +256,16 @@ function Receipt({ v, base, setData }: { v: View; base: string; setData: (d: Vie
     try { setData(await api<View>(`${base}/parts/${p.id}/review`, json('POST', body))); setDispute(null); toast((body as { verdict: string }).verdict === 'confirm' ? 'Claim confirmed' : 'Dispute sent to your team and faculty'); }
     catch (e) { toast(errText(e)); }
   }
+  const ev = v.evaluation;
   const steps: [string, 'd' | 'c' | 'f' | '', string][] = [
     ['Received', 'd', r.submittedAtText],
     ['File check', v.processing === 'failed' ? 'f' : v.processing === 'received' ? 'c' : 'd', v.processing === 'failed' ? (v.processingNote ?? 'Failed') : v.processing === 'received' ? 'Checking your files…' : 'Every file is readable and matches its fingerprint'],
-    ['AI evaluation', v.processing === 'waiting_checks' ? 'c' : '', 'After the deadline, AI marks your work against your faculty’s standard, with a reason for every mark.'],
-    ['Results', '', 'Your faculty check the marks and publish them. You’ll get an email.'],
+    ['AI evaluation', ev?.state === 'done' ? 'd' : v.processing === 'waiting_checks' ? 'c' : '',
+      ev?.state === 'done' ? 'Done. Every criterion is marked, with a reason and quotes from your work.'
+        : ev?.state === 'running' ? `Evaluating: ${ev.done} of ${ev.total} criteria (${ev.pct}%)`
+        : ev?.state === 'failed' ? 'Something went wrong. It will be tried again.'
+        : 'Queued. AI marks your work against your faculty’s standard, one criterion at a time.'],
+    ['Results', ev?.published ? 'd' : ev?.state === 'done' ? 'c' : '', ev?.published ? 'Published. Open Grades to see your marks and the reasons.' : 'Your faculty check the marks and publish them. You’ll get an email.'],
   ];
   return (
     <div className="split">
@@ -304,6 +314,8 @@ function Receipt({ v, base, setData }: { v: View; base: string; setData: (d: Vie
           <div className="trail">{steps.map(([t, s, d]) => <div key={t}><i className={s === 'd' ? '' : s === 'c' ? 'o' : ''} style={s === 'f' ? { background: 'var(--r)' } : s === '' ? { opacity: 0.35 } : undefined} />
             <p style={{ margin: 0 }}><b>{t}{s === 'd' ? ' ✓' : ''}</b><span className={s === 'f' ? 't-r' : ''}>{d}</span></p></div>)}</div>
           {v.processing === 'failed' && <p className="t-r" style={{ margin: 0 }}>Please replace your submission and upload the file again.</p>}
+          {ev && ev.state !== 'done' && <div data-testid="eval-progress"><progress max={100} value={ev.pct} aria-label="AI evaluation progress" style={{ width: '100%' }} /><div className="ms">AI evaluation {ev.pct}%</div></div>}
+          {ev?.published && <a className="btn p" href={`/student/grades/${v.assessment.id}`}>Check results</a>}
         </section>
       </div>
       {dispute && <DisputeModal part={dispute} onClose={() => setDispute(null)} onSend={(reason) => review(dispute, { verdict: 'dispute', reason })} />}

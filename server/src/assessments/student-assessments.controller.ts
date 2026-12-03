@@ -30,7 +30,20 @@ export class StudentAssessmentsController {
     const status = v ? 'submitted' as const : sub && (sub._count.files || Object.keys(sub.answers as object).length) ? 'in_progress' as const : 'not_started' as const;
     const next = a.mode === 'team' && !team ? (invites ? 'You have a team invite' : a.teamsLocked ? 'Waiting for faculty to place you on a team' : 'Form or join a team')
       : a.resultsPublishedAt && v ? 'Results are out' : sub?.needsUpdate ? 'Update needed' : sub?.processing === 'failed' ? 'Upload again' : v ? (sub!.status === 'draft' ? 'Replacing: submit again' : 'Submitted') : 'Submit your work';
-    return { status, next, team: team?.name ?? null, receipt: v?.receiptCode ?? null, late: v?.late ?? false, step: !v ? (a.mode === 'team' && !team ? 0 : 1) : a.resultsPublishedAt ? 3 : 2 };
+    // AI evaluation progress (no marks): shown on the card while the project is being evaluated.
+    let evaluation: { state: string; pct: number } | null = null;
+    if (v && sub) {
+      const [e, total] = await Promise.all([
+        this.db.evaluation.findFirst({ where: { submissionId: sub.id, current: true }, select: { state: true, _count: { select: { scores: true } } } }),
+        this.db.rubricCriterion.count({ where: { assessmentId: a.id } }),
+      ]);
+      evaluation = !e ? { state: 'waiting', pct: 0 } : { state: e.state === 'queued' ? 'waiting' : e.state, pct: e.state === 'done' ? 100 : total ? Math.round((Math.min(e._count.scores, total) / total) * 100) : 0 };
+    }
+    const nextText = next === 'Submitted' && evaluation && !a.resultsPublishedAt
+      ? (evaluation.state === 'done' ? 'AI evaluation done · waiting for faculty to publish' : evaluation.state === 'running' ? `AI evaluating · ${evaluation.pct}%` : evaluation.state === 'failed' ? 'AI evaluation will be retried' : 'Queued for AI evaluation')
+      : next;
+    return { status, next: nextText, team: team?.name ?? null, receipt: v?.receiptCode ?? null, late: v?.late ?? false, evaluation,
+      step: !v ? (a.mode === 'team' && !team ? 0 : 1) : a.resultsPublishedAt ? 3 : evaluation?.state === 'done' ? 3 : 2 };
   }
 
   @Get()
