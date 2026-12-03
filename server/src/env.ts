@@ -19,6 +19,14 @@ const schema = z.object({
   GITHUB_TOKEN: z.string().optional(),
   /** Gemini. Free key = seeded demo data only (CLAUDE.md #6). Without it the AI runs in offline mode (deterministic stand-in). */
   GEMINI_API_KEY: z.string().optional(),
+  /** Real email (pilot: Google Workspace SMTP, smtp.gmail.com:465 + an app password). Unset = dev mailbox only. */
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().default(465),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  EMAIL_FROM: z.string().default('ProjX <no-reply@projx.local>'),
+  /** Shown at the bottom of every email, e.g. "Deloitte AI Workshops". */
+  EMAIL_FOOTER: z.string().default('Demo University'),
   /** Two different model generations, so the cross-check is real. The free tier has no Pro quota and Flash is often overloaded; these answer in ~1-2 s. */
   GEMINI_MODEL_A: z.string().default('gemini-3.5-flash-lite'),
   GEMINI_MODEL_B: z.string().default('gemini-3.1-flash-lite'),
