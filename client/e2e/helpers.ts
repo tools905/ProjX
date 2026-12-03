@@ -4,8 +4,7 @@ export const D = '@demo.projx.in';
 
 /**
  * Signs in through the real login page: email → "Send code" → type the code → Verify.
- * Supabase now emails real codes over SMTP, so the test never lets the browser ask Supabase to send one
- * (demo addresses would bounce). Instead it gets a valid code from Supabase's admin API, which sends nothing.
+ * The browser is never allowed to ask Supabase to email a code; demo accounts use the fixed demo code.
  */
 export async function signIn(page: Page, local: string) {
   const email = local + D;
@@ -14,7 +13,10 @@ export async function signIn(page: Page, local: string) {
   await page.getByLabel('University email').fill(email);
   await page.getByRole('button', { name: 'Send code' }).click();
   await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
-  await page.getByLabel('One-time code').fill(await otpFor(local));
+  // Demo accounts sign in with the fixed demo code shown on the page (DEMO_OTP); others get a code from Supabase's admin API.
+  const demo = await (await fetch(`${API}/v1/auth/demo`)).json() as { enabled: boolean; code: string | null; domains: string[] };
+  const code = demo.enabled && demo.domains.includes(D.slice(1)) ? demo.code! : await otpFor(local);
+  await page.getByLabel('One-time code').fill(code);
   await page.getByRole('button', { name: 'Verify' }).click();
 }
 

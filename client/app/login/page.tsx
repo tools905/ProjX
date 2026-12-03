@@ -21,8 +21,10 @@ const DEMO_ACCOUNTS = [
 ];
 
 function LoginForm() {
-  // Wake the API (Render may have it asleep) while the person types their email.
-  useEffect(() => { fetch(`${API_URL}/v1/health`).catch(() => undefined); }, []);
+  // Asks the API whether demo sign-in is on (and wakes it, if Render has it asleep) while the person types.
+  const [demo, setDemo] = useState<{ enabled: boolean; code: string | null; domains: string[] }>({ enabled: false, code: null, domains: [] });
+  useEffect(() => { fetch(`${API_URL}/v1/auth/demo`).then((r) => r.json()).then(setDemo).catch(() => undefined); }, []);
+  const isDemo = (addr: string) => demo.enabled && demo.domains.includes(addr.split('@')[1]?.toLowerCase() ?? '');
   const router = useRouter();
   const next = useSearchParams().get('next');
   const [step, setStep] = useState<'email' | 'code'>('email');
@@ -31,11 +33,15 @@ function LoginForm() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
-  async function sendCode(e?: React.FormEvent, demo?: string) {
+  const demoCode = demo.code ?? '';
+  async function sendCode(e?: React.FormEvent, account?: string) {
     e?.preventDefault();
-    const addr = (demo ?? email).trim().toLowerCase();
-    if (demo) setEmail(demo);
-    setErr(''); setBusy(true);
+    const addr = (account ?? email).trim().toLowerCase();
+    if (account) setEmail(account);
+    setErr('');
+    // Demo accounts use the fixed demo code: no email is sent.
+    if (isDemo(addr)) { setCode(account ? demoCode : ''); setStep('code'); return; }
+    setBusy(true);
     const { error } = await supabase().auth.signInWithOtp({ email: addr, options: { shouldCreateUser: false } });
     setBusy(false);
     if (error) {
@@ -50,7 +56,14 @@ function LoginForm() {
   async function verify(e: React.FormEvent) {
     e.preventDefault();
     setErr(''); setBusy(true);
-    const { error } = await supabase().auth.verifyOtp({ email: email.trim().toLowerCase(), token: code, type: 'email' });
+    const addr = email.trim().toLowerCase();
+    let token = code;
+    if (isDemo(addr)) {
+      // The API checks the demo code and returns a one-time sign-in token for the demo user.
+      try { token = (await api<{ token: string }>('/v1/auth/demo', { method: 'POST', body: JSON.stringify({ email: addr, code }) })).token; }
+      catch (e) { setBusy(false); setErr(e instanceof ApiFailure ? e.body.message : 'ProjX is not reachable right now. Try again in a minute.'); return; }
+    }
+    const { error } = await supabase().auth.verifyOtp({ email: addr, token, type: 'email' });
     if (error) { setBusy(false); setErr('That code is wrong or has expired. Check the latest email, or ask for a new code.'); return; }
     try {
       const me = await api<Me>('/v1/me');
@@ -86,7 +99,9 @@ function LoginForm() {
           {SHOW_DEMO && (
             <section className="card" style={{ marginTop: 6, background: 'var(--s2)' }} data-testid="demo-accounts">
               <b>Demo accounts</b>
-              <p className="ms" style={{ margin: '4px 0 10px' }}>Click one to send its code, then copy the code from the <a className="lnk" href="/outlook" target="_blank">dev mailbox</a>. Demo emails are never really sent.</p>
+              <p className="ms" style={{ margin: '4px 0 10px' }}>{demo.enabled && demo.code
+                ? <>Every demo account signs in with the code <b className="mono" style={{ fontSize: 15, color: 'var(--ink)' }} data-testid="demo-code-hint">{demo.code}</b>. Click an account, then Verify.</>
+                : <>Click one to send its code, then copy the code from the <a className="lnk" href="/outlook" target="_blank">dev mailbox</a>.</>} Demo emails are never really sent.</p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {DEMO_ACCOUNTS.map((d) => (
                   <button key={d.email} type="button" className="lrow" disabled={busy} onClick={() => sendCode(undefined, d.email)}
@@ -100,8 +115,8 @@ function LoginForm() {
         </>
       ) : (
         <>
-          <h1>Check your email</h1>
-          <p className="sub">We sent a 6-digit code to {email}.</p>
+          <h1>{isDemo(email) ? 'Enter the demo code' : 'Check your email'}</h1>
+          <p className="sub">{isDemo(email) ? <>{email} is a demo account. Every demo account uses the code <b className="mono" data-testid="demo-code">{demo.code}</b>.</> : <>We sent a 6-digit code to {email}.</>}</p>
           {err && <div className="banner warn" role="alert" style={{ marginTop: 14 }}><span>{err}</span></div>}
           <form onSubmit={verify} style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 22 }}>
             <div><label className="lbl" htmlFor="cd">One-time code</label>

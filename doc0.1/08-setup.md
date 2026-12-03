@@ -61,3 +61,7 @@ Render's free plan puts the API to sleep after 15 minutes without traffic, which
 3. **The login page wakes the API** as soon as it opens.
 
 A service awake all month uses about 744 of the 750 free Render hours, so keep only one free service. Vercel does not sleep.
+
+## E. Demo accounts
+
+Every demo account (`@demo.projx.in`) signs in with one fixed code, shown on the login page (default **123456**). No email is sent. Real addresses always get a random code by email. API settings: `DEMO_LOGIN_ENABLED` (`false` turns it off), `DEMO_OTP` (the 6-digit code), `DEMO_DOMAINS`. To hide the demo list on the login page, set `NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS=false` on the web app and rebuild.

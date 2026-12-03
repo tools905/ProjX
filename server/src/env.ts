@@ -18,6 +18,10 @@ const schema = z.object({
   RENDER_EXTERNAL_URL: z.string().optional(),
   KEEPALIVE_URL: z.string().optional(),
   KEEPALIVE_MINUTES: z.coerce.number().default(10),
+  /** Demo accounts sign in with one fixed code (shown on the login page). Only DEMO_DOMAINS; off with false. */
+  DEMO_LOGIN_ENABLED: z.string().default('true').transform((v) => v === 'true'),
+  DEMO_OTP: z.string().regex(/^\d{6}$/, 'DEMO_OTP must be 6 digits').default('123456'),
+  DEMO_DOMAINS: z.string().default('demo.projx.in'),
   DEV_OUTBOX_ENABLED: z.string().default('false').transform((v) => v === 'true'),
   /** Optional. Raises GitHub's API limit for repo link checks (60/h without it). Read-only, public repos. */
   GITHUB_TOKEN: z.string().optional(),

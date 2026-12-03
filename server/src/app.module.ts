@@ -12,12 +12,13 @@ import { QueueModule } from './queue/queue.module';
 import { SetupModule } from './setup/setup.module';
 import { AssessmentsModule } from './assessments/assessments.module';
 import { SweepController } from './dev/sweep.controller';
+import { DemoLoginController } from './auth/demo-login.controller';
 import { SubmissionsModule } from './submissions/submissions.module';
 import { EvaluationModule } from './evaluation/evaluation.module';
 
 @Module({
   imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]), DbModule, QueueModule, SetupModule, AssessmentsModule, SubmissionsModule, EvaluationModule],
-  controllers: [HealthController, MeController, OutboxController, SweepController],
+  controllers: [HealthController, MeController, OutboxController, SweepController, DemoLoginController],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
