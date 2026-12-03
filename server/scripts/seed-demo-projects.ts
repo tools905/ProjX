@@ -1,18 +1,24 @@
 /**
  * Creates 3 small demo projects through the real API, so the real AI marks them:
  *  1. "GenAI Customer Support Assistant" (team): 2 teams submit, AI evaluates, faculty PUBLISH results.
- *  2. "Customer Churn Prediction" (individual): 2 students submit, AI evaluates, results NOT published yet.
+ *  2. "Customer Churn Prediction" (individual): 4 students (one near-copy) submit, AI evaluates, faculty PUBLISH results.
  *  3. "Prompt Engineering Playbook" (individual): open, nobody has submitted (try submitting as Diya).
  * Faculty: Prof. R. Menon (CS4101, CSE Sec A). Demo students: Diya, Kiran, Meera, Arjun, Rahul, Sneha.
  *
  * Needs the API running (local or deployed): API_URL=http://localhost:4000 by default.
  * Run after reset-demo-data.ts:  cd server && npx tsx scripts/seed-demo-projects.ts
  */
+import './_seed-env';
+import { NestFactory } from '@nestjs/core';
 import { createClient } from '@supabase/supabase-js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import 'dotenv/config';
 import { env } from '../src/env';
+import { AppModule } from '../src/app.module';
+import { DB, type Db } from '../src/common/db';
+import { EvaluationService } from '../src/evaluation/evaluation.service';
+import { TruthService } from '../src/evaluation/truth.service';
 
 const API = process.env.API_URL ?? 'http://localhost:4000';
 const D = '@demo.projx.in';
@@ -83,16 +89,24 @@ async function team(id: string, name: string, lead: string, mates: string[]) {
   }
 }
 
+/**
+ * Marks every submission of an assessment right here, with the real AI, 3 projects at a time (like the live cap).
+ * Done in this process, not through the shared queue, so the live API's worker doesn't pick these up.
+ */
+let app: Awaited<ReturnType<typeof NestFactory.createApplicationContext>> | null = null;
 async function evaluated(id: string, n: number) {
-  // Deadlines are in the future, so start the evaluation the way faculty would: "Run AI evaluation".
-  await call(F, 'POST', `/v1/assessments/${id}/evaluate`);
-  for (let i = 0; i < 240; i++) {
-    const r = await call(F, 'GET', `/v1/assessments/${id}/results`);
-    if (r.progress.done >= n && r.progress.queued === 0 && r.rows.every((x: any) => x.similarityPct != null)) return r;
-    if (i % 6 === 0) console.log(`  AI evaluating… ${r.progress.done}/${n}`);
-    await wait(5000);
-  }
-  throw new Error('evaluation took too long');
+  app ??= await NestFactory.createApplicationContext(AppModule, { logger: ['error', 'warn'] });
+  const db = app.get<Db>(DB), evals = app.get(EvaluationService), truth = app.get(TruthService);
+  const t = (await truth.latest(id))!;
+  const subs = await db.submission.findMany({ where: { assessmentId: id, versions: { some: {} } }, include: { versions: { orderBy: { number: 'desc' }, take: 1 } } });
+  const rows = [];
+  for (const s of subs) rows.push(await db.evaluation.create({ data: { assessmentId: id, submissionId: s.id, version: s.versions[0]!.number, truthVersion: t.version, latePenaltyPct: s.versions[0]!.penaltyPct } }));
+  console.log(`  AI marking ${rows.length} projects (${n} expected)…`);
+  for (let i = 0; i < rows.length; i += 3) await Promise.all(rows.slice(i, i + 3).map((e) => evals.runProject(e.id).catch((err) => console.log('  failed:', (err as Error).message))));
+  await evals.similarity(id);
+  const r = await call(F, 'GET', `/v1/assessments/${id}/results`);
+  for (const x of r.rows) console.log(`   #${x.rank} ${x.name.padEnd(22)} ${String(x.final).padStart(5)} / 10${x.penaltyPct ? `  (copying ${x.similarityPct}% → −${x.penaltyPct}%)` : ''}${x.needsReview ? '  [Check]' : ''}`);
+  return r;
 }
 
 (async () => {
@@ -117,7 +131,10 @@ async function evaluated(id: string, n: number) {
     [{ name: 'Retrieval and evaluation harness', owner: 'diya.malhotra' }, { name: 'Answer generation and citations', owner: 'kiran.patel' }], ['diya.malhotra']);
   await submit('meera.krishnan', p1, { 'Project report': 'We built a chatbot for customer support using a vector database. We used the default chunking settings and the default embedding model because they worked well. The bot answers questions from the help articles and is very accurate. It shows the article title under some answers. We tested it by asking it about twenty questions ourselves and it answered almost all of them correctly. In future we want to add a nicer interface and voice support.' },
     [{ name: 'Chatbot backend', owner: 'meera.krishnan' }, { name: 'Testing', owner: 'arjun.reddy' }], ['arjun.reddy']);
-  await evaluated(p1, 2);
+  await team(p1, 'Team Pulse', 'rohan.mehta', ['divya.nair']);
+  await submit('rohan.mehta', p1, { 'Project report': 'We chunked the knowledge base into 400-token pieces with 50-token overlap and used text-embedding-3-small, retrieving the top 4 chunks. We did not compare other settings because of time. Each answer lists the source article at the end. If no chunk is relevant the bot says it is not sure, but it still tries to answer. We checked 40 questions by hand: 31 were fully correct, 6 partly correct and 3 wrong, mostly when the answer was spread across two articles. We would test chunk sizes next.' },
+    [{ name: 'Retrieval pipeline', owner: 'rohan.mehta' }, { name: 'Answer formatting and testing', owner: 'divya.nair' }], ['divya.nair']);
+  await evaluated(p1, 3);
   await call(F, 'POST', `/v1/assessments/${p1}/results/publish`);
   console.log('  results published');
 
@@ -135,8 +152,12 @@ async function evaluated(id: string, n: number) {
   });
   await submit('rahul.gupta', p2, { Report: 'Data: 7,043 customers, 26.5% churn. I filled 11 missing TotalCharges values with 0 because those customers had tenure 0, one-hot encoded contract and payment type, and dropped the churn-date column to avoid leakage. Modelling: a logistic regression baseline reached recall 0.52 for churners; gradient boosting with 5-fold cross-validation reached precision 0.66 and recall 0.71. The strongest drivers are month-to-month contracts, fibre internet and electronic-cheque payment. Recommendation: offer month-to-month fibre customers a discounted 12-month contract in their second month; the model flags 1,100 such customers, and converting a fifth of them would keep about 220 customers a month.' });
   await submit('sneha.iyer', p2, { Report: 'I trained a random forest on the churn data and got 80% accuracy, which is very good. Churn is affected by many factors like contract and charges. The company should improve customer service to reduce churn.' });
-  await evaluated(p2, 2);
-  console.log('  evaluated (not published)');
+  await submit('nikhil.kumar', p2, { Report: 'I removed rows with missing values and encoded the categorical columns. I compared logistic regression and a decision tree on a 70/30 split; the tree had 79% accuracy and recall 0.58 for churners. Customers on month-to-month contracts churn the most. The company should give these customers a discount to move to yearly plans.' });
+  // A near-copy of Rahul's report, so the copying check and penalty show up in the ranking.
+  await submit('pooja.das', p2, { Report: 'Data: 7,043 customers, 26.5% churn. we filled 11 missing TotalCharges values with 0 because those customers had tenure 0, one-hot encoded contract and payment type, and dropped the churn-date column to avoid leakage. Modelling: a logistic regression baseline reached recall 0.52 for churners; gradient boosting with 5-fold cross-validation reached precision 0.66 and recall 0.71. The strongest drivers are month-to-month contracts, fibre internet and electronic-cheque payment. Recommendation: offer month-to-month fibre customers a discounted 12-month contract in their second month; the model flags 1,100 such customers, and converting a fifth of them would keep about 220 customers a month. We think this is the best approach.' });
+  await evaluated(p2, 4);
+  await call(F, 'POST', `/v1/assessments/${p2}/results/publish`);
+  console.log('  results published');
 
   console.log('3. Prompt Engineering Playbook (individual, open)');
   await setup({
@@ -150,5 +171,6 @@ async function evaluated(id: string, n: number) {
     ],
     items: [{ kind: 'text', label: 'Playbook', help: 'Paste your playbook.', required: true, config: { long: true, maxWords: 1500 } }],
   });
-  console.log('Done. Sign in as diya.malhotra (code 123456) to see a published result, and submit project 3 to watch the AI evaluation.');
+  console.log('Done. Demo code 123456. Faculty: r.menon (Results pages). Students with grades: diya.malhotra, kiran.patel, rahul.gupta, pooja.das. Try submitting project 3 as diya.malhotra.');
+  await app?.close();
 })().catch((e) => { console.error(e); process.exit(1); });
