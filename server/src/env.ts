@@ -14,6 +14,10 @@ const schema = z.object({
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
   API_PORT: z.coerce.number().default(4000),
   WEB_ORIGIN: z.string().default('http://localhost:3000'),
+  /** Keep-alive (Render free plan sleeps after 15 min idle). Render sets RENDER_EXTERNAL_URL itself. */
+  RENDER_EXTERNAL_URL: z.string().optional(),
+  KEEPALIVE_URL: z.string().optional(),
+  KEEPALIVE_MINUTES: z.coerce.number().default(10),
   DEV_OUTBOX_ENABLED: z.string().default('false').transform((v) => v === 'true'),
   /** Optional. Raises GitHub's API limit for repo link checks (60/h without it). Read-only, public repos. */
   GITHUB_TOKEN: z.string().optional(),

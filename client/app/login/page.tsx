@@ -1,15 +1,17 @@
 'use client';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ROLE_HOME, type Me } from '@projx/shared';
 import { Icon, Logo } from '@/components/icons';
-import { api, ApiFailure } from '@/lib/api';
+import { api, ApiFailure, API_URL } from '@/lib/api';
 import { supabase } from '@/lib/supabase';
 import { primeMe } from '@/components/me-provider';
 
 const NOT_REGISTERED = "This email isn't registered with ProjX. Contact your programme office.";
 
 function LoginForm() {
+  // Wake the API (Render may have it asleep) while the person types their email.
+  useEffect(() => { fetch(`${API_URL}/v1/health`).catch(() => undefined); }, []);
   const router = useRouter();
   const next = useSearchParams().get('next');
   const [step, setStep] = useState<'email' | 'code'>('email');

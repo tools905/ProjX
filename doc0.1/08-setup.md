@@ -51,3 +51,13 @@ Limits: about 500 emails a day; the first emails may land in spam.
 - Supabase → Authentication → URL Configuration: Site URL = the Vercel URL.
 
 **Database:** migrations are run from a laptop: `cd server && pnpm db:deploy`.
+
+## D. Keeping it awake (Render free plan)
+
+Render's free plan puts the API to sleep after 15 minutes without traffic, which also pauses AI marking and emails. Three things keep it awake:
+
+1. **The API pings itself** every 10 minutes (uses `RENDER_EXTERNAL_URL`, which Render sets automatically). Change with `KEEPALIVE_MINUTES`; `0` turns it off.
+2. **GitHub Actions** (`.github/workflows/keep-alive.yml`) pings the API and the web app every 10 minutes as a backup. In GitHub → Settings → Secrets and variables → Actions → **Variables**, add `PROJX_API_URL` (the Render URL) and `PROJX_WEB_URL` (the Vercel URL).
+3. **The login page wakes the API** as soon as it opens.
+
+A service awake all month uses about 744 of the 750 free Render hours, so keep only one free service. Vercel does not sleep.
