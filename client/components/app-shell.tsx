@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ROLE_LABEL, type Role } from '@projx/shared';
 import { NAV } from '@/lib/nav';
+import { Bell } from './bell';
 import { Icon, Logo } from './icons';
 import { useMe } from './me-provider';
 
@@ -51,11 +52,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </select>
               </label>
             ) : <span className="pill n" data-testid="role-label">{sub}</span>}
-            <span className="popwrap">
-              <button className="ib" aria-label="Notifications" aria-expanded={menu === 'bell'} onClick={() => setMenu(menu === 'bell' ? null : 'bell')}><Icon n="bell" /></button>
-              {menu === 'bell' && <div className="menu wide" role="dialog" aria-label="Notifications" style={{ right: 16, top: 56 }}>
-                <b className="mh">Notifications</b><p className="sub" style={{ padding: '4px 12px 10px', margin: 0 }}>You are all caught up. Notifications arrive in M7.</p></div>}
-            </span>
+            <Bell open={menu === 'bell'} onToggle={() => setMenu(menu === 'bell' ? null : 'bell')} onClose={() => setMenu(null)} />
             <span className="popwrap">
               <button className="avb" aria-label="Account menu" aria-expanded={menu === 'avatar'} onClick={() => setMenu(menu === 'avatar' ? null : 'avatar')}>{initials(me.user.name)}</button>
               {menu === 'avatar' && <div className="menu" role="menu" style={{ right: 16, top: 56 }}>

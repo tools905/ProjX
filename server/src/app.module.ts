@@ -8,6 +8,7 @@ import { AllExceptionsFilter } from './common/http-exception.filter';
 import { OutboxController } from './dev/outbox.controller';
 import { HealthController } from './health.controller';
 import { MeController } from './me/me.controller';
+import { NotificationsController } from './notifications/notifications.controller';
 import { QueueModule } from './queue/queue.module';
 import { SetupModule } from './setup/setup.module';
 import { AssessmentsModule } from './assessments/assessments.module';
@@ -18,7 +19,7 @@ import { EvaluationModule } from './evaluation/evaluation.module';
 
 @Module({
   imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]), DbModule, QueueModule, SetupModule, AssessmentsModule, SubmissionsModule, EvaluationModule],
-  controllers: [HealthController, MeController, OutboxController, SweepController, DemoLoginController],
+  controllers: [HealthController, MeController, NotificationsController, OutboxController, SweepController, DemoLoginController],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: AuthGuard },

@@ -5,6 +5,7 @@ import { fileText, gitContribution, repoText } from '../ai/extract';
 import { DB, type Db } from '../common/db';
 import { env } from '../env';
 import { ApiException } from '../common/errors';
+import { EmailService } from '../common/email.service';
 import { QueueService } from '../queue/queue.service';
 import { WorkService } from '../submissions/work.service';
 import { TruthService, type Truth, type TruthCriterion } from './truth.service';
@@ -48,7 +49,7 @@ const SYSTEM = [
 export class EvaluationService implements OnModuleInit {
   private log = new Logger('Evaluation');
   constructor(@Inject(DB) private db: Db, @Inject(AiService) private ai: AiService, @Inject(TruthService) private truth: TruthService,
-    @Inject(QueueService) private q: QueueService, @Inject(WorkService) private work: WorkService) {}
+    @Inject(QueueService) private q: QueueService, @Inject(WorkService) private work: WorkService, @Inject(EmailService) private email: EmailService) {}
 
   async onModuleInit() {
     await this.q.register<{ evaluationId: string }>('eval.project', (d) => this.runProject(d.evaluationId), { workers: env.EVAL_MAX_PARALLEL });
@@ -260,6 +261,11 @@ export class EvaluationService implements OnModuleInit {
       await this.db.evaluation.update({ where: { id: e.id }, data: { similarityPct: pct, penaltyPct: pct >= a.similarityThreshold ? a.similarityPenaltyPct : 0, needsReview: e.needsReview || pct >= a.similarityThreshold } });
       await this.recompute(e.id);
     }
+    // Tell the faculty the batch is marked (in-app; students see nothing until faculty publish).
+    const staff = await this.db.courseStaff.findMany({ where: { courseId: a.courseId }, select: { userId: true } });
+    const check = evals.filter((e) => e.needsReview || (best.get(e.submissionId) ?? 0) >= a.similarityThreshold).length;
+    if (staff.length && evals.length) await this.email.notify(staff.map((x) => x.userId), 'eval.done', `AI marking finished: ${a.title}`,
+      `${evals.length} project${evals.length > 1 ? 's' : ''} marked${check ? `, ${check} marked “Check”` : ''}. Review the ranking and publish results.`, `/faculty/assessments/${a.id}/results`);
     return { pairs: ids.length * (ids.length - 1) / 2 };
   }
 }

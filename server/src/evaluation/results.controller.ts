@@ -164,6 +164,8 @@ export class ResultsController {
         `Hello ${first(p.name)},`, `Your result for ${a.title} is ready, with the reasons for each mark.`, 'If a reason looks wrong, you can raise a grievance from the result page.',
       ], { label: 'See my result', url: `${env.WEB_ORIGIN}/student/grades/${id}` });
     }
+    const staff = a.course.staff.map((x) => x.userId);
+    await this.email.notify(staff, 'results.published', `Results published: ${a.title}`, `${evals.length} result${evals.length > 1 ? 's' : ''} released to students. Grievances will appear here.`, `/faculty/assessments/${id}/results`);
     return { published: evals.length };
   }
 

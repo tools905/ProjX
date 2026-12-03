@@ -332,3 +332,8 @@ tr[class*="lb-"] td:first-child,tr[class*="lt-"] td:first-child{box-shadow:inset
 .livedot{width:8px;height:8px;border-radius:50%;background:var(--g);display:inline-block;animation:pulse 1.4s infinite}
 @media(max-width:700px){.g3s{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.g3s .card{padding:14px}.stat b{font-size:26px}}
 @media(prefers-reduced-motion:reduce){.sw-item,.rise{animation:none}.sw-track{scroll-behavior:auto}.livedot{animation:none}}
+.nlist{max-height:70vh;overflow:auto}
+.nitem{display:flex;gap:10px;align-items:flex-start;text-align:left;border:0;background:none;color:var(--ink);padding:10px 12px;border-radius:8px;font-size:13px;animation:rise .3s both}
+.nitem:hover{background:var(--s2)}.nitem b{font-size:13px}
+.ndot{width:8px;height:8px;border-radius:50%;margin-top:5px;flex:none;background:transparent}.nitem.new .ndot{background:var(--g)}
+.linkbtn{border:0;background:none;color:var(--g);font-weight:600;font-size:12px;padding:0}

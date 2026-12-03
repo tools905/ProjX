@@ -952,3 +952,18 @@ model AiCall {
   @@index([createdAt])
   @@map("ai_calls")
 }
+
+/// In-app notifications (the bell). Every app email also creates one, so alerts reach people even when email is not delivered.
+model Notification {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  kind      String
+  title     String
+  body      String    @default("")
+  url       String?
+  readAt    DateTime? @map("read_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([userId, createdAt])
+  @@map("notifications")
+}

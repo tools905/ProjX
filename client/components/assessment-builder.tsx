@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { VivaConfig } from '@projx/shared';
@@ -276,7 +277,7 @@ function Rubric({ a, live, onSaved, register }: { a: A; live: boolean; onSaved: 
                 <button className="ib" aria-label={`Remove criterion ${i + 1}`} disabled={rows.length === 1} onClick={() => { setRows(rows.filter((_, j) => j !== i)); setDirty(true); }}>×</button>
               </div>
               <div className="ch" style={{ marginTop: 6 }}>
-                <span className="ms">{c ? `${c.statement}${c.pos.length ? ` · counts towards ${c.pos.map((p) => p.code).join(', ')}` : ''}` : 'Pick the course outcome this criterion assesses.'}</span>
+                <span className="ms">{c ? c.statement : 'Pick the course outcome this criterion assesses.'}</span>
                 <button type="button" className="lnk" style={{ background: 'none', border: 0, fontSize: 13 }} onClick={() => setOpenLevels(openLevels === i ? null : i)}>{r.levels?.length ? `${r.levels.length} levels` : 'Add levels (optional)'}</button>
               </div>
               {openLevels === i && <Levels levels={r.levels ?? []} max={r.marks} onChange={(levels) => set(i, { levels: levels.length ? levels : null })} />}
@@ -329,6 +330,7 @@ function PublishStep({ a, live, onPublished }: { a: A; live: boolean; onPublishe
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [pubResults, setPubResults] = useState(false);
   const [issues, setIssues] = useState(a.issues);
   useEffect(() => setIssues(a.issues), [a.issues]);
   async function publish() {
@@ -362,6 +364,27 @@ function PublishStep({ a, live, onPublished }: { a: A; live: boolean; onPublishe
         </div>
       )}
       {!live && <div className="acts"><button className="btn p lg" disabled={busy} onClick={() => setConfirm(true)}>Publish assessment</button></div>}
+      {live && (
+        <div className="card" style={{ background: 'var(--s2)', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }} data-testid="live-actions">
+          <span><b>This assessment is live.</b> <span className="ms">After AI marking, review the ranking and publish results to students.</span></span>
+          <span className="acts" style={{ margin: 0 }}>
+            <Link className="btn" href={`/faculty/assessments/${a.id}/students`}>Students</Link>
+            <Link className="btn" href={`/faculty/assessments/${a.id}/results`}>Open results</Link>
+            <button className="btn p" disabled={busy} onClick={() => setPubResults(true)}>Publish results</button>
+          </span>
+        </div>
+      )}
+      {pubResults && (
+        <Modal title="Publish results to students?" onClose={() => setPubResults(false)}>
+          <p style={{ margin: 0 }}>Every student whose project is marked will see their mark and the reasons, and can raise a grievance. You can still change marks afterwards.</p>
+          <div className="acts" style={{ marginTop: 18 }}><button className="btn" onClick={() => setPubResults(false)}>Cancel</button>
+            <button className="btn p" disabled={busy} onClick={async () => {
+              setBusy(true);
+              try { const r = await api<{ published: number }>(`/v1/assessments/${a.id}/results/publish`, json('POST')); toast(`Results published for ${r.published} project${r.published === 1 ? '' : 's'}`); setPubResults(false); }
+              catch (e) { toast(errText(e)); setPubResults(false); } finally { setBusy(false); }
+            }}>{busy ? 'Publishing…' : 'Publish results'}</button></div>
+        </Modal>
+      )}
       {confirm && (
         <Modal title="Publish this assessment?" onClose={() => setConfirm(false)}>
           <p style={{ margin: 0 }}>{students} student{students === 1 ? '' : 's'} in {chosen.map((s) => s.name).join(', ')} will be emailed.</p>
