@@ -18,12 +18,13 @@ Sending account: **projxnotification@gmail.com**. No Google Cloud Console needed
    EMAIL_SKIP_DOMAINS=demo.projx.in
    ```
    `EMAIL_SKIP_DOMAINS` stops emails to the demo/test accounts from really being sent (they would bounce and use up Gmail's daily limit).
-5. **Sign-in codes** are sent by Supabase. In supabase.com → project:
-   - Authentication → Emails → **SMTP Settings**: host `smtp.gmail.com`, port `465`, user and password as above, sender `ProjX`.
-   - Authentication → **Hooks**: turn **off** "Send Email" (the test hook).
-   - Authentication → **Email Templates → Magic Link**: include `{{ .Token }}` (the 6-digit code).
+5. **Sign-in codes.** Supabase hands every code to ProjX through the Send Email hook. ProjX logs it in `/outlook` and, for real addresses, sends it through Gmail within about 2 seconds. Demo addresses (`@demo.projx.in`) are only shown in `/outlook`. In supabase.com → project:
+   - Authentication → **Hooks → Send Email**: **on**, type *Postgres*, function `public.send_email_hook`.
+   - Authentication → Emails → **SMTP Settings**: **off** (ProjX sends the codes, not Supabase).
    - Authentication → **Rate Limits**: emails per hour → 500.
 6. Allow the students' email domain: Supabase → Table editor → `institutions` → `domain_allowlist` → add it (for example `deloitte.com`).
+
+**Where every email goes:** all emails (codes, welcome, receipts, results) are logged in `/outlook` (keep `DEV_OUTBOX_ENABLED=true`). Real addresses also get them by Gmail. Demo addresses never do.
 
 Limits: about 500 emails a day; the first emails may land in spam.
 

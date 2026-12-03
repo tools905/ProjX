@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { DB, type Db } from '../common/db';
 import { env } from '../env';
@@ -10,7 +10,8 @@ import { QueueService } from './queue.service';
  * Without SMTP_HOST nothing is delivered: local dev and tests keep using the dev mailbox only.
  */
 @Injectable()
-export class MailerService implements OnModuleInit {
+export class MailerService implements OnModuleInit, OnModuleDestroy {
+  private timer: ReturnType<typeof setInterval> | null = null;
   private log = new Logger('Mailer');
   private transport: Transporter | null = env.SMTP_HOST
     ? nodemailer.createTransport({ host: env.SMTP_HOST, port: env.SMTP_PORT, secure: env.SMTP_PORT === 465, auth: { user: env.SMTP_USER, pass: env.SMTP_PASS }, pool: true, maxConnections: 2 })
@@ -21,7 +22,31 @@ export class MailerService implements OnModuleInit {
 
   async onModuleInit() {
     await this.q.register<{ outboxId: string }>('email.send', (d) => this.deliver(d.outboxId));
-    if (this.transport) this.log.log(`SMTP delivery on via ${env.SMTP_HOST} as ${env.EMAIL_FROM}`);
+    if (this.transport) {
+      this.log.log(`SMTP delivery on via ${env.SMTP_HOST} as ${env.EMAIL_FROM}`);
+      this.timer = setInterval(() => void this.pickUpSignInCodes().catch((e) => this.log.warn(`sign-in code pickup: ${(e as Error).message}`)), 2000);
+    }
+  }
+
+  onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
+
+  /**
+   * Sign-in codes are written to email_outbox by Supabase's Send Email hook (public.send_email_hook), so every code
+   * shows in /outlook. Every 2 s we claim new codes for real addresses (not EMAIL_SKIP_DOMAINS) and queue them for
+   * delivery. The claim is atomic (FOR UPDATE SKIP LOCKED + a "queued" flag), so a code is sent once even with
+   * several API instances. Codes older than 10 minutes have expired and are left alone.
+   */
+  private async pickUpSignInCodes() {
+    const rows = await this.db.$queryRaw<{ id: string }[]>`
+      UPDATE email_outbox SET meta = meta || '{"queued": true}'::jsonb
+      WHERE id IN (
+        SELECT id FROM email_outbox
+        WHERE kind LIKE 'auth.%' AND sent_at IS NULL AND (meta->>'queued') IS NULL
+          AND created_at > now() - interval '10 minutes'
+          AND NOT (split_part(lower(to_email), '@', 2) = ANY(${this.skip}::text[]))
+        ORDER BY created_at LIMIT 20 FOR UPDATE SKIP LOCKED)
+      RETURNING id`;
+    for (const r of rows) await this.q.send('email.send', { outboxId: r.id, ownerId: 'system' });
   }
 
   private skip = env.EMAIL_SKIP_DOMAINS.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);
