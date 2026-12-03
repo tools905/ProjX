@@ -64,7 +64,9 @@ export class AiService {
         if (quick) throw err;
         const unavailable = err.status === 404 || (err.status ?? 0) >= 500 || err.name === 'TimeoutError' || /timeout|aborted/i.test(err.message);
         if (unavailable && attempt >= 2 && model !== env.GEMINI_MODEL_FALLBACK) { this.log.warn(`${model} unavailable, falling back to ${env.GEMINI_MODEL_FALLBACK}`); model = env.GEMINI_MODEL_FALLBACK; continue; }
-        const retry = attempt < 5 && (!err.status || err.status === 429 || err.status >= 500);
+        // Gemini sometimes answers "User location is not supported" intermittently (the next call works), so retry it too.
+        const transient = /location is not supported/i.test(err.message);
+        const retry = attempt < 5 && (!err.status || err.status === 429 || err.status >= 500 || transient);
         if (!retry) throw err;
         this.log.warn(`${purpose} attempt ${attempt} failed (${err.message.slice(0, 80)}), retrying`);
         await new Promise((r) => setTimeout(r, 2000 * 2 ** attempt));
