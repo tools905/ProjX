@@ -24,8 +24,8 @@ async function chunked<T>(items: T[], size: number, fn: (t: T) => Promise<unknow
   for (let i = 0; i < items.length; i += size) await Promise.all(items.slice(i, i + size).map(fn));
 }
 
-/** Idempotent seed for M0 + M1 (prototype data). Safe to re-run. */
-async function main() {
+/** Idempotent seed for M0 + M1 (prototype data). Safe to re-run. Also run by the API on boot when demo data is missing (DemoSeedService). */
+export async function main() {
   const inst = (await db.institution.findFirst({ where: { name: INSTITUTION } }))
     ?? (await db.institution.create({ data: { name: INSTITUTION, domainAllowlist: [DOMAIN] } }));
 
@@ -133,4 +133,4 @@ async function main() {
   console.log(`seeded ${people.length} people at ${INSTITUTION} (@${DOMAIN})`);
   await db.$disconnect();
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+if (require.main === module) main().catch((e) => { console.error(e); process.exit(1); });

@@ -16,11 +16,13 @@ import { SweepController } from './dev/sweep.controller';
 import { DemoLoginController } from './auth/demo-login.controller';
 import { SubmissionsModule } from './submissions/submissions.module';
 import { EvaluationModule } from './evaluation/evaluation.module';
+import { DemoSeedService } from './db/demo-seed.service';
 
 @Module({
   imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]), DbModule, QueueModule, SetupModule, AssessmentsModule, SubmissionsModule, EvaluationModule],
   controllers: [HealthController, MeController, NotificationsController, OutboxController, SweepController, DemoLoginController],
   providers: [
+    DemoSeedService,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
