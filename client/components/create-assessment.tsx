@@ -20,8 +20,10 @@ export function CreateModal({ courses, initial, onClose, onCreated }: { courses:
       const r = await api<{ id: string }>('/v1/assessments', json('POST', { courseId, title: title || undefined }));
       if (doc) {
         const fd = new FormData(); fd.append('file', doc);
-        const p = await api<{ filled: string[]; check: string[] }>(`/v1/assessments/${r.id}/prefill`, { method: 'POST', body: fd }).catch((x) => { toast(errText(x)); return null; });
-        if (p) toast(`Filled ${p.filled.length} sections from ${doc.name}.${p.check.length ? ` Please check: ${p.check.join(', ')}.` : ''}`);
+        const p = await api<{ filled: string[]; check: string[]; via?: string; aiError?: string | null }>(`/v1/assessments/${r.id}/prefill`, { method: 'POST', body: fd }).catch((x) => { toast(errText(x)); return null; });
+        if (p) toast(p.via === 'text'
+          ? `The AI couldn’t read ${doc.name} this time, so its text was added as the brief and as guidelines. Fill the rest in the builder.`
+          : `Filled ${p.filled.length} sections from ${doc.name}.${p.check.length ? ` Please check: ${p.check.join(', ')}.` : ''}`);
       }
       onCreated(r.id);
     } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
@@ -38,7 +40,7 @@ export function CreateModal({ courses, initial, onClose, onCreated }: { courses:
             <input id="cr-doc" type="file" className="sr" accept=".docx,.pdf" onChange={(e) => setDoc(e.target.files?.[0] ?? null)} /></label>
         </div>
         <Field label={doc ? 'Title (optional)' : 'Title'} id="cr-title"><input id="cr-title" className="in" required={!doc} minLength={3} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={doc ? 'Taken from the document' : 'Capstone: final project submission'} /></Field>
-        <div className="acts"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn p" disabled={!courseId || busy}>{busy ? (doc ? 'Reading the document…' : 'Creating…') : doc ? 'Create from document' : 'Create draft'}</button></div>
+        <div className="acts"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn p" disabled={!courseId || busy}>{busy ? (doc ? 'Reading the document (up to 30 s)…' : 'Creating…') : doc ? 'Create from document' : 'Create draft'}</button></div>
       </form>
     </Modal>
   );

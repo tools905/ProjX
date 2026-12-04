@@ -36,6 +36,7 @@ const SUGGEST_SCHEMA: Schema = {
 type BriefSuggest = { summary?: string | null; goals?: string | null; mustHave?: string | null; criteria?: { name: string; excellent?: string; weak?: string; mustHave?: string }[] };
 
 const MAX_GUIDELINES = 30_000;
+const PREFILL_BUDGET_MS = 30_000;
 const keepGuidelines = (u: unknown) => { const x = (u ?? {}) as Understanding; return x.guidelines ? { guidelines: x.guidelines, guidelinesFile: x.guidelinesFile } : {}; };
 
 /** Pilot assessment setup: the "How you'll judge it" interview, create-from-document, and suggestions. */
@@ -75,14 +76,19 @@ export class SetupController {
     if (text.trim().length < 30) throw new ApiException('VALIDATION', 'We couldn’t read any text in that file. Use a .docx or a text-based .pdf.', HttpStatus.BAD_REQUEST);
     let p = parseTemplate(text);
     let via: 'template' | 'ai' | 'text' = 'template';
+    let aiError: string | null = null;
     if (!p && !this.ai.offline) {
       type Raw = Omit<Prefill, 'criteria' | 'deliverables' | 'mode'> & { mode?: string | null; summary?: string | null; goals?: string | null;
         deliverables?: { kind?: string; label?: string; required?: boolean }[] | null;
         criteria?: { name?: string; marks?: number; description?: string; excellent?: string | null; weak?: string | null; mustHave?: string | null }[] | null };
       try {
-        const r = await this.ai.json<Raw>('prefill', 'a',
-          'You read a faculty member’s assessment brief and fill a form. Copy only what the document says; leave a field null when it is not in the document. Never invent dates, marks or criteria.',
-          `DOCUMENT\n${text.slice(0, 60_000)}`, PREFILL_SCHEMA);
+        // A faculty member is watching a spinner: give the AI at most PREFILL_BUDGET_MS, then fall back to the text.
+        const r = await Promise.race([
+          this.ai.json<Raw>('prefill', 'a',
+            'You read a faculty member’s assessment brief and fill a form. Copy only what the document says; leave a field null when it is not in the document. Never invent dates, marks or criteria.',
+            `DOCUMENT\n${text.slice(0, 60_000)}`, PREFILL_SCHEMA),
+          new Promise<never>((_, rej) => setTimeout(() => rej(new Error('The AI took too long to read the document.')), PREFILL_BUDGET_MS)),
+        ]);
         // The model's JSON is not trusted: anything malformed is dropped, so a bad field never breaks the save.
         const str = (x: unknown) => (typeof x === 'string' && x.trim() ? x.trim() : undefined);
         const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
@@ -104,13 +110,14 @@ export class SetupController {
         };
         via = 'ai';
       } catch (e) {
-        this.log.warn(`prefill AI failed, using the text instead: ${(e as Error).message}`);
+        aiError = (e as Error).message.slice(0, 300);
+        this.log.warn(`prefill AI failed, using the text instead: ${aiError}`);
       }
     }
     if (!p) { via = 'text'; p = { brief: text.slice(0, 5000) }; }
     const out = await this.apply(a.id, p);
     await this.saveGuidelines(a.id, file.originalname, text);
-    return { ...out, filled: [...out.filled, 'Guidelines for the AI'], via };
+    return { ...out, filled: [...out.filled, 'Guidelines for the AI'], via, aiError };
   }
 
   /**
