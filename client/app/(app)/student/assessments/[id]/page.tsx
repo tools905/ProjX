@@ -34,10 +34,10 @@ function Brief({ id }: { id: string }) {
   return (
     <main className="wrap">
       <Link className="back" href="/student">← Today</Link>
-      <section className="card phero">
+      <section className="card phero" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
         <div className="ch"><span className="eye">{b.course.code} {b.course.name}{b.course.faculty ? ` · ${b.course.faculty}` : ''}</span><span className={`pill ${p.status === 'submitted' ? 'g' : 'n'}`}>{STUDENT_STATUS_LABEL[p.status]}</span></div>
         <h1 style={{ marginTop: 6 }}>{b.title}</h1>
-        <div className="facts" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))' }}>
+        <div className="facts" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))', width: '100%' }}>
           <div><span>Due</span><b>{when(b.dueAt)}</b></div>
           <div><span>Time left</span><b>{countdown(b.dueAt)}</b></div>
           <div><span>Work</span><b>{b.mode === 'team' ? (b.team?.min === b.team?.max ? `Teams of ${b.team?.max}` : `Team of ${b.team?.min} to ${b.team?.max}`) : 'Individual'}</b></div>
@@ -47,7 +47,7 @@ function Brief({ id }: { id: string }) {
         <div style={{ marginTop: 14 }}><Journey team={b.mode === 'team'} at={p.step} /></div>
         <div className="acts" style={{ justifyContent: 'flex-start', marginTop: 14, alignItems: 'center' }}>
           {needTeam
-            ? <span className="ms" data-testid="next-step">{p.next}: use “Your team” just below. Your team submits together.</span>
+            ? <span className="ms" data-testid="next-step">First form your team just below: tick your classmates and press “Form team”. Then submit together.</span>
             : p.next === 'Results are out'
               ? <><Link className="btn p" href={`/student/grades/${b.id}`} data-testid="primary-action">See my result</Link>
                 <Link className="btn" href={`/student/assessments/${b.id}/submit`}>View receipt</Link></>

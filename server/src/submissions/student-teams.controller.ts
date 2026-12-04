@@ -47,7 +47,7 @@ export class StudentTeamsController {
       id: t.id, name: t.name,
       members: t.members.map((m) => ({ id: m.userId, name: m.user.name, roll: m.user.rollNo, you: m.userId === u.id })),
       invites: t.invites.map((i) => ({ id: i.id, name: i.invitee.name, roll: i.invitee.rollNo })),
-      short: Math.max(0, a.teamMin! - t.members.length), canInvite: !a.teamsLocked && seats < a.teamMax!,
+      short: 0, canInvite: !a.teamsLocked && seats < a.teamMax!, // team size is the most members; smaller teams can still submit
     };
   }
 
@@ -67,7 +67,7 @@ export class StudentTeamsController {
   @Can('team.join')
   async create(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const { name } = parse(teamNameSchema, body);
-    // Optional: classmates picked in the "Create team" dialog. They get invites and join when they accept.
+    // Classmates picked when forming the team join it straight away (4 Dec 2026: pick and go, no invites to accept).
     const { inviteIds } = parse(z.object({ inviteIds: z.array(z.string().uuid()).max(20).default([]) }).passthrough(), body);
     const { a } = await this.work.forStudent(u, id);
     if (a.mode !== 'team') throw new ApiException('CONFLICT', 'This is individual work.', HttpStatus.CONFLICT);
@@ -81,16 +81,17 @@ export class StudentTeamsController {
     try {
       await this.db.$transaction(async (tx) => {
         const t = await tx.team.create({ data: { assessmentId: id, name, createdBy: u.id, members: { create: { assessmentId: id, userId: u.id } } } });
-        if (picks.length) await tx.teamInvite.createMany({ data: picks.map((p) => ({ teamId: t.id, inviteeId: p, invitedBy: u.id })) });
+        if (picks.length) await tx.teamMember.createMany({ data: picks.map((p) => ({ teamId: t.id, assessmentId: id, userId: p })) });
+        if (picks.length) await tx.teamInvite.updateMany({ where: { inviteeId: { in: picks }, status: 'pending', team: { assessmentId: id } }, data: { status: 'cancelled' } });
       });
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new ApiException('CONFLICT', 'That name is taken. Try another.', HttpStatus.CONFLICT);
       throw e;
     }
     const invitees = await this.db.user.findMany({ where: { id: { in: picks } } });
-    await Promise.all(invitees.map((v) => this.email.send(v.email, 'team.invite', `${u.name} invited you to join “${name}”`, [
-      `Hello ${first(v.name)},`, `${u.name} invited you to their team “${name}” for ${a.title}.`, 'Open the assessment to accept or decline.',
-    ], { label: 'See the invite', url: `${env.WEB_ORIGIN}/student/assessments/${a.id}` }).catch(() => undefined)));
+    await Promise.all(invitees.map((v) => this.email.send(v.email, 'team.joined', `${u.name} added you to “${name}”`, [
+      `Hello ${first(v.name)},`, `${u.name} formed the team “${name}” for ${a.title} and added you. Your team submits together.`,
+    ], { label: 'Open the assessment', url: `${env.WEB_ORIGIN}/student/assessments/${a.id}` }).catch(() => undefined)));
     return this.view(a, u);
   }
 
@@ -103,12 +104,15 @@ export class StudentTeamsController {
     if (team.members.length + team.invites.length >= a.teamMax!) throw new ApiException('CONFLICT', `Your team is full (${a.teamMax} including pending invites).`, HttpStatus.CONFLICT);
     const ok = (await this.classmates(u, a.id)).items.find((c) => c.id === userId);
     if (!ok) throw new ApiException('VALIDATION', a.crossSectionTeams ? 'This classmate is already on a team.' : 'You can only invite classmates from your section who are not on a team.', HttpStatus.BAD_REQUEST);
-    if (ok.invited) throw new ApiException('CONFLICT', `${ok.name} is already invited.`, HttpStatus.CONFLICT);
-    await this.db.teamInvite.create({ data: { teamId, inviteeId: userId, invitedBy: u.id } });
+    // Added straight to the team (pick and go).
+    await this.db.$transaction([
+      this.db.teamMember.create({ data: { teamId, assessmentId: a.id, userId } }),
+      this.db.teamInvite.updateMany({ where: { inviteeId: userId, status: 'pending', team: { assessmentId: a.id } }, data: { status: 'cancelled' } }),
+    ]);
     const invitee = await this.db.user.findUniqueOrThrow({ where: { id: userId } });
-    await this.email.send(invitee.email, 'team.invite', `${u.name} invited you to join “${team.name}”`, [
-      `Hello ${first(invitee.name)},`, `${u.name} invited you to their team “${team.name}” for ${a.title}.`, 'Open the assessment to accept or decline.',
-    ], { label: 'See the invite', url: `${env.WEB_ORIGIN}/student/assessments/${a.id}` });
+    await this.email.send(invitee.email, 'team.joined', `${u.name} added you to “${team.name}”`, [
+      `Hello ${first(invitee.name)},`, `${u.name} added you to the team “${team.name}” for ${a.title}. Your team submits together.`,
+    ], { label: 'Open the assessment', url: `${env.WEB_ORIGIN}/student/assessments/${a.id}` }).catch(() => undefined);
     return this.view(a, u);
   }
 

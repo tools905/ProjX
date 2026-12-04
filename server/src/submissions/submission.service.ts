@@ -96,17 +96,15 @@ export class SubmissionService implements OnModuleInit {
       }
     }
     if (a.mode === 'team') {
-      const min = a.teamMin ?? 1;
-      if (members.length < min) out.push({ ok: false, text: `Your team needs at least ${min} members (you have ${members.length}). Invite a classmate first.` });
+      // Team size is the most members a team can have; a smaller team can still submit (4 Dec 2026).
+      // Listing parts and who built them is optional for teams (4 Dec 2026): it helps faculty but never blocks submitting.
       const unowned = s.parts.filter((p) => !p.ownerId);
-      const owners = new Set(s.parts.map((p) => p.ownerId));
-      const without = members.filter((m) => !owners.has(m.id));
-      out.push({ ok: s.parts.length > 0 && !unowned.length, text: !s.parts.length ? 'List the parts of your project' : unowned.length ? `Give ${unowned.map((p) => `“${p.name}”`).join(', ')} an owner` : 'Every part has an owner' });
-      out.push({ ok: !without.length, text: without.length ? `${without.map((m) => first(m.name)).join(', ')} must claim at least one part` : 'Everyone has claimed a part' });
+      if (s.parts.length) out.push({ ok: true, text: unowned.length ? `Optional: give ${unowned.map((p) => `“${p.name}”`).join(', ')} an owner` : 'Every part has an owner' });
     }
+    // One confirmation is enough: whoever submits confirms the work is the team's own (4 Dec 2026).
     const declared = new Set(s.declarations.map((d) => d.userId));
-    const pending = members.filter((m) => !declared.has(m.id));
-    out.push({ ok: !pending.length, text: !pending.length ? (a.mode === 'team' ? 'Everyone confirmed it is their own work' : 'You confirmed it is your own work') : a.mode === 'team' ? `Waiting for ${pending.map((m) => first(m.name)).join(', ')} to confirm it is their own work` : 'Confirm it is your own work' });
+    const anyone = members.some((m) => declared.has(m.id));
+    out.push({ ok: anyone, text: anyone ? (a.mode === 'team' ? 'Your team confirmed it is your own work' : 'You confirmed it is your own work') : a.mode === 'team' ? 'Confirm it is your team’s own work' : 'Confirm it is your own work' });
     return out;
   }
 

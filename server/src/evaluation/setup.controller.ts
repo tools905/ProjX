@@ -199,7 +199,7 @@ export class SetupController {
     const set = <K extends keyof Prisma.AssessmentUpdateInput>(k: K, v: Prisma.AssessmentUpdateInput[K] | undefined | null, label: string) => { if (v != null && v !== '') { data[k] = v; filled.push(label); } };
     set('title', p.title?.slice(0, 120), 'Title');
     if (p.mode) { set('mode', p.mode, 'Who submits'); if (p.mode === 'team') { const size = Math.min(8, Math.max(1, Math.round(p.teamMax ?? p.teamMin ?? 4))); data.teamMin = size; data.teamMax = size; filled.push('Team size'); } }
-    for (const [k, l] of [['opensAt', 'Opens'], ['dueAt', 'Due'], ['teamLockAt', 'Team lock date']] as const) { const d = p[k] ? new Date(p[k]!) : null; if (d && !isNaN(d.getTime())) set(k, d, l); }
+    for (const [k, l] of [['opensAt', 'Opens'], ['dueAt', 'Due'], ['teamLockAt', 'Team lock date']] as const) { const d = p[k] ? new Date(p[k]!) : null; if (d && !isNaN(d.getTime()) && d.getTime() > Date.now()) set(k, d, l); /* a date already past (an old brief) is not copied */ }
     set('weightPct', p.weightPct && p.weightPct >= 1 && p.weightPct <= 100 ? Math.round(p.weightPct) : null, 'Weight');
     set('latePolicy', p.latePolicy, 'Late policy');
     set('brief', p.brief?.slice(0, 5000), 'Brief');

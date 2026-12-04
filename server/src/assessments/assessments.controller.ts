@@ -273,9 +273,12 @@ export class AssessmentsController {
       const fill: Prisma.AssessmentUpdateInput = {};
       const now = new Date(), end = new Date(a.course.term.endsOn); end.setUTCHours(23, 59, 59, 999);
       const opens = a.opensAt ?? now;
-      const due = a.dueAt ?? new Date(Math.min(opens.getTime() + 14 * 864e5, end.getTime()));
+      // A due date that is missing, already past, or before the open date (e.g. read from an old brief) becomes 14 days after opening.
+      const badDue = !a.dueAt || a.dueAt <= opens || a.dueAt <= now;
+      const due = badDue ? new Date(Math.min(Math.max(opens.getTime(), now.getTime()) + 14 * 864e5, end.getTime())) : a.dueAt!;
       if (!a.opensAt) fill.opensAt = opens;
-      if (!a.dueAt) fill.dueAt = due;
+      if (badDue) fill.dueAt = due;
+      if (a.mode === 'team' && a.teamLockAt && a.teamLockAt >= due) fill.teamLockAt = new Date(Math.max(opens.getTime(), due.getTime() - 864e5));
       if (a.mode === 'team' && !a.teamMax) Object.assign(fill, { teamMin: 4, teamMax: 4 });
       if (a.mode === 'team' && !a.teamLockAt) fill.teamLockAt = new Date(Math.max(opens.getTime(), due.getTime() - 864e5));
       if (!a.sections.length) {
