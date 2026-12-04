@@ -325,7 +325,7 @@ model CourseOutcome {
   @@map("course_outcomes")
 }
 
-/// CO-PO correlation strength 1..3 (BR: no zero rows stored).
+/// CO-PO mapping: `strength` is the weightage (%) of the CO that goes to this PO, 1..100; a CO's rows add up to 100 (no zero rows stored).
 model CoPo {
   courseOutcomeId String        @map("course_outcome_id") @db.Uuid
   courseOutcome   CourseOutcome @relation(fields: [courseOutcomeId], references: [id], onDelete: Cascade)

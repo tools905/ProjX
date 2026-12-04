@@ -6,31 +6,32 @@ import type { VivaConfig } from '@projx/shared';
 import { api, ApiFailure } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
 import { DeliverablesEditor, type Item as Deliverable } from './deliverables-editor';
-import { JudgeStep, Suggest, useSuggestions } from './judge-step';
+import { Suggest, useSuggestions } from './judge-step';
 import { ErrorCard, Field, Loading, Modal, errText, useToast } from './ui';
 
 interface Level { label: string; points: number; descriptor: string }
-interface Crit { name: string; description: string; marks: number; courseOutcomeId: string | null; levels: Level[] | null; guide?: Record<string, string> }
+interface Crit { name: string; description: string; marks: number; weightPct: number; courseOutcomeId: string | null; levels: Level[] | null; guide?: Record<string, string> }
 interface A {
   id: string; title: string; kind: 'capstone' | 'code' | 'report'; mode: 'individual' | 'team'; teamMin: number | null; teamMax: number | null; teamLockAt: string | null;
   opensAt: string | null; dueAt: string | null; latePolicy: { allowed: boolean; graceDays: number; penaltyPctPerDay: number } | null; brief: string; weightPct: number | null;
   status: 'draft' | 'published' | 'closed'; viva: VivaConfig; revisions: number;
   course: { id: string; code: string; name: string }; term: { startsOn: string; endsOn: string };
-  sections: { id: string; name: string; students: number; chosen: boolean }[]; criteria: (Crit & { id: string })[];
-  cos: { id: string; code: string; statement: string; status: string; pos: { code: string; strength: number }[] }[];
+  sections: { id: string; name: string; students: number; chosen: boolean }[]; criteria: (Crit & { id: string })[]; totalMarks: number;
+  cos: { id: string; code: string; statement: string; status: string; pos: { code: string; weightPct: number }[] }[];
   templates: { id: string; name: string; criteria: { name: string; marks: number; description: string }[] }[];
   exclusions: { id: string; name: string; size: number; sha256: string }[];
   policy: { lateDefault: { allowed: boolean; graceDays: number; penaltyPctPerDay: number }; languages: string[] };
-  issues: { step: 1 | 2 | 3 | 4; message: string }[];
+  issues: { step: 1 | 2 | 3; message: string }[];
   deliverables: Deliverable[]; crossSectionTeams: boolean; autoNudges: boolean;
   understanding: Record<string, string>; similarityThreshold: number; similarityPenaltyPct: number;
 }
 const TEAM_SIZES = [1, 2, 3, 4, 5, 6, 7, 8];
-const STEPS = ['Basics', 'Rubric', 'How you’ll judge it', 'Publish'];
+// Simplified 4 Dec 2026: no separate “How you’ll judge it” step. The AI marks against the rubric, its course outcomes and the documents uploaded in Basics.
+const STEPS = ['Basics', 'Rubric', 'Publish'];
 const toLocal = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
 const fromLocal = (v: string) => (v ? new Date(v).toISOString() : null);
 
-/** 3-step assessment builder (prototype facultyCreate). Step 1 autosaves; publishing runs the server checks. */
+/** 3-step assessment builder: Basics (with syllabus and project guidelines), Rubric, Publish. Step 1 autosaves; publishing runs the server checks. */
 export function AssessmentBuilder({ id }: { id: string }) {
   const toast = useToast();
   const router = useRouter();
@@ -50,7 +51,7 @@ export function AssessmentBuilder({ id }: { id: string }) {
     window.addEventListener('pagehide', leave);
     return () => { window.removeEventListener('pagehide', leave); leave(); };
   }, []);
-  useEffect(() => { window.scrollTo({ top: 0 }); if (step === 4) reload(); }, [step, reload]); // each step opens at the top; fresh publish checklist
+  useEffect(() => { window.scrollTo({ top: 0 }); if (step === STEPS.length) reload(); }, [step, reload]); // each step opens at the top; fresh publish checklist
   const [filling, setFilling] = useState(false);
   async function fillFrom(f: File) {
     setFilling(true);
@@ -99,9 +100,9 @@ export function AssessmentBuilder({ id }: { id: string }) {
         <div><h1>{live ? a.title : a.title || 'Create an assessment'}</h1><p className="sub">{a.course.code} {a.course.name} · {a.sections.filter((s) => s.chosen).reduce((n, s) => n + s.students, 0)} students{live ? ' · Published' : ''}</p></div>
         {!live && <label className="btn" htmlFor="fill-doc" title="Our Word template fills every field; any other brief is read by the AI">{filling ? 'Reading…' : 'Fill from a document'}
           <input id="fill-doc" type="file" className="sr" accept=".docx,.pdf" disabled={filling} onChange={(e) => { const f = e.target.files?.[0]; if (f) fillFrom(f); e.target.value = ''; }} /></label>}
-        <span className="sub" role="status" data-testid="save-state">{saving === 'saving' ? 'Saving…' : saving === 'saved' ? 'Draft saved' : saving === 'error' ? 'Not saved' : `Step ${step} of 4`}</span>
+        <span className="sub" role="status" data-testid="save-state">{saving === 'saving' ? 'Saving…' : saving === 'saved' ? 'Draft saved' : saving === 'error' ? 'Not saved' : `Step ${step} of ${STEPS.length}`}</span>
       </div>
-      <div className="wsteps" style={{ gridTemplateColumns: 'repeat(4,minmax(0,1fr))', maxWidth: 760, margin: '0 auto', width: '100%' }}>
+      <div className="wsteps" style={{ gridTemplateColumns: `repeat(${STEPS.length},minmax(0,1fr))`, maxWidth: 760, margin: '0 auto', width: '100%' }}>
         {STEPS.map((l, i) => (
           <button key={l} className={i + 1 < step ? 'd' : i + 1 === step ? 'c' : ''} style={{ background: 'none', border: 0, textAlign: 'left', padding: 0, cursor: 'pointer' }} onClick={async () => { flush(); await beforeLeave.current(); setStep(i + 1); }}>
             <i /><span>{i + 1}. {l}{a.issues.some((x) => x.step === i + 1) && !live ? ' •' : ''}</span>
@@ -112,13 +113,11 @@ export function AssessmentBuilder({ id }: { id: string }) {
         {err && <div className="banner warn" role="alert"><span>{err}</span></div>}
         {step === 1 && <Basics a={a} live={live} patch={patch} reload={reload} onSaved={(d: A & { flagged?: number }) => { setData(d); if (d.flagged) toast(`${d.flagged} submission${d.flagged > 1 ? 's' : ''} need an update. Those students were emailed.`); }} />}
         {step === 2 && <Rubric a={a} live={live} register={(fn) => { beforeLeave.current = fn; }} onSaved={(d) => { setData(d); toast(live ? 'Rubric updated and change recorded' : 'Rubric saved'); }} />}
-        {step === 3 && <JudgeStep id={a.id} live={live} criteria={a.criteria.map((c) => ({ id: c.id, name: c.name, marks: c.marks, description: c.description, guide: c.guide ?? {} }))}
-          understanding={a.understanding} threshold={a.similarityThreshold} penalty={a.similarityPenaltyPct} onIssues={(issues) => setData((cur) => (cur ? { ...cur, issues } : cur))} />}
-        {step === 4 && <PublishStep a={a} live={live} onPublished={(n) => { toast(`Published. ${n} students notified.`); router.push('/faculty/assessments'); }} />}
+        {step === 3 && <PublishStep a={a} live={live} onPublished={(n, failed) => { toast(`Published. ${n} student${n === 1 ? '' : 's'} notified.${failed ? ` ${failed} email${failed === 1 ? '' : 's'} could not be sent.` : ''}`); router.push('/faculty/assessments'); }} />}
         <div className="cardfoot" style={{ marginTop: 0 }}>
           {step > 1 ? <button className="btn" onClick={async () => { await beforeLeave.current(); setStep(step - 1); }}>Back</button>
             : <button className="btn" onClick={async () => { await flush(); await inflight.current; router.push('/faculty/assessments'); }}>{live ? 'Done' : 'Save and close'}</button>}
-          {step < 4 && <button className="btn p" onClick={async () => { flush(); await beforeLeave.current(); setStep(step + 1); }}>Next: {STEPS[step]}</button>}
+          {step < STEPS.length && <button className="btn p" onClick={async () => { flush(); await beforeLeave.current(); setStep(step + 1); }}>Next: {STEPS[step]}</button>}
         </div>
       </section>
     </main>
@@ -182,22 +181,12 @@ function Basics({ a, live, patch, reload, onSaved }: { a: A; live: boolean; patc
       {a.mode === 'team' && (
         <div className="grid g2">
           <Field label="Team lock date" id="tl"><input id="tl" className="in" type="datetime-local" value={toLocal(a.teamLockAt)} onChange={(e) => patch({ teamLockAt: fromLocal(e.target.value) })} /></Field>
-          <div>
-            <span className="lbl">Team size (members)</span>
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-              <label className="ms" htmlFor="tmin">Smallest</label>
-              <select id="tmin" aria-label="Smallest team" className="in" style={{ width: 'auto' }} disabled={live} value={a.teamMin ?? 2}
-                onChange={(e) => { const mn = Number(e.target.value); patch({ teamMin: mn, teamMax: Math.max(mn, a.teamMax ?? mn) }, true); }}>
-                {TEAM_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
-              </select>
-              <label className="ms" htmlFor="tmax">Largest</label>
-              <select id="tmax" aria-label="Largest team" className="in" style={{ width: 'auto' }} disabled={live} value={a.teamMax ?? 4}
-                onChange={(e) => patch({ teamMax: Number(e.target.value) }, true)}>
-                {TEAM_SIZES.filter((n) => n >= (a.teamMin ?? 1)).map((n) => <option key={n} value={n}>{n}</option>)}
-              </select>
-            </div>
-            {!live && <Suggest s={sug.teamSize} current={`${a.teamMin}-${a.teamMax}`} show={(v) => String(v).replace('-', ' to ')} onUse={(v) => { const [mn, mx] = String(v).split('-').map(Number); patch({ teamMin: mn, teamMax: mx }, true); }} />}
-          </div>
+          <Field label="Team size (members per team)" id="tsz">
+            <select id="tsz" className="in" disabled={live} value={a.teamMax ?? 4} onChange={(e) => patch({ teamMax: Number(e.target.value) }, true)}>
+              {TEAM_SIZES.filter((n) => n > 1).map((n) => <option key={n} value={n}>{n} members</option>)}
+            </select>
+            {!live && <Suggest s={sug.teamSize} current={a.teamMax} show={(v) => `${v} members`} onUse={(v) => patch({ teamMax: Number(v) }, true)} />}
+          </Field>
           <label className="tog" style={{ gridColumn: '1 / -1' }}><input type="checkbox" checked={a.crossSectionTeams} disabled={live && a.status !== 'published'} onChange={(e) => patch({ crossSectionTeams: e.target.checked }, true)} /><span />Students can team up with classmates from other sections</label>
         </div>
       )}
@@ -210,7 +199,10 @@ function Basics({ a, live, patch, reload, onSaved }: { a: A; live: boolean; patc
       <p className="ms" style={{ margin: '-8px 0 0' }}>Term runs {a.term.startsOn} to {a.term.endsOn}.</p>
       <Field label="Brief for students" id="br"><textarea id="br" className="in" rows={4} value={a.brief} onChange={(e) => patch({ brief: e.target.value })} placeholder="What students should build, and what to submit." /></Field>
       <DeliverablesEditor<A> assessmentId={a.id} items={a.deliverables} live={live} onSaved={onSaved} />
-      <Guidelines a={a} live={live} reload={reload} />
+      <div className="grid g2" data-testid="documents">
+        <Doc a={a} live={live} reload={reload} kind="guidelines" label="Project guidelines" hint="Project ideas, minimum requirements, what the demo should show, the submission format." />
+        <Doc a={a} live={live} reload={reload} kind="syllabus" label="Course syllabus" hint="Units, topics and course outcomes. Projects are judged on what the course teaches." />
+      </div>
       <div>
         <span className="lbl">Starter code or templates to exclude from similarity</span>
         <label className="drop" htmlFor="excl" style={{ padding: 18 }}>
@@ -225,33 +217,35 @@ function Basics({ a, live, patch, reload, onSaved }: { a: A; live: boolean; patc
   );
 }
 
-/** Faculty's guidelines document (PDF/Word): its text joins the source of truth so the AI reads it for every project. */
-function Guidelines({ a, live, reload }: { a: A; live: boolean; reload: () => void }) {
+/**
+ * A document the AI marks against (project guidelines or syllabus: PDF, Word or Excel). Its text joins the source of
+ * truth with the rubric, so the AI reads it for every project and criterion.
+ */
+function Doc({ a, live, reload, kind, label, hint }: { a: A; live: boolean; reload: () => void; kind: 'guidelines' | 'syllabus'; label: string; hint: string }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
-  const g = a.understanding.guidelines, name = a.understanding.guidelinesFile;
+  const text = a.understanding[kind], name = a.understanding[`${kind}File`];
   async function up(f: File) {
     setBusy(true);
-    try { const fd = new FormData(); fd.append('file', f); const r = await api<{ chars: number }>(`/v1/assessments/${a.id}/guidelines`, { method: 'POST', body: fd }); toast(`Read ${f.name}: ${Math.round(r.chars / 100) / 10}k characters. The AI will use it as context.`); reload(); }
+    try { const fd = new FormData(); fd.append('file', f); const r = await api<{ chars: number }>(`/v1/assessments/${a.id}/${kind}`, { method: 'POST', body: fd }); toast(`Read ${f.name}: ${Math.round(r.chars / 100) / 10}k characters.`); reload(); }
     catch (e) { toast(errText(e)); } finally { setBusy(false); }
   }
-  async function drop() { try { await api(`/v1/assessments/${a.id}/guidelines`, json('DELETE')); toast('Guidelines removed'); reload(); } catch (e) { toast(errText(e)); } }
+  async function drop() { try { await api(`/v1/assessments/${a.id}/${kind}`, json('DELETE')); toast(`${label} removed`); reload(); } catch (e) { toast(errText(e)); } }
   return (
-    <div data-testid="guidelines">
-      <span className="lbl">Guidelines document for the AI (optional)</span>
-      {g ? (
-        <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div className="ch"><span><b>{name ?? 'Guidelines'}</b> <span className="ms">· {Math.round(g.length / 100) / 10}k characters read</span></span>
-            <span className="acts" style={{ margin: 0 }}><button className="abtn" onClick={() => setOpen(!open)}>{open ? 'Hide text' : 'Show what was read'}</button>{!live && <button className="abtn del" onClick={drop}>Remove</button>}</span></div>
-          <p className="ms" style={{ margin: 0 }}>The AI reads this with every project, alongside your rubric and “How you’ll judge it”.</p>
-          <div className={`reveal ${open ? 'open' : ''}`}><div><pre className="ms" style={{ whiteSpace: 'pre-wrap', maxHeight: 320, overflow: 'auto', margin: 0, background: 'var(--s2)', padding: 12, borderRadius: 8 }}>{g}</pre></div></div>
+    <div data-testid={`doc-${kind}`}>
+      <span className="lbl">{label}</span>
+      {text ? (
+        <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="ch"><span><b>{name ?? label}</b> <span className="ms">· {Math.round(text.length / 100) / 10}k characters read</span></span>
+            <span className="acts" style={{ margin: 0 }}><button className="abtn" onClick={() => setOpen(!open)}>{open ? 'Hide' : 'Show text'}</button>{!live && <button className="abtn del" onClick={drop}>Remove</button>}</span></div>
+          <div className={`reveal ${open ? 'open' : ''}`}><div><pre className="ms" style={{ whiteSpace: 'pre-wrap', maxHeight: 280, overflow: 'auto', margin: 0, background: 'var(--s2)', padding: 12, borderRadius: 8 }}>{text}</pre></div></div>
         </div>
-      ) : live ? <p className="ms" style={{ margin: 0 }}>No guidelines document was attached.</p> : (
-        <label className="drop" htmlFor="guide" style={{ padding: 18 }}>
-          <b>{busy ? 'Reading the document…' : 'Upload your guidelines (PDF or Word)'}</b>
-          <div className="sub">Project ideas, minimum requirements, what the demo should show. The AI uses it as context when marking every project.</div>
-          <input id="guide" type="file" className="sr" accept=".pdf,.docx" disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) up(f); e.target.value = ''; }} />
+      ) : live ? <p className="ms" style={{ margin: 0 }}>Not uploaded.</p> : (
+        <label className="drop" htmlFor={`doc-${kind}`} style={{ padding: 16 }}>
+          <b>{busy ? 'Reading…' : `Upload the ${label.toLowerCase()}`}</b>
+          <div className="sub">{hint} PDF, Word or Excel.</div>
+          <input id={`doc-${kind}`} type="file" className="sr" accept=".pdf,.docx,.xlsx" disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) up(f); e.target.value = ''; }} />
         </label>
       )}
     </div>
@@ -360,7 +354,7 @@ function ReasonModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (r:
 
 // ---------------- Step 4: Publish ----------------
 /** Pilot (2 Dec 2026): no viva yet, so this step is just "who gets it, by when, what they submit" and the publish button. */
-function PublishStep({ a, live, onPublished }: { a: A; live: boolean; onPublished: (n: number) => void }) {
+function PublishStep({ a, live, onPublished }: { a: A; live: boolean; onPublished: (n: number, failed: number) => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -369,10 +363,10 @@ function PublishStep({ a, live, onPublished }: { a: A; live: boolean; onPublishe
   useEffect(() => setIssues(a.issues), [a.issues]);
   async function publish() {
     setBusy(true);
-    try { const r = await api<A & { notified: number }>(`/v1/assessments/${a.id}/publish`, json('POST')); onPublished(r.notified); }
+    try { const r = await api<A & { notified: number; emailFailed?: number }>(`/v1/assessments/${a.id}/publish`, json('POST')); onPublished(r.notified, r.emailFailed ?? 0); }
     catch (e) {
       setConfirm(false);
-      if (e instanceof ApiFailure && (e.body.details as { issues?: A['issues'] })?.issues) setIssues((e.body.details as { issues: A['issues'] }).issues);
+      if (e instanceof ApiFailure && (e.body.details as { issues?: A['issues'] })?.issues) { setIssues((e.body.details as { issues: A['issues'] }).issues); toast('Not published yet. Fix the items under “Before you publish”.'); }
       else toast(errText(e));
     } finally { setBusy(false); }
   }

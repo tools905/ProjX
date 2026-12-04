@@ -94,7 +94,12 @@ export const coPutSchema = z.object({
     code: z.string().trim().regex(/^CO\d{1,2}$/, 'Use a code like CO1.'),
     statement: z.string().trim().min(5, 'Write the outcome statement.').max(240),
     bloomLevel: z.enum(BLOOM_LEVELS).nullable().optional(),
-    links: z.record(z.string().uuid(), z.number().int().min(1).max(3)),
+    /** PO id → weightage (%) of this CO that goes to that PO. A mapped CO's weightages add up to 100 (4 Dec 2026: weightages replace the 1–3 strength). */
+    links: z.record(z.string().uuid(), z.number().int().min(1).max(100)),
   })).min(1).max(12),
-}).refine((v) => new Set(v.cos.map((c) => c.code)).size === v.cos.length, 'Each CO code must be unique.');
+}).refine((v) => new Set(v.cos.map((c) => c.code)).size === v.cos.length, 'Each CO code must be unique.')
+  .superRefine((v, ctx) => v.cos.forEach((c, i) => {
+    const sum = Object.values(c.links).reduce((n, x) => n + x, 0);
+    if (sum && sum !== 100) ctx.addIssue({ code: 'custom', path: ['cos', i, 'links'], message: `${c.code}: PO weightages add up to ${sum}%. They must add up to 100%.` });
+  }));
 export type CoPut = z.infer<typeof coPutSchema>;

@@ -74,3 +74,37 @@ export function parseTemplate(text: string): Prefill | null {
   if (brief.length) p.brief = brief.join('\n');
   return p;
 }
+
+/**
+ * A rubric or marking-scheme spreadsheet (e.g. "Parameters | Marks out of", or an evaluation sheet whose headers read
+ * "Clarity of Problem Statement (5)"). Read without the AI, so a faculty's own sheet always becomes the rubric.
+ * Returns [] when no rubric is found. The Total row is skipped.
+ */
+export function rubricFromSheet(rows: unknown[][]): { name: string; marks: number; description: string; guide: Record<string, string> }[] {
+  const cell = (x: unknown) => String(x ?? '').trim();
+  const isTotal = (s: string) => /^(grand\s+)?total\b/i.test(s);
+  // 1. A "criterion" column next to a "marks" column, one criterion per row below the header.
+  for (let r = 0; r < rows.length; r++) {
+    const head = rows[r]!.map(cell);
+    const c = head.findIndex((h) => /^(parameters?|criteri(on|a)|rubric|component|dimension)s?$/i.test(h));
+    const m = head.findIndex((h, i) => i !== c && /marks|points|score|weight/i.test(h));
+    if (c < 0 || m < 0) continue;
+    const out: { name: string; marks: number; description: string; guide: Record<string, string> }[] = [];
+    for (const row of rows.slice(r + 1)) {
+      const name = cell(row[c]), marks = Number(cell(row[m]).replace(/[^\d.]/g, ''));
+      if (!name) { if (out.length) break; continue; }
+      if (isTotal(name)) break;
+      if (marks > 0) out.push({ name: name.slice(0, 80), marks, description: '', guide: {} });
+    }
+    if (out.length) return out.slice(0, 12);
+  }
+  // 2. Column headers that carry the marks, e.g. "Quality of Outcome (5)".
+  for (const row of rows) {
+    const out = row.map(cell).flatMap((h) => {
+      const x = h.match(/^(.{3,80}?)\s*\((\d+(?:\.\d+)?)\)\s*$/);
+      return x && !isTotal(x[1]!) && !/total/i.test(x[1]!) ? [{ name: x[1]!.trim(), marks: Number(x[2]), description: '', guide: {} }] : [];
+    });
+    if (out.length >= 2) return out.slice(0, 12);
+  }
+  return [];
+}

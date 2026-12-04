@@ -10,6 +10,16 @@ config({ path: join(__dirname, '../../../.env') });
 const db = new PrismaClient();
 const sb = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
 
+/** Seed rows give a 0..3 correlation per PO; stored as weightages (%) that add up to 100 (largest share takes the rounding). */
+function weightages(row: readonly number[]) {
+  const sum = row.reduce((n, v) => n + v, 0);
+  if (!sum) return row.map(() => 0);
+  const pct = row.map((v) => Math.floor((v * 100) / sum));
+  const top = row.indexOf(Math.max(...row));
+  pct[top] = (pct[top] ?? 0) + 100 - pct.reduce((n, v) => n + v, 0);
+  return pct;
+}
+
 async function chunked<T>(items: T[], size: number, fn: (t: T) => Promise<unknown>) {
   for (let i = 0; i < items.length; i += size) await Promise.all(items.slice(i, i + size).map(fn));
 }
@@ -113,7 +123,7 @@ async function main() {
           update: {},
         });
         if ('row' in co) {
-          await db.coPo.createMany({ data: (co.row as readonly number[]).flatMap((v: number, j: number) => (v ? [{ courseOutcomeId: row.id, outcomeId: outcomes[j].id, strength: v }] : [])), skipDuplicates: true });
+          await db.coPo.createMany({ data: weightages(co.row as readonly number[]).flatMap((v: number, j: number) => (v ? [{ courseOutcomeId: row.id, outcomeId: outcomes[j].id, strength: v }] : [])), skipDuplicates: true });
         }
       }
     }

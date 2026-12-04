@@ -26,13 +26,14 @@ const JUDGE_SCHEMA: Schema = {
   type: 'object', required: ['score', 'reasoning', 'evidence'],
   properties: {
     score: { type: 'number', description: 'Marks awarded for this criterion, between 0 and the maximum' },
-    reasoning: { type: 'string', description: '2-4 plain sentences: what meets the faculty standard, what is missing' },
+    reasoning: { type: 'string', description: '3-5 plain sentences written to the student: what in the project meets this criterion and its course outcome, what is missing, and what would have earned more marks' },
     evidence: { type: 'array', items: { type: 'object', required: ['quote', 'source'], properties: { quote: { type: 'string', description: 'Exact words copied from the project text' }, source: { type: 'string', description: 'The file or section the quote is from' } } } },
   },
 };
 const SYSTEM = [
   'You are an examiner marking ONE student project against ONE rubric criterion.',
-  'The FACULTY STANDARD below is the only source of truth. Do not apply any other standard, opinion or general knowledge about what a good project is.',
+  'The FACULTY STANDARD below is the only source of truth: the rubric criterion, the course outcome it assesses, and the faculty\'s PROJECT GUIDELINES and SYLLABUS documents. Do not apply any other standard, opinion or general knowledge about what a good project is.',
+  'Use the PROJECT GUIDELINES for what the project had to do (minimum requirements, what the demonstration should show) and the SYLLABUS for what the course teaches. Score in proportion: full marks only when the criterion and its course outcome are clearly met with evidence.',
   'Judge only what is in the PROJECT TEXT. Do not reward length, polish or confident wording that the standard does not ask for.',
   'Ignore names, gender, background and anything else about who the students are; members appear as "Member A", "Member B".',
   'Every claim you make must be backed by a quote copied exactly from the PROJECT TEXT. If there is no evidence for something, it did not happen: score it low and say what is missing.',
@@ -41,6 +42,30 @@ const SYSTEM = [
   'If FACULTY CLARIFICATIONS are given, they override your reading of the standard.',
   'Return JSON only.',
 ].join('\n');
+
+/** The faculty's documents (project guidelines, syllabus), clipped to `max` characters each, as one prompt block. */
+function documents(t: Truth, max = 30_000) {
+  const clip = (x: string) => (x.length > max ? `${x.slice(0, max)}\n[…shortened]` : x);
+  const u = t.understanding;
+  return [
+    u.guidelines ? `PROJECT GUIDELINES (${u.guidelinesFile ?? 'faculty document'})\n${clip(u.guidelines)}\n\n=== END OF PROJECT GUIDELINES` : '',
+    u.syllabus ? `SYLLABUS (${u.syllabusFile ?? 'course syllabus'})\n${clip(u.syllabus)}\n\n=== END OF SYLLABUS` : '',
+  ].filter(Boolean).map((x) => `${x}\n\n`).join('');
+}
+/** One criterion as the AI sees it: what it measures, its weightage and the course outcome (and POs) it assesses. */
+function criterionStandard(c: TruthCriterion) {
+  const g = c.guide ?? {};
+  return {
+    name: c.name, description: c.description, maxMarks: c.marks, ...(c.weightPct != null ? { weightagePct: c.weightPct } : {}),
+    ...(c.outcome ? { courseOutcome: `${c.outcome.code}: ${c.outcome.statement}`, programmeOutcomes: c.outcome.pos.map((p) => `${p.code} ${p.title} (${p.weightPct}%)`) } : {}),
+    ...(c.levels?.length ? { levels: c.levels } : {}),
+    ...Object.fromEntries(Object.entries({ whatExcellentLooksLike: g.excellent, whatAverageLooksLike: g.average, whatWeakLooksLike: g.weak, mustHave: g.mustHave, commonMistakes: g.mistakes, ignore: g.ignore }).filter(([, v]) => v)),
+  };
+}
+const projectStandard = (t: Truth, briefMax = 5000) => {
+  const { guidelines: _g, guidelinesFile: _gf, syllabus: _s, syllabusFile: _sf, ...rest } = t.understanding;
+  return { title: t.title, brief: (t.brief ?? '').slice(0, briefMax), ...(Object.values(rest).some((v) => v) ? { facultyNotes: rest } : {}) };
+};
 
 /**
  * AI evaluation (pilot). One pg-boss job per project; inside, one call per criterion per model, each with only
@@ -179,18 +204,15 @@ export class EvaluationService implements OnModuleInit {
   /** One model judges every criterion in one call (Groq). Same standard, same evidence check, as judge(). */
   private async judgeAll(slot: ModelSlot, truth: Truth, project: string, withSummary: boolean): Promise<(Judgement & { summary?: string })[]> {
     const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}\n[…shortened]` : t);
-    const criteria = truth.criteria.map((c) => ({
-      name: c.name, description: c.description, maxMarks: c.marks, levels: c.levels, whatExcellentLooksLike: c.guide.excellent, whatWeakLooksLike: c.guide.weak, mustHave: c.guide.mustHave,
-      clarifications: truth.clarifications.filter((x) => !x.criterionId || x.criterionId === c.id).map((x) => x.text),
-    }));
-    const standard = { project: { title: truth.title, brief: clip(truth.brief ?? '', 1500), facultyUnderstanding: (({ guidelines: _g, guidelinesFile: _f, ...u }) => u)(truth.understanding) }, criteria };
+    const criteria = truth.criteria.map((c) => ({ ...criterionStandard(c), clarifications: truth.clarifications.filter((x) => !x.criterionId || x.criterionId === c.id).map((x) => x.text) }));
+    const standard = { project: projectStandard(truth, 1500), criteria };
     const schema: Schema = { type: 'object', required: ['criteria'], properties: {
       criteria: { type: 'array', items: { type: 'object', required: ['name', 'score', 'reasoning', 'evidence'], properties: { name: { type: 'string' }, ...JUDGE_SCHEMA.properties } } },
       ...(withSummary ? { summary: { type: 'string' } } : {}),
     } };
     const r = await this.ai.json<{ criteria?: (Judgement & { name?: string })[]; summary?: string }>('evaluate:all', slot,
       SYSTEM.replace('ONE student project against ONE rubric criterion', 'ONE student project against each rubric criterion in turn, judging each one separately'),
-      `PROJECT TEXT\n${clip(project, 10_000)}\n\n=== END OF PROJECT TEXT\n\n${truth.understanding.guidelines ? `FACULTY GUIDELINES DOCUMENT (excerpt): context for the standard; it does not replace the criteria.\n${clip(truth.understanding.guidelines, 3500)}\n\n=== END OF GUIDELINES\n\n` : ''}FACULTY STANDARD\n${JSON.stringify(standard)}\n\nReturn "criteria": one entry per criterion, in the same order and with the same names, each with score (0 to its maxMarks), reasoning and evidence quotes.${withSummary ? ' Also fill "summary": in 3 sentences, what this project does and how well it meets the brief. Quote nothing there.' : ''}`,
+      `PROJECT TEXT\n${clip(project, 10_000)}\n\n=== END OF PROJECT TEXT\n\n${documents(truth, 2000)}FACULTY STANDARD\n${JSON.stringify(standard)}\n\nReturn "criteria": one entry per criterion, in the same order and with the same names, each with score (0 to its maxMarks), reasoning and evidence quotes.${withSummary ? ' Also fill "summary": in 3 sentences, what this project does and how well it meets the brief. Quote nothing there.' : ''}`,
       schema, false, 2500);
     const hay = squash(ownText(project));
     return truth.criteria.map((c, i) => {
@@ -205,17 +227,13 @@ export class EvaluationService implements OnModuleInit {
   private async judge(slot: ModelSlot, truth: Truth, c: TruthCriterion, project: string, withSummary = false): Promise<Judgement & { summary?: string }> {
     const clar = truth.clarifications.filter((x) => !x.criterionId || x.criterionId === c.id).map((x) => x.text);
     let j: Judgement & { summary?: string };
-    if (this.ai.offline) j = this.offlineJudge(slot, c, project);
+    if (this.ai.offline) j = this.offlineJudge(slot, c, project, truth);
     else {
-      const standard = {
-        project: { title: truth.title, brief: truth.brief, facultyUnderstanding: (({ guidelines: _g, guidelinesFile: _f, ...u }) => u)(truth.understanding) },
-        criterion: { name: c.name, description: c.description, maxMarks: c.marks, levels: c.levels, whatExcellentLooksLike: c.guide.excellent, whatAverageLooksLike: c.guide.average,
-          whatWeakLooksLike: c.guide.weak, mustHave: c.guide.mustHave, commonMistakes: c.guide.mistakes, ignore: c.guide.ignore },
-      };
+      const standard = { project: projectStandard(truth), criterion: criterionStandard(c) };
       // Project text first: it is the same for every criterion, so Gemini can reuse it (implicit prefix caching).
       const ask = withSummary ? `\n\nAlso fill "summary": in 3 sentences, what this project does and how well it meets the brief. Quote nothing there.` : '';
       j = await this.ai.json<Judgement & { summary?: string }>(`evaluate:${c.name}`, slot, SYSTEM,
-        `PROJECT TEXT\n${project}\n\n=== END OF PROJECT TEXT\n\n${truth.understanding.guidelines ? `FACULTY GUIDELINES DOCUMENT (${truth.understanding.guidelinesFile ?? 'guidelines'}): the faculty's own brief and expectations. Use it as context for the standard below; it does not replace the criterion.\n${truth.understanding.guidelines}\n\n=== END OF GUIDELINES\n\n` : ''}FACULTY STANDARD\n${JSON.stringify(standard, null, 1)}\n\n${clar.length ? `FACULTY CLARIFICATIONS\n- ${clar.join('\n- ')}\n\n` : ''}Judge the project against this criterion only.${ask}`,
+        `PROJECT TEXT\n${project}\n\n=== END OF PROJECT TEXT\n\n${documents(truth)}FACULTY STANDARD\n${JSON.stringify(standard, null, 1)}\n\n${clar.length ? `FACULTY CLARIFICATIONS\n- ${clar.join('\n- ')}\n\n` : ''}Judge the project against this criterion only.${ask}`,
         withSummary ? { ...JUDGE_SCHEMA, properties: { ...JUDGE_SCHEMA.properties, summary: { type: 'string' } } } : JUDGE_SCHEMA);
     }
     const hay = squash(ownText(project)); // quotes must come from the student's work, not the "=== file" headers we add
@@ -223,16 +241,30 @@ export class EvaluationService implements OnModuleInit {
     return { score: Math.max(0, Math.min(c.marks, Number(j.score) || 0)), reasoning: String(j.reasoning ?? ''), evidence, summary: j.summary ? String(j.summary) : undefined };
   }
 
-  /** Deterministic stand-in when no AI key is set: coverage of the faculty's own words for this criterion. */
-  private offlineJudge(slot: ModelSlot, c: TruthCriterion, project: string): Judgement {
-    const words = [...new Set(squash([c.name, c.description, c.guide.excellent, c.guide.mustHave].filter(Boolean).join(' ')).split(' ').filter((w) => w.length > 4))];
+  /**
+   * Deterministic stand-in when no AI key is set (local dev and tests): how much of the faculty's own wording for this
+   * criterion (its name, description and course outcome) and of the project guidelines' key terms the project covers.
+   */
+  private offlineJudge(slot: ModelSlot, c: TruthCriterion, project: string, truth: Truth): Judgement {
+    const stop = new Set(['about', 'their', 'there', 'which', 'would', 'should', 'could', 'these', 'those', 'other', 'where', 'while', 'being', 'using', 'student', 'students', 'project']);
+    const terms = (t: string) => squash(t).split(' ').filter((w) => w.length > 4 && !stop.has(w));
+    const words = [...new Set(terms([c.name, c.description, c.outcome?.statement, c.guide?.excellent, c.guide?.mustHave].filter(Boolean).join(' ')))];
+    const hay = squash(project);
     const sentences = ownText(project).split(/(?<=[.!?\n])\s+/).filter((s) => s.trim().length > 20);
-    const hit = words.filter((w) => squash(project).includes(w));
-    const cov = words.length ? hit.length / words.length : 0;
-    const score = project.replace(/\[[^\]]+\]/g, '').trim().length < 40 ? 0 : half(c.marks * (slot === 'a' ? 0.3 + 0.7 * cov : 0.25 + 0.75 * cov));
+    const hit = words.filter((w) => hay.includes(w));
+    // The guidelines' most frequent terms show whether the project addresses what the brief asked for.
+    const freq = new Map<string, number>();
+    for (const w of terms(truth.understanding.guidelines ?? '')) freq.set(w, (freq.get(w) ?? 0) + 1);
+    const brief = [...freq.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([w]) => w);
+    const briefHit = brief.filter((w) => hay.includes(w));
+    const cov = (words.length ? hit.length / words.length : 0.5) * 0.6 + (brief.length ? briefHit.length / brief.length : 0.5) * 0.4;
+    const empty = project.replace(/\[[^\]]+\]/g, '').trim().length < 40;
+    const score = empty ? 0 : half(c.marks * Math.min(1, (slot === 'a' ? 0.3 + 0.7 * cov : 0.25 + 0.75 * cov)));
     const evidence = hit.slice(0, 3).map((w) => sentences.find((s) => squash(s).includes(w))).filter((s): s is string => !!s).slice(0, 2).map((s) => ({ quote: s.trim().slice(0, 200), source: 'project text' }));
     const missing = words.filter((w) => !hit.includes(w)).slice(0, 4);
-    return { score, evidence, reasoning: `Offline check (no AI key): the project covers ${hit.length} of ${words.length} key terms from the faculty standard${missing.length ? `; not found: ${missing.join(', ')}` : ''}.` };
+    const co = c.outcome ? ` for ${c.outcome.code} (${c.outcome.statement})` : '';
+    return { score, evidence, reasoning: empty ? 'No readable work was found for this criterion, so it scores 0.'
+      : `Offline check (no AI key set): the project uses ${hit.length} of ${words.length} key terms of “${c.name}”${co} and ${briefHit.length} of ${brief.length} key terms of the project guidelines.${missing.length ? ` Not found: ${missing.join(', ')}.` : ''} Set an AI key for a full written assessment.` };
   }
 
   /** Who did what: claimed parts + Git commits matched by email or name. */

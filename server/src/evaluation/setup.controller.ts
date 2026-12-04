@@ -11,7 +11,8 @@ import type { AuthUser } from '../auth/request-context';
 import { DB, type Db } from '../common/db';
 import { ApiException } from '../common/errors';
 import { parse } from '../common/zod';
-import { parseTemplate, type Prefill } from './template';
+import * as XLSX from 'xlsx';
+import { parseTemplate, rubricFromSheet, type Prefill } from './template';
 import type { Guide, Understanding } from './truth.service';
 
 const PREFILL_SCHEMA: Schema = {
@@ -37,9 +38,12 @@ type BriefSuggest = { summary?: string | null; goals?: string | null; mustHave?:
 
 const MAX_GUIDELINES = 30_000;
 const PREFILL_BUDGET_MS = 30_000;
-const keepGuidelines = (u: unknown) => { const x = (u ?? {}) as Understanding; return x.guidelines ? { guidelines: x.guidelines, guidelinesFile: x.guidelinesFile } : {}; };
+type Doc = 'guidelines' | 'syllabus';
+/** The uploaded documents survive saves of the other understanding fields. */
+const keepGuidelines = (u: unknown) => { const x = (u ?? {}) as Understanding; return {
+  ...(x.guidelines ? { guidelines: x.guidelines, guidelinesFile: x.guidelinesFile } : {}), ...(x.syllabus ? { syllabus: x.syllabus, syllabusFile: x.syllabusFile } : {}) }; };
 
-/** Pilot assessment setup: the "How you'll judge it" interview, create-from-document, and suggestions. */
+/** Pilot assessment setup: create-from-document, the documents the AI marks against (guidelines, syllabus), and suggestions. */
 @Controller('v1/assessments/:id')
 export class SetupController {
   private briefCache = new Map<string, BriefSuggest>();
@@ -78,7 +82,6 @@ export class SetupController {
     const read = parts.filter((x) => x.text.trim().length >= 30);
     if (!read.length) throw new ApiException('VALIDATION', 'We couldn’t read any text in those files. Use .docx, .xlsx or a text-based .pdf.', HttpStatus.BAD_REQUEST);
     const text = read.length === 1 ? read[0]!.text : read.map((x) => `=== ${x.name} ===\n${x.text}`).join('\n\n');
-    const file = { originalname: read.map((x) => x.name).join(', ') };
     let p = parseTemplate(text);
     let via: 'template' | 'ai' | 'text' = 'template';
     let aiError: string | null = null;
@@ -121,42 +124,72 @@ export class SetupController {
         this.log.warn(`prefill AI failed, using the text instead: ${aiError}`);
       }
     }
-    if (!p) { via = 'text'; p = { brief: text.slice(0, 5000) }; }
+    // Documents only (no labelled template, no AI): the brief text goes into the brief.
+    if (!p) { via = 'text'; p = { brief: read.filter((x) => !/\.(xlsx|xls|csv)$/i.test(x.name)).map((x) => x.text).join('\n\n').slice(0, 5000) || text.slice(0, 5000) }; }
+    // A rubric spreadsheet is read exactly (no AI needed): its criteria and marks become the rubric.
+    if (!p.criteria?.length) {
+      for (const f of files.filter((x) => /\.(xlsx|xls)$/i.test(x.originalname))) {
+        try {
+          const wb = XLSX.read(f.buffer, { type: 'buffer' });
+          const sheets = [...wb.SheetNames].sort((x, y) => Number(/mark|rubric|scheme|criteri/i.test(y)) - Number(/mark|rubric|scheme|criteri/i.test(x)));
+          for (const n of sheets) { const c = rubricFromSheet(XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[n]!, { header: 1, blankrows: false })); if (c.length) { p.criteria = c; break; } }
+        } catch { /* not a readable sheet */ }
+        if (p.criteria?.length) break;
+      }
+    }
     const out = await this.apply(a.id, p);
-    await this.saveGuidelines(a.id, file.originalname, text);
+    // The guidelines the AI marks against: the documents (PDF/Word), not the rubric spreadsheet, when both were given.
+    const docs = read.filter((x) => !/\.(xlsx|xls|csv)$/i.test(x.name));
+    const guide = docs.length ? docs : read;
+    await this.saveDoc(a.id, 'guidelines', guide.map((x) => x.name).join(', '), guide.length === 1 ? guide[0]!.text : guide.map((x) => `=== ${x.name} ===\n${x.text}`).join('\n\n'));
     return { ...out, filled: [...out.filled, 'Guidelines for the AI'], via, aiError, unread };
   }
 
   /**
-   * Attach a guidelines document (PDF / Word). Its full text joins the source of truth, so the AI reads it for every
-   * project and criterion. Drafts only: after publish the standard is locked.
+   * The documents the AI marks against (4 Dec 2026): the project guidelines and the course syllabus (PDF, Word or
+   * Excel). Their full text joins the source of truth with the rubric, so the AI reads them for every project and
+   * criterion. Drafts only: after publish the standard is locked.
    */
   @Post('guidelines')
   @Can('assessment.manage')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 20 * 1024 * 1024 } }))
-  async guidelines(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @UploadedFile() file: Express.Multer.File | undefined) {
-    if (!file) throw new ApiException('VALIDATION', 'Choose a .pdf or .docx file.', HttpStatus.BAD_REQUEST);
-    const a = await this.svc.own(u, id);
-    if (a.status !== 'draft') throw new ApiException('CONFLICT', 'Students can already see this assessment, so how it is judged is locked.', HttpStatus.CONFLICT);
-    const text = await fileText(file.originalname, file.buffer);
-    if (text.trim().length < 30) throw new ApiException('VALIDATION', 'We couldn’t read any text in that file. Use a .docx or a text-based .pdf.', HttpStatus.BAD_REQUEST);
-    return this.saveGuidelines(id, file.originalname, text);
-  }
+  guidelines(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @UploadedFile() file: Express.Multer.File | undefined) { return this.document(u, id, 'guidelines', file); }
+
+  @Post('syllabus')
+  @Can('assessment.manage')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 20 * 1024 * 1024 } }))
+  syllabus(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @UploadedFile() file: Express.Multer.File | undefined) { return this.document(u, id, 'syllabus', file); }
 
   @Delete('guidelines')
   @Can('assessment.manage')
-  async dropGuidelines(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+  dropGuidelines(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) { return this.dropDocument(u, id, 'guidelines'); }
+
+  @Delete('syllabus')
+  @Can('assessment.manage')
+  dropSyllabus(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) { return this.dropDocument(u, id, 'syllabus'); }
+
+  private async document(u: AuthUser, id: string, doc: Doc, file: Express.Multer.File | undefined) {
+    if (!file) throw new ApiException('VALIDATION', 'Choose a .pdf, .docx or .xlsx file.', HttpStatus.BAD_REQUEST);
     const a = await this.svc.own(u, id);
-    if (a.status !== 'draft') throw new ApiException('CONFLICT', 'Students can already see this assessment, so how it is judged is locked.', HttpStatus.CONFLICT);
-    const { guidelines: _g, guidelinesFile: _f, ...rest } = (a.understanding ?? {}) as Understanding;
-    await this.db.assessment.update({ where: { id }, data: { understanding: rest } });
+    if (a.status !== 'draft') throw new ApiException('CONFLICT', 'Students can already see this assessment, so what it is judged against is locked.', HttpStatus.CONFLICT);
+    const text = await fileText(file.originalname, file.buffer);
+    if (text.trim().length < 30) throw new ApiException('VALIDATION', 'We couldn’t read any text in that file. Use a .docx, .xlsx or a text-based .pdf.', HttpStatus.BAD_REQUEST);
+    return this.saveDoc(id, doc, file.originalname, text);
+  }
+
+  private async dropDocument(u: AuthUser, id: string, doc: Doc) {
+    const a = await this.svc.own(u, id);
+    if (a.status !== 'draft') throw new ApiException('CONFLICT', 'Students can already see this assessment, so what it is judged against is locked.', HttpStatus.CONFLICT);
+    const { [doc]: _t, [`${doc}File` as const]: _f, ...rest } = (a.understanding ?? {}) as Understanding;
+    await this.db.assessment.update({ where: { id }, data: { understanding: rest as Prisma.InputJsonValue } });
     return { ok: true };
   }
 
-  private async saveGuidelines(id: string, name: string, text: string) {
+  private async saveDoc(id: string, doc: Doc, name: string, text: string) {
     const cur = (await this.db.assessment.findUniqueOrThrow({ where: { id }, select: { understanding: true } })).understanding as Understanding | null;
-    const clean = text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_GUIDELINES);
-    await this.db.assessment.update({ where: { id }, data: { understanding: { ...(cur ?? {}), guidelines: clean, guidelinesFile: name.slice(0, 120) } } });
+    // Postgres JSON cannot hold NUL characters, which some PDFs produce.
+    const clean = text.replace(/\u0000/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_GUIDELINES);
+    await this.db.assessment.update({ where: { id }, data: { understanding: { ...(cur ?? {}), [doc]: clean, [`${doc}File`]: name.slice(0, 120) } } });
     return { file: name, chars: clean.length, preview: clean.slice(0, 600) };
   }
 
@@ -165,14 +198,17 @@ export class SetupController {
     const data: Prisma.AssessmentUpdateInput = {};
     const set = <K extends keyof Prisma.AssessmentUpdateInput>(k: K, v: Prisma.AssessmentUpdateInput[K] | undefined | null, label: string) => { if (v != null && v !== '') { data[k] = v; filled.push(label); } };
     set('title', p.title?.slice(0, 120), 'Title');
-    if (p.mode) { set('mode', p.mode, 'Who submits'); if (p.mode === 'team') { const clamp = (n: number) => Math.min(8, Math.max(1, Math.round(n))); data.teamMin = clamp(p.teamMin ?? 2); data.teamMax = Math.max(data.teamMin as number, clamp(p.teamMax ?? 4)); filled.push('Team size'); } }
+    if (p.mode) { set('mode', p.mode, 'Who submits'); if (p.mode === 'team') { const size = Math.min(8, Math.max(1, Math.round(p.teamMax ?? p.teamMin ?? 4))); data.teamMin = size; data.teamMax = size; filled.push('Team size'); } }
     for (const [k, l] of [['opensAt', 'Opens'], ['dueAt', 'Due'], ['teamLockAt', 'Team lock date']] as const) { const d = p[k] ? new Date(p[k]!) : null; if (d && !isNaN(d.getTime())) set(k, d, l); }
     set('weightPct', p.weightPct && p.weightPct >= 1 && p.weightPct <= 100 ? Math.round(p.weightPct) : null, 'Weight');
     set('latePolicy', p.latePolicy, 'Late policy');
     set('brief', p.brief?.slice(0, 5000), 'Brief');
     set('similarityThreshold', p.similarityThreshold, 'Similarity threshold');
     set('similarityPenaltyPct', p.similarityPenaltyPct, 'Similarity penalty');
-    if (p.understanding && Object.keys(p.understanding).length) set('understanding', p.understanding, 'Project understanding');
+    // Clipped to what the "How you'll judge it" step accepts (packages/shared pilot.ts), so later saves never fail on length.
+    const fit = (o: Record<string, string>, max: (k: string) => number) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.slice(0, max(k))]));
+    if (p.understanding && Object.keys(p.understanding).length) set('understanding', { ...fit(p.understanding, (k) => (k === 'summary' || k === 'notes' ? 3000 : 1500)), ...keepGuidelines((await this.db.assessment.findUniqueOrThrow({ where: { id }, select: { understanding: true } })).understanding) }, 'Project understanding');
+    p.criteria?.forEach((c) => { c.guide = fit(c.guide ?? {}, () => 1500); });
     await this.db.assessment.update({ where: { id }, data });
     if (p.deliverables?.length) {
       const types = (x?: string[]) => { const t = (x ?? []).map((s) => s.toLowerCase().replace(/^\./, '')).map((s) => (s === 'doc' ? 'docx' : s === 'ppt' ? 'pptx' : s)).filter((s): s is FileType => s in FILE_TYPES); return t.length ? t : ['pdf', 'docx', 'zip'] as FileType[]; };
@@ -214,7 +250,7 @@ export class SetupController {
     const last = past[0];
     if (last) {
       const from = `from “${last.title}”`;
-      if (a.mode === 'team' && last.mode === 'team' && last.teamMin) out.teamSize = { value: `${last.teamMin}-${last.teamMax}`, source: from };
+      if (a.mode === 'team' && last.mode === 'team' && last.teamMax) out.teamSize = { value: last.teamMax, source: from };
       if (last.weightPct) out.weightPct = { value: last.weightPct, source: from };
       if (last.latePolicy) out.latePolicy = { value: last.latePolicy, source: from };
       out.similarity = { value: { threshold: last.similarityThreshold, penalty: last.similarityPenaltyPct }, source: from };

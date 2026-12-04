@@ -53,9 +53,13 @@ async function setup(o: { title: string; mode: 'team' | 'individual'; brief: str
   let a = await call(F, 'GET', `/v1/assessments/${id}`);
   const secA = a.sections.find((s: any) => s.name === 'CSE Sec A');
   await call(F, 'PATCH', `/v1/assessments/${id}`, { title: o.title, mode: o.mode, brief: o.brief, sectionIds: [secA.id], opensAt: iso(-24), dueAt: iso(24 * 10), weightPct: 40,
-    latePolicy: { allowed: true, graceDays: 2, penaltyPctPerDay: 10 }, ...(o.mode === 'team' ? { teamMin: 2, teamMax: 3, teamLockAt: iso(24 * 5) } : {}) });
+    latePolicy: { allowed: true, graceDays: 2, penaltyPctPerDay: 10 }, ...(o.mode === 'team' ? { teamMax: 3, teamLockAt: iso(24 * 5) } : {}) });
   const cos = a.cos.filter((c: any) => c.status === 'approved');
-  await call(F, 'PUT', `/v1/assessments/${id}/rubric`, { criteria: o.criteria.map((c, i) => ({ name: c.name, description: c.description, marks: c.marks, courseOutcomeId: cos[i % cos.length].id, levels: null })) });
+  // Weightage-based rubric: total marks plus each criterion's share (%).
+  const totalMarks = o.criteria.reduce((n, c) => n + c.marks, 0);
+  await call(F, 'PUT', `/v1/assessments/${id}/rubric`, { totalMarks, criteria: o.criteria.map((c, i) => ({ name: c.name, description: c.description, weightPct: (c.marks / totalMarks) * 100, courseOutcomeId: cos[i % cos.length].id, levels: null })) });
+  // The AI marks against the project guidelines and syllabus; the demo's brief and notes stand in for the guidelines.
+  { const f = new FormData(); f.append('file', new Blob([`${o.title}\n\n${o.brief}\n\n${Object.values(o.understanding).join('\n\n')}`]), 'guidelines.txt'); await call(F, 'POST', `/v1/assessments/${id}/guidelines`, f); }
   await call(F, 'PUT', `/v1/assessments/${id}/deliverables`, { items: o.items });
   a = await call(F, 'GET', `/v1/assessments/${id}`);
   await call(F, 'PUT', `/v1/assessments/${id}/judging`, { understanding: o.understanding, similarityThreshold: 40, similarityPenaltyPct: 20,

@@ -8,7 +8,8 @@ import { ApiException, forbidden } from '../common/errors';
 export const full = { course: { include: { term: { include: { programme: true } }, staff: true } }, sections: { include: { section: true } }, criteria: { orderBy: { position: 'asc' } }, exclusions: true, deliverables: { where: { removedAt: null }, orderBy: { position: 'asc' } } } satisfies Prisma.AssessmentInclude;
 export type FullAssessment = Prisma.AssessmentGetPayload<{ include: typeof full }>;
 
-export interface Issue { step: 1 | 2 | 3 | 4; message: string }
+/** Builder steps (4 Dec 2026): 1 Basics (incl. syllabus and project guidelines), 2 Rubric, 3 Publish. */
+export interface Issue { step: 1 | 2 | 3; message: string }
 
 @Injectable()
 export class AssessmentsService {
@@ -43,7 +44,7 @@ export class AssessmentsService {
     }
     if (!a.deliverables.length) out.push({ step: 1, message: 'Add at least one thing for students to submit.' });
     if (a.mode === 'team') {
-      if (!a.teamMin || !a.teamMax) out.push({ step: 1, message: 'Set the team size.' });
+      if (!a.teamMax) out.push({ step: 1, message: 'Set the team size.' });
       if (!a.teamLockAt) out.push({ step: 1, message: 'Set the team lock date.' });
       else if (a.dueAt && a.teamLockAt >= a.dueAt) out.push({ step: 1, message: 'Teams must lock before the due date.' });
     }
@@ -60,8 +61,9 @@ export class AssessmentsService {
         else if (co.status !== 'approved') out.push({ step: 2, message: `${co.code} is waiting for the programme admin to approve it.` });
       }
     }
-    const u = (a.understanding ?? {}) as { summary?: string };
-    if ((u.summary ?? '').trim().length < 30) out.push({ step: 3, message: 'Describe the project in a few sentences under “How you’ll judge it”. The AI marks against this.' });
+    // The AI marks against the rubric, its course outcomes and the documents faculty upload (no separate interview, 4 Dec 2026).
+    const u = (a.understanding ?? {}) as { guidelines?: string; syllabus?: string };
+    if (!u.guidelines?.trim() && !u.syllabus?.trim()) out.push({ step: 1, message: 'Upload the project guidelines or the syllabus. The AI marks every project against them and your rubric.' });
     return out;
   }
 }

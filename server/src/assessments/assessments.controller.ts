@@ -1,6 +1,7 @@
-import { Body, Controller, Delete, Get, HttpStatus, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpStatus, Inject, Logger, Param, ParseUUIDPipe, Patch, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { assessmentBasicsSchema, courseFilterSchema, DEFAULT_DELIVERABLES, DEFAULT_VIVA, deliverablesPutSchema, rubricPutSchema, vivaSchema, type DeliverableInput } from '@projx/shared';
+import { assessmentBasicsSchema, courseFilterSchema, DEFAULT_DELIVERABLES, DEFAULT_VIVA, deliverablesPutSchema, marksFor, rubricPutSchema, vivaSchema, type DeliverableInput } from '@projx/shared';
+import type { Prisma } from '@prisma/client';
 import { createClient } from '@supabase/supabase-js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -21,6 +22,7 @@ const date = (d: Date | null) => (d ? d.toISOString() : null);
 /** Faculty assessment builder (F-ASMT-01..03, F-RUB-01/03, F-VIVA-01). */
 @Controller('v1')
 export class AssessmentsController {
+  private log = new Logger('Assessments');
   private sb = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
   constructor(@Inject(DB) private db: Db, @Inject(AssessmentsService) private svc: AssessmentsService,
     @Inject(ScopeService) private scope: ScopeService, @Inject(EmailService) private email: EmailService,
@@ -85,9 +87,11 @@ export class AssessmentsController {
       course: { id: a.course.id, code: a.course.code, name: a.course.name },
       term: { startsOn: a.course.term.startsOn.toISOString().slice(0, 10), endsOn: a.course.term.endsOn.toISOString().slice(0, 10) },
       sections: allSections.map((s) => ({ id: s.id, name: s.name, students: s._count.enrolments, chosen: a.sections.some((x) => x.sectionId === s.id) })),
-      criteria: a.criteria.map((c) => ({ id: c.id, name: c.name, description: c.description, marks: c.marks, courseOutcomeId: c.courseOutcomeId, levels: c.levels, guide: c.guide ?? {} })),
+      totalMarks: Math.round(a.criteria.reduce((n, c) => n + c.marks, 0) * 100) / 100,
+      criteria: a.criteria.map((c, _, all) => ({ id: c.id, name: c.name, description: c.description, marks: c.marks, courseOutcomeId: c.courseOutcomeId, levels: c.levels, guide: c.guide ?? {},
+        weightPct: Math.round((c.marks / (all.reduce((n, x) => n + x.marks, 0) || 1)) * 10000) / 100 })),
       understanding: a.understanding ?? {}, similarityThreshold: a.similarityThreshold, similarityPenaltyPct: a.similarityPenaltyPct,
-      cos: cos.map((c) => ({ id: c.id, code: c.code, statement: c.statement, status: c.status, pos: c.poLinks.sort((x, y) => y.strength - x.strength).map((l) => ({ code: l.outcome.code, strength: l.strength })) })),
+      cos: cos.map((c) => ({ id: c.id, code: c.code, statement: c.statement, status: c.status, pos: c.poLinks.sort((x, y) => y.strength - x.strength).map((l) => ({ code: l.outcome.code, weightPct: l.strength })) })),
       templates: templates.map((t) => ({ id: t.id, name: t.name, criteria: t.criteria })),
       crossSectionTeams: a.crossSectionTeams, autoNudges: a.autoNudges,
       deliverables: a.deliverables.map((d) => ({ id: d.id, kind: d.kind, label: d.label, help: d.help, required: d.required, config: d.config })),
@@ -111,7 +115,9 @@ export class AssessmentsController {
     const { sectionIds, ...rest } = v;
     const data = Object.fromEntries(Object.entries(rest).map(([k, x]) => [k, ['opensAt', 'dueAt', 'teamLockAt'].includes(k) && x ? new Date(x as string) : x]));
     if (v.mode === 'individual') Object.assign(data, { teamMin: null, teamMax: null, teamLockAt: null });
-    if (v.mode === 'team' && !a.teamMin && v.teamMin === undefined) Object.assign(data, { teamMin: 2, teamMax: 4 });
+    if (v.mode === 'team' && !a.teamMax && v.teamMax === undefined) Object.assign(data, { teamMin: 4, teamMax: 4 });
+    // One fixed team size (4 Dec 2026): teams have exactly this many members, so min and max are the same number.
+    if (v.teamMax != null) Object.assign(data, { teamMin: v.teamMax, teamMax: v.teamMax });
     const ops: Promise<unknown>[] = [this.db.assessment.update({ where: { id }, data })];
     if (sectionIds) {
       const valid = (await this.db.section.findMany({ where: { courseId: a.courseId, id: { in: sectionIds } } })).map((s) => s.id);
@@ -128,7 +134,9 @@ export class AssessmentsController {
   @Put('assessments/:id/rubric')
   @Can('assessment.manage')
   async rubric(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
-    const { criteria, reason } = parse(rubricPutSchema, body);
+    const { totalMarks, criteria: rows, reason } = parse(rubricPutSchema, body);
+    // Weightage-based (4 Dec 2026): each criterion's marks come from the total and its weightage.
+    const criteria = rows.map((c) => ({ ...c, marks: marksFor(totalMarks, c.weightPct) }));
     const a = await this.svc.own(u, id);
     const coIds = new Set((await this.db.courseOutcome.findMany({ where: { courseId: a.courseId }, select: { id: true } })).map((c) => c.id));
     if (criteria.some((c) => c.courseOutcomeId && !coIds.has(c.courseOutcomeId))) throw new ApiException('VALIDATION', 'A criterion uses an outcome from another course.', HttpStatus.BAD_REQUEST);
@@ -247,7 +255,11 @@ export class AssessmentsController {
     return this.view(await this.svc.own(u, id));
   }
 
-  /** Publish: blocked by any issue; snapshots the policy and emails every student in the chosen sections. */
+  /**
+   * Publish: blocked by any issue; freezes the source of truth, snapshots the policy and emails every student in the
+   * chosen sections. The status only changes once the source of truth is saved, and a failing email never undoes or
+   * fails the publish (the outbox keeps the log).
+   */
   @Post('assessments/:id/publish')
   @Can('assessment.publish')
   async publish(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
@@ -256,17 +268,24 @@ export class AssessmentsController {
     const issues = await this.svc.issues(a);
     if (issues.length) throw new ApiException('VALIDATION', 'Fix these before publishing.', HttpStatus.BAD_REQUEST, { issues });
     const policy = await this.svc.policy(a.course.term.programmeId);
-    await this.db.assessment.update({ where: { id }, data: { status: 'published', publishedAt: new Date(), policyVersion: policy.version, latePolicy: a.latePolicy ?? policy.data.late } });
-    await this.truth.freeze(id, 'Published', u.id); // the source of truth every evaluation reads
+    try { await this.truth.freeze(id, 'Published', u.id); } // the source of truth every evaluation reads
+    catch (e) { if ((e as { code?: string }).code === 'P2002') throw new ApiException('CONFLICT', 'This assessment is already being published.', HttpStatus.CONFLICT); throw e; }
+    // Only one request can move a draft to published (a double click must not email everyone twice).
+    const moved = await this.db.assessment.updateMany({
+      where: { id, status: 'draft' },
+      data: { status: 'published', publishedAt: new Date(), policyVersion: policy.version, latePolicy: (a.latePolicy ?? policy.data.late) as Prisma.InputJsonValue },
+    });
+    if (!moved.count) throw new ApiException('CONFLICT', 'This assessment is already published.', HttpStatus.CONFLICT);
     const students = await this.db.user.findMany({ where: { enrolments: { some: { status: 'active', sectionId: { in: a.sections.map((s) => s.sectionId) } } } }, select: { email: true, name: true } });
     const due = a.dueAt!.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+    let failed = 0;
     for (let i = 0; i < students.length; i += 25) {
       await Promise.all(students.slice(i, i + 25).map((s) => this.email.send(s.email, 'assessment.published', `New assessment: ${a.title}`, [
-        `Hello ${s.name.split(' ')[0]},`, `${u.name} has published “${a.title}” for ${a.course.code} ${a.course.name}.`, `It is due on ${due} (IST).`,
+        `Hello ${(s.name || 'there').split(' ')[0]},`, `${u.name} has published “${a.title}” for ${a.course.code} ${a.course.name}.`, `It is due on ${due} (IST).`,
         a.mode === 'team' ? 'This is team work: form or join a team before the team lock date.' : 'This is individual work.',
-      ], { label: 'Open the brief', url: `${env.WEB_ORIGIN}/student/assessments/${id}` })));
+      ], { label: 'Open the brief', url: `${env.WEB_ORIGIN}/student/assessments/${id}` }).catch((e: Error) => { failed += 1; this.log.warn(`publish ${id}: email to ${s.email} failed: ${e.message}`); })));
     }
-    return { ...(await this.view(await this.svc.own(u, id))), notified: students.length };
+    return { ...(await this.view(await this.svc.own(u, id))), notified: students.length - failed, emailFailed: failed };
   }
 
   @Post('assessments/:id/clone')

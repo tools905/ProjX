@@ -3,8 +3,17 @@ import type { Prisma } from '@prisma/client';
 import { DB, type Db } from '../common/db';
 
 export interface Guide { excellent?: string; average?: string; weak?: string; mustHave?: string; mistakes?: string; ignore?: string }
-export interface Understanding { summary?: string; goals?: string; mustHave?: string; ignore?: string; notes?: string; /** full text of the faculty's guidelines document */ guidelines?: string; guidelinesFile?: string }
-export interface TruthCriterion { id: string; name: string; description: string; marks: number; levels: { label: string; points: number; descriptor: string }[] | null; guide: Guide }
+export interface Understanding {
+  summary?: string; goals?: string; mustHave?: string; ignore?: string; notes?: string;
+  /** full text of the faculty's project guidelines document */ guidelines?: string; guidelinesFile?: string;
+  /** full text of the course syllabus */ syllabus?: string; syllabusFile?: string;
+}
+/** The course outcome a criterion assesses, and how that CO's weight is shared across programme outcomes (%). */
+export interface TruthOutcome { code: string; statement: string; pos: { code: string; title: string; weightPct: number }[] }
+export interface TruthCriterion {
+  id: string; name: string; description: string; marks: number; levels: { label: string; points: number; descriptor: string }[] | null; guide: Guide;
+  /** share of the total marks (%); absent in versions frozen before 4 Dec 2026 */ weightPct?: number; outcome?: TruthOutcome | null;
+}
 export interface Clarification { criterionId: string | null; text: string; fromGrievanceId: string; at: string }
 export interface Truth {
   title: string; brief: string; mode: string; understanding: Understanding;
@@ -21,11 +30,17 @@ export class TruthService {
   constructor(@Inject(DB) private db: Db) {}
 
   async build(assessmentId: string): Promise<Truth> {
-    const a = await this.db.assessment.findUniqueOrThrow({ where: { id: assessmentId }, include: { criteria: { orderBy: { position: 'asc' } }, deliverables: { where: { removedAt: null }, orderBy: { position: 'asc' } } } });
+    const a = await this.db.assessment.findUniqueOrThrow({ where: { id: assessmentId }, include: {
+      criteria: { orderBy: { position: 'asc' }, include: { courseOutcome: { include: { poLinks: { include: { outcome: true } } } } } },
+      deliverables: { where: { removedAt: null }, orderBy: { position: 'asc' } } } });
+    const total = a.criteria.reduce((n, c) => n + c.marks, 0) || 1;
     return {
       title: a.title, brief: a.brief, mode: a.mode, understanding: (a.understanding ?? {}) as Understanding,
       deliverables: a.deliverables.map((d) => ({ label: d.label, kind: d.kind, help: d.help, required: d.required })),
-      criteria: a.criteria.map((c) => ({ id: c.id, name: c.name, description: c.description, marks: c.marks, levels: c.levels as TruthCriterion['levels'], guide: (c.guide ?? {}) as Guide })),
+      criteria: a.criteria.map((c) => ({ id: c.id, name: c.name, description: c.description, marks: c.marks, levels: c.levels as TruthCriterion['levels'], guide: (c.guide ?? {}) as Guide,
+        weightPct: Math.round((c.marks / total) * 10000) / 100,
+        outcome: c.courseOutcome ? { code: c.courseOutcome.code, statement: c.courseOutcome.statement,
+          pos: c.courseOutcome.poLinks.sort((x, y) => y.strength - x.strength).map((l) => ({ code: l.outcome.code, title: l.outcome.title, weightPct: l.strength })) } : null })),
       clarifications: [],
     };
   }

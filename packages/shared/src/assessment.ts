@@ -39,17 +39,24 @@ export const assessmentBasicsSchema = z.object({
 export type AssessmentBasics = z.infer<typeof assessmentBasicsSchema>;
 
 export const levelSchema = z.object({ label: z.string().trim().min(1).max(40), points: z.number().min(0).max(100), descriptor: z.string().trim().max(240).default('') });
+/**
+ * Weightage-based rubric (F-RUB-01, 4 Dec 2026): faculty set the total marks and a weightage (%) per criterion,
+ * each tied to a course outcome. The weightages add up to 100; each criterion's marks = total × weightage.
+ */
 export const rubricCriterionSchema = z.object({
   name: z.string().trim().min(1, 'Name every criterion.').max(80),
   description: z.string().trim().max(240).default(''),
-  marks: z.number().min(0.5).max(100),
+  weightPct: z.number().min(0.5, 'Give every criterion a weightage.').max(100),
   courseOutcomeId: z.string().uuid().nullable(),
   levels: z.array(levelSchema).max(6).nullable().default(null),
 });
 export const rubricPutSchema = z.object({
+  totalMarks: z.number().min(1, 'Total marks must be at least 1.').max(100, 'Total marks can be at most 100.'),
   criteria: z.array(rubricCriterionSchema).min(1).max(12),
   reason: z.string().trim().max(500).optional(),
-});
+}).refine((v) => Math.abs(v.criteria.reduce((n, c) => n + c.weightPct, 0) - 100) < 0.05, { message: 'Weightages must add up to 100%.', path: ['criteria'] });
+/** Marks for one criterion from its weightage, to 2 decimals. */
+export const marksFor = (totalMarks: number, weightPct: number) => Math.round(totalMarks * weightPct) / 100;
 export type RubricCriterionInput = z.infer<typeof rubricCriterionSchema>;
 
 export const STUDENT_STATUS_LABEL = { not_started: 'Not started', in_progress: 'In progress', submitted: 'Submitted', viva_ready: 'Viva ready', viva_done: 'Viva done', graded: 'Graded' } as const;

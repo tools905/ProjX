@@ -11,7 +11,30 @@ import { parse } from '../common/zod';
 import { env } from '../env';
 import { first, iso, WorkService } from '../submissions/work.service';
 import { EvaluationService } from './evaluation.service';
-import { TruthService } from './truth.service';
+import { TruthService, type Truth } from './truth.service';
+
+/**
+ * Outcome attainment for one result (4 Dec 2026): each CO's attainment is the share of marks earned on the criteria
+ * that assess it; each PO's is the average of its COs' attainment, weighted by the CO→PO weightages (%).
+ */
+export function attainment(truth: Truth, scores: { criterionId: string; score: number; max: number }[]) {
+  const cos = new Map<string, { code: string; statement: string; got: number; max: number; pos: { code: string; title: string; weightPct: number }[] }>();
+  for (const c of truth.criteria) {
+    const s = scores.find((x) => x.criterionId === c.id);
+    if (!s || !c.outcome) continue;
+    const row = cos.get(c.outcome.code) ?? { code: c.outcome.code, statement: c.outcome.statement, got: 0, max: 0, pos: c.outcome.pos };
+    row.got += s.score; row.max += s.max; cos.set(c.outcome.code, row);
+  }
+  const pct = (got: number, max: number) => (max ? Math.round((got / max) * 1000) / 10 : 0);
+  const coRows = [...cos.values()].map((c) => ({ code: c.code, statement: c.statement, pct: pct(c.got, c.max) }));
+  const pos = new Map<string, { code: string; title: string; sum: number; w: number }>();
+  for (const c of cos.values()) for (const p of c.pos) {
+    const row = pos.get(p.code) ?? { code: p.code, title: p.title, sum: 0, w: 0 };
+    row.sum += pct(c.got, c.max) * p.weightPct; row.w += p.weightPct; pos.set(p.code, row);
+  }
+  const poRows = [...pos.values()].sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })).map((p) => ({ code: p.code, title: p.title, pct: Math.round((p.sum / p.w) * 10) / 10 }));
+  return { cos: coRows.sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })), pos: poRows };
+}
 import { ReportsService } from './reports.service';
 import { sendXlsx } from './oversight.controller';
 
@@ -144,7 +167,9 @@ export class ResultsController {
       needsReview: e.needsReview, version: e.version,
       late: v.late ? { days: v.lateDays, pct: e.latePenaltyPct } : null, similarityPct: e.similarityPct, penaltyPct: e.penaltyPct, receipt: v.receiptCode, submittedAt: iso(v.submittedAt),
       scores: e.scores.map((s) => ({ id: s.id, name: s.name, max: s.max, score: s.score, scoreA: s.scoreA, scoreB: s.scoreB, red: s.red, reasoning: s.reasoning, evidence: s.evidence,
-        adjusted: s.adjusted, adjustReason: s.adjustReason, standard: truth.criteria.find((c) => c.id === s.criterionId)?.guide ?? {} })),
+        adjusted: s.adjusted, adjustReason: s.adjustReason, standard: truth.criteria.find((c) => c.id === s.criterionId)?.guide ?? {},
+        weightPct: truth.criteria.find((c) => c.id === s.criterionId)?.weightPct ?? null, outcome: truth.criteria.find((c) => c.id === s.criterionId)?.outcome?.code ?? null })),
+      attainment: attainment(truth, e.scores.map((s) => ({ criterionId: s.criterionId, score: s.adjusted ?? s.score, max: s.max }))),
       contributions: e.contributions,
       similar: matches.map((m) => ({ with: owners.get(m.aId === e.submissionId ? m.bId : m.aId)?.name ?? '—', pct: m.pct, passages: (m.passages as { a: string }[]).map((p) => p.a) })),
       grievances: history.map((g) => ({ id: g.id, scoreId: g.scoreId, who: people.get(g.raisedBy) ?? '—', text: g.text, state: g.state, ruling: g.ruling, clarification: g.clarification, createdAt: iso(g.createdAt) })),
@@ -262,11 +287,15 @@ export class StudentGradesController {
     if (!a.resultsPublishedAt) return { id, title: a.title, published: false };
     // Submitted after this batch's results went out: not marked yet (marking starts at the deadline), so say that rather than "no result".
     if (!e) return { id, title: a.title, published: true, result: null, pending: submitted ? { startsAt: a.dueAt && a.dueAt > new Date() ? a.dueAt.toISOString() : null } : null };
+    const truth = (await this.db.sourceOfTruth.findUnique({ where: { assessmentId_version: { assessmentId: id, version: e.truthVersion } } }))?.data as unknown as Truth | undefined;
+    const crit = (cid: string) => truth?.criteria.find((c) => c.id === cid);
     return {
       id, title: a.title, published: true, course: `${a.course.code} ${a.course.name}`,
       result: e.state !== 'done' ? { updating: true } : {
         updating: false, final: e.final, total: e.total, max: e.scores.reduce((n, s) => n + s.max, 0), latePenaltyPct: e.latePenaltyPct, penaltyPct: e.penaltyPct, summary: e.summary,
-        scores: e.scores.map((s) => ({ id: s.id, name: s.name, max: s.max, score: s.adjusted ?? s.score, reasoning: s.reasoning, evidence: s.evidence, adjustReason: s.adjusted != null ? s.adjustReason : null })),
+        scores: e.scores.map((s) => ({ id: s.id, name: s.name, max: s.max, score: s.adjusted ?? s.score, reasoning: s.reasoning, evidence: s.evidence, adjustReason: s.adjusted != null ? s.adjustReason : null,
+          weightPct: crit(s.criterionId)?.weightPct ?? null, outcome: crit(s.criterionId)?.outcome ? { code: crit(s.criterionId)!.outcome!.code, statement: crit(s.criterionId)!.outcome!.statement } : null })),
+        attainment: truth ? attainment(truth, e.scores.map((s) => ({ criterionId: s.criterionId, score: s.adjusted ?? s.score, max: s.max }))) : null,
       },
       grievances: (await grievanceHistory(this.db, e.submissionId, e.scores)).map((g) => ({ id: g.id, scoreId: g.scoreId, text: g.text, state: g.state, ruling: g.ruling, mine: g.raisedBy === u.id })),
     };
