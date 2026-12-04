@@ -38,11 +38,11 @@ export const assessmentBasicsSchema = z.object({
 }).partial().refine((v) => !v.teamMin || !v.teamMax || v.teamMin <= v.teamMax, { message: 'Smallest team size must not exceed the largest.', path: ['teamMin'] });
 export type AssessmentBasics = z.infer<typeof assessmentBasicsSchema>;
 
-export const levelSchema = z.object({ label: z.string().trim().min(1).max(40), points: z.number().min(0).max(10), descriptor: z.string().trim().max(240).default('') });
+export const levelSchema = z.object({ label: z.string().trim().min(1).max(40), points: z.number().min(0).max(100), descriptor: z.string().trim().max(240).default('') });
 export const rubricCriterionSchema = z.object({
   name: z.string().trim().min(1, 'Name every criterion.').max(80),
   description: z.string().trim().max(240).default(''),
-  marks: z.number().min(0.5).max(10),
+  marks: z.number().min(0.5).max(100),
   courseOutcomeId: z.string().uuid().nullable(),
   levels: z.array(levelSchema).max(6).nullable().default(null),
 });

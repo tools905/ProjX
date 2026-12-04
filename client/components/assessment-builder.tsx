@@ -304,7 +304,7 @@ function Rubric({ a, live, onSaved, register }: { a: A; live: boolean; onSaved: 
             <div key={i} data-testid="criterion" style={{ borderTop: i ? '1px solid var(--line)' : 0, paddingTop: i ? 12 : 0 }}>
               <div className="grid" style={{ gridTemplateColumns: 'minmax(0,3fr) minmax(0,1fr) minmax(0,1.3fr) 44px', gap: 8, alignItems: 'end' }}>
                 <Field label="Criterion" id={`rn${i}`}><input id={`rn${i}`} className="in" value={r.name} onChange={(e) => set(i, { name: e.target.value })} /></Field>
-                <Field label="Marks" id={`rm${i}`}><input id={`rm${i}`} aria-label={`Marks for ${r.name || `criterion ${i + 1}`}`} className="in mono" type="number" step={0.5} min={0.5} max={10} value={r.marks} onChange={(e) => set(i, { marks: Number(e.target.value) })} /></Field>
+                <Field label="Marks" id={`rm${i}`}><input id={`rm${i}`} aria-label={`Marks for ${r.name || `criterion ${i + 1}`}`} className="in mono" type="number" step={0.5} min={0.5} max={100} value={r.marks} onChange={(e) => set(i, { marks: Number(e.target.value) })} /></Field>
                 <Field label="Course outcome" id={`rc${i}`}><select id={`rc${i}`} aria-label={`Course outcome for ${r.name || `criterion ${i + 1}`}`} className="in" value={r.courseOutcomeId ?? ''} onChange={(e) => set(i, { courseOutcomeId: e.target.value || null })}>
                   <option value="">Choose</option>{a.cos.map((o) => <option key={o.id} value={o.id}>{o.code}{o.status !== 'approved' ? ' (not approved)' : ''}</option>)}
                 </select></Field>
