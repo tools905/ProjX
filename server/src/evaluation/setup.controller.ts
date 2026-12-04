@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpStatus, Inject, Logger, Param, ParseUUIDPipe, Post, Put, UploadedFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { AnyFilesInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import type { Prisma } from '@prisma/client';
-import { autoOutcomes, DEFAULT_DELIVERABLES, FILE_TYPES, judgingPutSchema, type FileType } from '@projx/shared';
+import { autoOutcomes, DEFAULT_DELIVERABLES, judgingPutSchema } from '@projx/shared';
 import { createHash } from 'node:crypto';
 import { AiService, type Schema } from '../ai/ai.service';
 import { fileText } from '../ai/extract';
@@ -210,15 +210,9 @@ export class SetupController {
     if (p.understanding && Object.keys(p.understanding).length) set('understanding', { ...fit(p.understanding, (k) => (k === 'summary' || k === 'notes' ? 3000 : 1500)), ...keepGuidelines((await this.db.assessment.findUniqueOrThrow({ where: { id }, select: { understanding: true } })).understanding) }, 'Project understanding');
     p.criteria?.forEach((c) => { c.guide = fit(c.guide ?? {}, () => 1500); });
     await this.db.assessment.update({ where: { id }, data });
-    if (p.deliverables?.length) {
-      const types = (x?: string[]) => { const t = (x ?? []).map((s) => s.toLowerCase().replace(/^\./, '')).map((s) => (s === 'doc' ? 'docx' : s === 'ppt' ? 'pptx' : s)).filter((s): s is FileType => s in FILE_TYPES); return t.length ? t : ['pdf', 'docx', 'zip'] as FileType[]; };
-      await this.db.$transaction([
-        this.db.deliverableItem.deleteMany({ where: { assessmentId: id } }),
-        this.db.deliverableItem.createMany({ data: p.deliverables.slice(0, 12).map((d, i) => ({ assessmentId: id, position: i, kind: d.kind, label: d.label.slice(0, 80), help: '', required: d.required,
-          config: d.kind === 'file' ? { types: types(d.types), maxMb: 50, maxFiles: 5 } : d.kind === 'text' ? { long: true, maxWords: null } : {} })) }),
-      ]);
-      filled.push('What students submit');
-    } else if (!(await this.db.deliverableItem.count({ where: { assessmentId: id } }))) {
+    // What to submit stays one upload (a document or a ZIP holds everything; 4 Dec 2026). A document's
+    // "submission format" (name, roll number, description…) is read by the AI from the upload, not asked as separate boxes.
+    if (!(await this.db.deliverableItem.count({ where: { assessmentId: id } }))) {
       await this.db.deliverableItem.createMany({ data: DEFAULT_DELIVERABLES.map((d, i) => ({ assessmentId: id, position: i, kind: d.kind, label: d.label, help: d.help, required: d.required, config: d.config })) });
     }
     if (p.criteria?.length) {

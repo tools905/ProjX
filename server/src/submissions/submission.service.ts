@@ -83,12 +83,14 @@ export class SubmissionService implements OnModuleInit {
   checklist(a: StudentAssessment, s: FullSubmission, members: { id: string; name: string }[]) {
     const out: { ok: boolean; text: string }[] = [];
     const answers = s.answers as Record<string, unknown>;
+    // One upload is enough (4 Dec 2026): once a file is uploaded, required written answers and links are optional.
+    const uploaded = s.files.some((f) => !!f.sha256);
     for (const item of a.deliverables) {
       const files = s.files.filter((f) => f.itemId === item.id);
       const v = answers[item.id];
       const has = item.kind === 'file' ? files.length > 0 : item.kind === 'repo' ? !!(v as RepoAnswer | undefined)?.commit : typeof v === 'string' && v.trim().length > 0;
       if (item.kind === 'file' && files.some((f) => !f.sha256)) out.push({ ok: false, text: `Wait for “${item.label}” to finish uploading.` });
-      if (item.required) out.push({ ok: has, text: has ? `${item.label} added` : `Add ${item.label.toLowerCase()}` });
+      if (item.required && (item.kind === 'file' || !uploaded || has)) out.push({ ok: has, text: has ? `${item.label} added` : `Add ${item.label.toLowerCase()}` });
       if (item.kind === 'text' && typeof v === 'string') {
         const max = (item.config as { maxWords: number | null }).maxWords;
         const words = v.trim().split(/\s+/).filter(Boolean).length;

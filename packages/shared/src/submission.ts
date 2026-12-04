@@ -32,7 +32,7 @@ export type DeliverableInput = z.infer<typeof deliverableSchema>;
 export const deliverablesPutSchema = z.object({ items: z.array(deliverableSchema).min(1, 'Add at least one thing to submit.').max(12), reason: z.string().trim().max(500).optional() });
 
 export const DEFAULT_DELIVERABLES: DeliverableInput[] = [
-  { kind: 'file', label: 'Project files', help: 'Your report and any supporting files.', required: true, config: { types: ['pdf', 'docx', 'zip'], maxMb: 50, maxFiles: 5 } },
+  { kind: 'file', label: 'Project files', help: 'One document (PDF, Word, PowerPoint) or a ZIP with everything: report, deck, screenshots, code.', required: true, config: { types: ['pdf', 'docx', 'pptx', 'xlsx', 'zip'], maxMb: 50, maxFiles: 5 } },
   { kind: 'repo', label: 'Code repository', help: 'A public GitHub repository, if you wrote code.', required: false, config: {} },
 ];
 
