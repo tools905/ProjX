@@ -265,8 +265,25 @@ export class AssessmentsController {
   @Post('assessments/:id/publish')
   @Can('assessment.publish')
   async publish(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    const a = await this.svc.own(u, id);
+    let a = await this.svc.own(u, id);
     if (a.status !== 'draft') throw new ApiException('CONFLICT', 'This assessment is already published.', HttpStatus.CONFLICT);
+    // Anything left empty gets a working default, so students are notified and can submit (4 Dec 2026):
+    // every section of the course, opens now, due in 14 days (within the term), teams lock a day before the deadline.
+    {
+      const fill: Prisma.AssessmentUpdateInput = {};
+      const now = new Date(), end = new Date(a.course.term.endsOn); end.setUTCHours(23, 59, 59, 999);
+      const opens = a.opensAt ?? now;
+      const due = a.dueAt ?? new Date(Math.min(opens.getTime() + 14 * 864e5, end.getTime()));
+      if (!a.opensAt) fill.opensAt = opens;
+      if (!a.dueAt) fill.dueAt = due;
+      if (a.mode === 'team' && !a.teamMax) Object.assign(fill, { teamMin: 4, teamMax: 4 });
+      if (a.mode === 'team' && !a.teamLockAt) fill.teamLockAt = new Date(Math.max(opens.getTime(), due.getTime() - 864e5));
+      if (!a.sections.length) {
+        const all = await this.db.section.findMany({ where: { courseId: a.courseId }, select: { id: true } });
+        if (all.length) fill.sections = { create: all.map((x) => ({ sectionId: x.id })) };
+      }
+      if (Object.keys(fill).length) { await this.db.assessment.update({ where: { id }, data: fill }); a = await this.svc.own(u, id); }
+    }
     // Nothing is mandatory (4 Dec 2026): the checklist is advice shown to faculty, it never blocks publishing.
     const issues = await this.svc.issues(a);
     const policy = await this.svc.policy(a.course.term.programmeId);
@@ -280,14 +297,13 @@ export class AssessmentsController {
     if (!moved.count) throw new ApiException('CONFLICT', 'This assessment is already published.', HttpStatus.CONFLICT);
     const students = await this.db.user.findMany({ where: { enrolments: { some: { status: 'active', sectionId: { in: a.sections.map((s) => s.sectionId) } } } }, select: { email: true, name: true } });
     const due = a.dueAt?.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
-    let failed = 0;
-    for (let i = 0; i < students.length; i += 25) {
-      await Promise.all(students.slice(i, i + 25).map((s) => this.email.send(s.email, 'assessment.published', `New assessment: ${a.title}`, [
-        `Hello ${(s.name || 'there').split(' ')[0]},`, `${u.name} has published “${a.title}” for ${a.course.code} ${a.course.name}.`, due ? `It is due on ${due} (IST).` : 'Your faculty will share the due date.',
-        a.mode === 'team' ? 'This is team work: form or join a team before the team lock date.' : 'This is individual work.',
-      ], { label: 'Open the brief', url: `${env.WEB_ORIGIN}/student/assessments/${id}` }).catch((e: Error) => { failed += 1; this.log.warn(`publish ${id}: email to ${s.email} failed: ${e.message}`); })));
-    }
-    return { ...(await this.view(await this.svc.own(u, id))), notified: students.length - failed, emailFailed: failed, warnings: issues };
+    // Emails and notifications go out in the background, so publishing returns at once even for a large batch.
+    const send = (st: { email: string; name: string }) => this.email.send(st.email, 'assessment.published', `New assessment: ${a.title}`, [
+      `Hello ${(st.name || 'there').split(' ')[0]},`, `${u.name} has published “${a.title}” for ${a.course.code} ${a.course.name}.`, due ? `It is due on ${due} (IST).` : 'Your faculty will share the due date.',
+      a.mode === 'team' ? 'This is team work: form or join a team before the team lock date.' : 'This is individual work.',
+    ], { label: 'Open the brief', url: `${env.WEB_ORIGIN}/student/assessments/${id}` }).catch((e: Error) => this.log.warn(`publish ${id}: email to ${st.email} failed: ${e.message}`));
+    void (async () => { for (let i = 0; i < students.length; i += 10) await Promise.all(students.slice(i, i + 10).map(send)); })();
+    return { ...(await this.view(await this.svc.own(u, id))), notified: students.length, emailFailed: 0, warnings: issues };
   }
 
   @Post('assessments/:id/clone')

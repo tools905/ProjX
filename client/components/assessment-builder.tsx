@@ -417,15 +417,16 @@ function PublishStep({ a, live, onPublished }: { a: A; live: boolean; onPublishe
       else toast(errText(e));
     } finally { setBusy(false); }
   }
-  const chosen = a.sections.filter((s) => s.chosen);
+  // No section picked: publishing sends it to every section of the course.
+  const chosen = a.sections.some((s) => s.chosen) ? a.sections.filter((s) => s.chosen) : a.sections;
   const students = chosen.reduce((n, s) => n + s.students, 0);
   const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Not set');
   return (
     <>
       <div className="facts" data-testid="publish-summary" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))' }}>
-        <div><span>Who gets it</span><b>{chosen.length ? `${students} students · ${chosen.map((s) => s.name).join(', ')}` : 'No section chosen'}</b></div>
-        <div><span>Opens</span><b>{when(a.opensAt)}</b></div>
-        <div><span>Due</span><b>{when(a.dueAt)}</b></div>
+        <div><span>Who gets it</span><b>{chosen.length ? `${students} students · ${chosen.map((s) => s.name).join(', ')}` : 'No sections in this course'}</b></div>
+        <div><span>Opens</span><b>{a.opensAt ? when(a.opensAt) : 'Now, when you publish'}</b></div>
+        <div><span>Due</span><b>{a.dueAt ? when(a.dueAt) : 'In 14 days (default)'}</b></div>
         <div><span>Work</span><b>{a.mode === 'team' ? `Teams of ${a.teamMax}` : 'Individual'}</b></div>
         <div><span>What they submit</span><b>{a.deliverables.map((d) => d.label).join(', ')}</b></div>
         <div><span>Marked on</span><b>{a.criteria.length} criteria, out of {a.totalMarks}</b></div>
