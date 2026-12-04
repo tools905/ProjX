@@ -97,7 +97,7 @@ export class ResultsController {
     const people = new Map((await this.db.user.findMany({ where: { id: { in: grievances.map((g) => g.raisedBy) } } })).map((x) => [x.id, x.name]));
     return {
       id: a.id, title: a.title, mode: a.mode, course: `${a.course.code} ${a.course.name}`, publishedAt: iso(a.resultsPublishedAt), truthVersion: t?.version ?? null,
-      ai: this.ai.offline ? 'offline' : 'gemini', threshold: a.similarityThreshold, penalty: a.similarityPenaltyPct,
+      ai: this.ai.offline ? 'offline' : this.ai.provider, threshold: a.similarityThreshold, penalty: a.similarityPenaltyPct,
       // Live queue: projects evaluating now (capped), waiting in line, and when the automatic start happens.
       queue: await (async () => {
         const [runningAll, queuedAll] = await Promise.all([

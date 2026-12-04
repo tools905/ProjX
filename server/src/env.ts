@@ -27,6 +27,13 @@ const schema = z.object({
   GITHUB_TOKEN: z.string().optional(),
   /** Gemini. Free key = seeded demo data only (CLAUDE.md #6). Without it the AI runs in offline mode (deterministic stand-in). */
   GEMINI_API_KEY: z.string().optional(),
+  /** Which AI to call: 'groq' or 'gemini'. Unset: Groq when GROQ_API_KEY is set, else Gemini. */
+  AI_PROVIDER: z.enum(['groq', 'gemini']).optional(),
+  /** Groq (OpenAI-compatible API). Two different model families, so the cross-check is real. */
+  GROQ_API_KEY: z.string().optional(),
+  GROQ_MODEL_A: z.string().default('llama-3.3-70b-versatile'),
+  GROQ_MODEL_B: z.string().default('openai/gpt-oss-120b'),
+  GROQ_MODEL_FALLBACK: z.string().default('llama-3.1-8b-instant'),
   /** Real email (pilot: Google Workspace SMTP, smtp.gmail.com:465 + an app password). Unset = dev mailbox only. */
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().default(465),

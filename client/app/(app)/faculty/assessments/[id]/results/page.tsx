@@ -11,7 +11,7 @@ interface Person { id: string; name: string; roll: string | null }
 interface Row { evaluationId: string; rank: number; name: string; members: string[]; people?: Person[]; roll: string | null; final: number; total: number; similarityPct: number | null; penaltyPct: number; latePenaltyPct: number; needsReview: boolean; grievances: number; reevaluating: boolean; scores: { name: string; score: number; max: number; red: boolean; adjusted: boolean }[] }
 interface Gr { id: string; evaluationId: string; who: string; project: string; criterion: string; text: string; state: 'open' | 'upheld' | 'rejected'; ruling: string | null; createdAt: string }
 interface Results {
-  id: string; title: string; mode: string; course: string; publishedAt: string | null; truthVersion: number | null; ai: 'offline' | 'gemini'; threshold: number; penalty: number;
+  id: string; title: string; mode: string; course: string; publishedAt: string | null; truthVersion: number | null; ai: 'offline' | 'gemini' | 'groq'; threshold: number; penalty: number;
   progress: { submitted: number; queued: number; done: number; failed: number; stale: number; replaced?: number; redo?: number };
   queue: { running: number; queued: number; runningAll: number; queuedAll: number; cap: number; autoStartAt: string | null };
   criteria: { name: string; max: number }[]; rows: Row[]; failed: { evaluationId: string; name: string; error: string }[]; grievances: Gr[];

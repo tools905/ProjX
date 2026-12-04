@@ -26,8 +26,32 @@ export class AiService {
   lastError = new Map<string, string>();
   constructor(@Inject(DB) private db: Db) {}
 
-  get offline() { return !env.GEMINI_API_KEY; }
-  model(slot: ModelSlot) { return slot === 'a' ? env.GEMINI_MODEL_A : env.GEMINI_MODEL_B; }
+  get provider(): 'groq' | 'gemini' { return env.AI_PROVIDER ?? (env.GROQ_API_KEY ? 'groq' : 'gemini'); }
+  get offline() { return this.provider === 'groq' ? !env.GROQ_API_KEY : !env.GEMINI_API_KEY; }
+  model(slot: ModelSlot) {
+    if (this.provider === 'groq') return slot === 'a' ? env.GROQ_MODEL_A : env.GROQ_MODEL_B;
+    return slot === 'a' ? env.GEMINI_MODEL_A : env.GEMINI_MODEL_B;
+  }
+  private get fallbackModel() { return this.provider === 'groq' ? env.GROQ_MODEL_FALLBACK : env.GEMINI_MODEL_FALLBACK; }
+
+  /** One Groq call (OpenAI-compatible chat completions, JSON mode). The schema goes in the prompt. */
+  private async groq<T>(model: string, system: string, user: string, schema: Schema, quick: boolean) {
+    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST', signal: AbortSignal.timeout(quick ? 12_000 : 60_000),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.GROQ_API_KEY}` },
+      body: JSON.stringify({
+        model, temperature: 0, response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: `${system}\n\nReply with one JSON object only, matching this JSON schema (use null for anything unknown):\n${JSON.stringify(schema)}` },
+          { role: 'user', content: user },
+        ],
+      }),
+    });
+    const body = await r.json().catch(() => ({})) as { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number }; error?: { message?: string } };
+    if (!r.ok) throw Object.assign(new Error(body.error?.message ?? `Groq ${r.status}`), { status: r.status });
+    const text = body.choices?.[0]?.message?.content ?? '';
+    return { data: JSON.parse(text) as T, usage: { promptTokenCount: body.usage?.prompt_tokens, candidatesTokenCount: body.usage?.completion_tokens } };
+  }
 
   private async slot<T>(model: string, fn: () => Promise<T>): Promise<T> {
     const lane = this.lanes.get(model) ?? this.lanes.set(model, new Lane()).get(model)!;
@@ -47,13 +71,14 @@ export class AiService {
    * things a page waits on (suggestions).
    */
   async json<T>(purpose: string, slot: ModelSlot, system: string, user: string, schema: Schema, quick = false): Promise<T> {
-    if (this.offline) throw new Error('AI is offline (no GEMINI_API_KEY)');
+    if (this.offline) throw new Error(`AI is offline (no ${this.provider === 'groq' ? 'GROQ' : 'GEMINI'}_API_KEY)`);
     let model = this.model(slot);
     let unavailableCount = 0;
     for (let attempt = 1; ; attempt++) {
       const t0 = Date.now();
       try {
         const out = await this.slot(model, async () => {
+          if (this.provider === 'groq') return this.groq<T>(model, system, user, schema, quick);
           const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
             method: 'POST', signal: AbortSignal.timeout(quick ? 12_000 : 60_000),
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY! },
@@ -79,7 +104,7 @@ export class AiService {
         const location = /location is not supported/i.test(err.message);
         const quota = err.status === 429;
         const unavailable = !location && (err.status === 404 || (err.status ?? 0) >= 500 || err.name === 'TimeoutError' || /timeout|aborted/i.test(err.message));
-        if (unavailable && ++unavailableCount >= 2 && model !== env.GEMINI_MODEL_FALLBACK) { this.log.warn(`${model} unavailable, falling back to ${env.GEMINI_MODEL_FALLBACK}`); model = env.GEMINI_MODEL_FALLBACK; continue; }
+        if (unavailable && ++unavailableCount >= 2 && model !== this.fallbackModel) { this.log.warn(`${model} unavailable, falling back to ${this.fallbackModel}`); model = this.fallbackModel; continue; }
         const retry = attempt < (location ? 10 : 6) && (location || quota || unavailable || !err.status || err.name === 'SyntaxError');
         if (!retry) throw err;
         // Flaky errors: try again almost at once. Quota (429): wait for the per-minute window to move on.
