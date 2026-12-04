@@ -133,7 +133,7 @@ function Page({ id }: { id: string }) {
       )}
 
       {r.failed.length > 0 && <div className="banner warn"><span>{r.failed.length} project{r.failed.length > 1 ? 's' : ''} could not be evaluated ({r.failed.map((f) => f.name).join(', ')}). Run the evaluation again to retry.</span></div>}
-      {!r.rows.length && !running && <div className="card"><b>No results yet</b><p className="sub">{p.submitted ? 'Run the AI evaluation. Each project is marked on its own against what you wrote under “How you’ll judge it”.' : 'Nothing has been submitted yet.'}</p></div>}
+      {!r.rows.length && !running && <div className="card"><b>No results yet</b><p className="sub">{p.submitted ? 'Run the AI evaluation. Each project is marked on its own against your rubric, its course outcomes, and the project guidelines and syllabus.' : 'Nothing has been submitted yet.'}</p></div>}
       {r.rows.length > 0 && (
         <>
           <div className="rtool">

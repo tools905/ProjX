@@ -6,7 +6,7 @@ import type { VivaConfig } from '@projx/shared';
 import { api, ApiFailure } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
 import { DeliverablesEditor, type Item as Deliverable } from './deliverables-editor';
-import { Suggest, useSuggestions } from './judge-step';
+import { Suggest, useSuggestions } from './suggest';
 import { ErrorCard, Field, Loading, Modal, errText, useToast } from './ui';
 
 interface Level { label: string; points: number; descriptor: string }
@@ -53,13 +53,14 @@ export function AssessmentBuilder({ id }: { id: string }) {
   }, []);
   useEffect(() => { window.scrollTo({ top: 0 }); if (step === STEPS.length) reload(); }, [step, reload]); // each step opens at the top; fresh publish checklist
   const [filling, setFilling] = useState(false);
-  async function fillFrom(f: File) {
+  /** One or more documents (e.g. the guidelines PDF and the rubric spreadsheet) fill the draft together. */
+  async function fillFrom(list: File[]) {
     setFilling(true);
     try {
-      const fd = new FormData(); fd.append('file', f);
+      const fd = new FormData(); list.forEach((f) => fd.append('files', f));
       const r = await api<{ filled: string[]; check: string[]; via: string }>(`/v1/assessments/${id}/prefill`, { method: 'POST', body: fd });
       await reload();
-      toast(r.via === 'text' ? 'We couldn’t find our template’s labels, so the text went into the brief. Please fill the rest.' : `Filled ${r.filled.length} sections from ${f.name}.${r.check.length ? ` Please check: ${r.check.join(', ')}.` : ''}`);
+      toast(r.via === 'text' ? `Read ${list.map((f) => f.name).join(', ')}: ${r.filled.filter((x) => x !== 'Brief').join(', ') || 'the text'} filled in. Please fill the rest.` : `Filled ${r.filled.length} sections from ${list.map((f) => f.name).join(', ')}.${r.check.length ? ` Please check: ${r.check.join(', ')}.` : ''}`);
     } catch (e) { toast(errText(e)); } finally { setFilling(false); }
   }
   if (loading && !data) return <Loading />;
@@ -98,8 +99,8 @@ export function AssessmentBuilder({ id }: { id: string }) {
     <main className="wrap">
       <div className="head">
         <div><h1>{live ? a.title : a.title || 'Create an assessment'}</h1><p className="sub">{a.course.code} {a.course.name} · {a.sections.filter((s) => s.chosen).reduce((n, s) => n + s.students, 0)} students{live ? ' · Published' : ''}</p></div>
-        {!live && <label className="btn" htmlFor="fill-doc" title="Our Word template fills every field; any other brief is read by the AI">{filling ? 'Reading…' : 'Fill from a document'}
-          <input id="fill-doc" type="file" className="sr" accept=".docx,.pdf" disabled={filling} onChange={(e) => { const f = e.target.files?.[0]; if (f) fillFrom(f); e.target.value = ''; }} /></label>}
+        {!live && <label className="btn" htmlFor="fill-doc" title="Pick the project guidelines and the rubric sheet together: the rubric is read from the sheet, the guidelines become what the AI marks against">{filling ? 'Reading…' : 'Fill from documents'}
+          <input id="fill-doc" type="file" className="sr" multiple accept=".docx,.pdf,.xlsx" disabled={filling} onChange={(e) => { const l = [...(e.target.files ?? [])]; if (l.length) fillFrom(l); e.target.value = ''; }} /></label>}
         <span className="sub" role="status" data-testid="save-state">{saving === 'saving' ? 'Saving…' : saving === 'saved' ? 'Draft saved' : saving === 'error' ? 'Not saved' : `Step ${step} of ${STEPS.length}`}</span>
       </div>
       <div className="wsteps" style={{ gridTemplateColumns: `repeat(${STEPS.length},minmax(0,1fr))`, maxWidth: 760, margin: '0 auto', width: '100%' }}>
@@ -253,71 +254,101 @@ function Doc({ a, live, reload, kind, label, hint }: { a: A; live: boolean; relo
 }
 
 // ---------------- Step 2 ----------------
+const r2 = (n: number) => Math.round(n * 100) / 100;
+/**
+ * Weightage-based rubric (4 Dec 2026): total marks, then each criterion's weightage (%) and the course outcome it
+ * assesses. Weightages add up to 100; marks per criterion follow. The PO weightages each criterion carries are shown.
+ */
 function Rubric({ a, live, onSaved, register }: { a: A; live: boolean; onSaved: (d: A) => void; register: (fn: () => Promise<unknown>) => void }) {
-  const [rows, setRows] = useState<Crit[]>(a.criteria.map(({ name, description, marks, courseOutcomeId, levels }) => ({ name, description, marks, courseOutcomeId, levels })));
+  const fromA = () => a.criteria.map(({ name, description, marks, weightPct, courseOutcomeId, levels }) => ({ name, description, marks, weightPct, courseOutcomeId, levels }));
+  const [rows, setRows] = useState<Crit[]>(fromA);
+  const [totalMarks, setTotalMarks] = useState<number>(a.totalMarks || 100);
   const [dirty, setDirty] = useState(false);
   const [err, setErr] = useState('');
   const [ask, setAsk] = useState(false);
   const [openLevels, setOpenLevels] = useState<number | null>(null);
-  useEffect(() => { if (!dirty) setRows(a.criteria.map(({ name, description, marks, courseOutcomeId, levels }) => ({ name, description, marks, courseOutcomeId, levels }))); }, [a, dirty]);
-  const total = useMemo(() => rows.reduce((s, r) => s + (Number(r.marks) || 0), 0), [rows]);
+  useEffect(() => { if (!dirty) { setRows(fromA()); setTotalMarks(a.totalMarks || 100); } }, [a, dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  const weightSum = useMemo(() => r2(rows.reduce((s, r) => s + (Number(r.weightPct) || 0), 0)), [rows]);
+  const ok = Math.abs(weightSum - 100) < 0.05 && totalMarks >= 1 && totalMarks <= 100 && rows.every((r) => r.name.trim() && r.weightPct > 0);
   // Drafts: unsaved rubric changes are saved when leaving the step (no lost work). Published rubrics still need a reason.
   useEffect(() => {
-    register(async () => { if (dirty && !live && rows.every((r) => r.name.trim())) await save(); });
+    register(async () => { if (dirty && !live && ok) await save(); });
     return () => register(async () => {});
   });
   const co = (id: string | null) => a.cos.find((c) => c.id === id);
   const set = (i: number, p: Partial<Crit>) => { setRows(rows.map((r, j) => (j === i ? { ...r, ...p } : r))); setDirty(true); };
-  const useTemplate = (tid: string) => {
-    const t = a.templates.find((x) => x.id === tid); if (!t) return;
-    setRows(t.criteria.map((c, i) => ({ name: c.name, description: c.description, marks: c.marks, courseOutcomeId: a.cos[Math.min(i, a.cos.length - 1)]?.id ?? null, levels: null })));
+  /** Templates and documents give marks; they become weightages of their own total. */
+  const fromMarks = (list: { name: string; description: string; marks: number }[], cos: (i: number) => string | null) => {
+    const sum = list.reduce((n, c) => n + c.marks, 0) || 1;
+    setTotalMarks(r2(sum) <= 100 ? r2(sum) : 100);
+    setRows(list.map((c, i) => ({ name: c.name, description: c.description, marks: c.marks, weightPct: r2((c.marks / sum) * 100), courseOutcomeId: cos(i), levels: null })));
     setDirty(true);
   };
+  const useTemplate = (tid: string) => {
+    const t = a.templates.find((x) => x.id === tid); if (!t) return;
+    fromMarks(t.criteria, (i) => a.cos[Math.min(i, a.cos.length - 1)]?.id ?? null);
+  };
+  const spread = () => { const w = r2(100 / rows.length); setRows(rows.map((r, i) => ({ ...r, weightPct: i === rows.length - 1 ? r2(100 - w * (rows.length - 1)) : w }))); setDirty(true); };
   async function save(reason?: string) {
     setErr('');
-    try { onSaved(await api<A>(`/v1/assessments/${a.id}/rubric`, json('PUT', { criteria: rows, reason }))); setDirty(false); setAsk(false); }
-    catch (e) { setErr(errText(e)); }
+    try {
+      onSaved(await api<A>(`/v1/assessments/${a.id}/rubric`, json('PUT', { totalMarks, reason,
+        criteria: rows.map(({ name, description, weightPct, courseOutcomeId, levels }) => ({ name, description, weightPct: Number(weightPct), courseOutcomeId, levels })) })));
+      setDirty(false); setAsk(false);
+    } catch (e) { setErr(errText(e)); }
   }
+  // Programme outcomes reached through the rubric: criterion weightage × the CO's share for each PO.
+  const poShare = new Map<string, number>();
+  for (const r of rows) for (const p of co(r.courseOutcomeId)?.pos ?? []) poShare.set(p.code, (poShare.get(p.code) ?? 0) + (r.weightPct * p.weightPct) / 100);
   return (
     <>
       {live && <div className="banner warn"><span>Students can already see this rubric. Changes need a reason and are recorded{a.revisions ? ` (${a.revisions} change${a.revisions > 1 ? 's' : ''} so far)` : ''}.</span></div>}
-      {!a.cos.length && <div className="banner warn" role="alert"><span>This course has no course outcomes yet. <a className="lnk" href={`/faculty/settings?tab=outcomes&course=${a.course.id}`}>Set them up in Settings</a>.</span></div>}
+      {!a.cos.length && <div className="banner warn" role="alert"><span>This course has no course outcomes yet. Rubric criteria are tied to course outcomes: <a className="lnk" href={`/faculty/settings?tab=outcomes&course=${a.course.id}`}>set them up with their PO weightages in Settings</a>.</span></div>}
       <div className="grid g2" style={{ alignItems: 'end' }}>
-        <label className="bdd"><span>Start from a rubric template</span>
+        <Field label="Total marks" id="tot"><input id="tot" className="in mono" type="number" min={1} max={100} step={1} value={totalMarks}
+          onChange={(e) => { setTotalMarks(Number(e.target.value)); setDirty(true); }} /></Field>
+        {a.templates.length > 0 ? <label className="bdd"><span>Start from a rubric template</span>
           <select aria-label="Start from a rubric template" defaultValue="" onChange={(e) => useTemplate(e.target.value)}>
             <option value="">Choose a template</option>{a.templates.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.criteria.length} criteria)</option>)}
           </select>
-        </label>
-        <p className="sub" style={{ margin: 0 }}>Templates come from the programme admin. You can change marks here.</p>
+        </label> : <span />}
       </div>
+      <p className="sub" style={{ margin: 0 }}>Give each criterion a weightage. Weightages add up to 100%; marks follow from the total. Tie each criterion to the course outcome it assesses.</p>
       {err && <div className="banner warn" role="alert"><span>{err}</span></div>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {rows.map((r, i) => {
           const c = co(r.courseOutcomeId);
           return (
             <div key={i} data-testid="criterion" style={{ borderTop: i ? '1px solid var(--line)' : 0, paddingTop: i ? 12 : 0 }}>
-              <div className="grid" style={{ gridTemplateColumns: 'minmax(0,3fr) minmax(0,1fr) minmax(0,1.3fr) 44px', gap: 8, alignItems: 'end' }}>
+              <div className="grid" style={{ gridTemplateColumns: 'minmax(0,3fr) minmax(0,1.1fr) minmax(0,1.3fr) 44px', gap: 8, alignItems: 'end' }}>
                 <Field label="Criterion" id={`rn${i}`}><input id={`rn${i}`} className="in" value={r.name} onChange={(e) => set(i, { name: e.target.value })} /></Field>
-                <Field label="Marks" id={`rm${i}`}><input id={`rm${i}`} aria-label={`Marks for ${r.name || `criterion ${i + 1}`}`} className="in mono" type="number" step={0.5} min={0.5} max={100} value={r.marks} onChange={(e) => set(i, { marks: Number(e.target.value) })} /></Field>
+                <Field label="Weightage" id={`rw${i}`}><div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <input id={`rw${i}`} aria-label={`Weightage for ${r.name || `criterion ${i + 1}`}`} className="in mono" type="number" step={0.5} min={0.5} max={100} value={r.weightPct}
+                    onChange={(e) => set(i, { weightPct: Number(e.target.value) })} /><span className="ms">%</span></div></Field>
                 <Field label="Course outcome" id={`rc${i}`}><select id={`rc${i}`} aria-label={`Course outcome for ${r.name || `criterion ${i + 1}`}`} className="in" value={r.courseOutcomeId ?? ''} onChange={(e) => set(i, { courseOutcomeId: e.target.value || null })}>
                   <option value="">Choose</option>{a.cos.map((o) => <option key={o.id} value={o.id}>{o.code}{o.status !== 'approved' ? ' (not approved)' : ''}</option>)}
                 </select></Field>
                 <button className="ib" aria-label={`Remove criterion ${i + 1}`} disabled={rows.length === 1} onClick={() => { setRows(rows.filter((_, j) => j !== i)); setDirty(true); }}>×</button>
               </div>
               <div className="ch" style={{ marginTop: 6 }}>
-                <span className="ms">{c ? c.statement : 'Pick the course outcome this criterion assesses.'}</span>
+                <span className="ms"><b className="mono">{r2((totalMarks * (Number(r.weightPct) || 0)) / 100)} marks</b>
+                  {' · '}{c ? <>{c.statement}{c.pos.length ? <> · {c.pos.map((p) => `${p.code} ${p.weightPct}%`).join(', ')}</> : null}</> : 'Pick the course outcome this criterion assesses.'}</span>
                 <button type="button" className="lnk" style={{ background: 'none', border: 0, fontSize: 13 }} onClick={() => setOpenLevels(openLevels === i ? null : i)}>{r.levels?.length ? `${r.levels.length} levels` : 'Add levels (optional)'}</button>
               </div>
-              {openLevels === i && <Levels levels={r.levels ?? []} max={r.marks} onChange={(levels) => set(i, { levels: levels.length ? levels : null })} />}
+              {openLevels === i && <Levels levels={r.levels ?? []} max={r2((totalMarks * r.weightPct) / 100)} onChange={(levels) => set(i, { levels: levels.length ? levels : null })} />}
             </div>
           );
         })}
       </div>
       <div className="ch">
-        <button className="btn" onClick={() => { setRows([...rows, { name: '', description: '', marks: 1, courseOutcomeId: null, levels: null }]); setDirty(true); }}>+ Add criterion</button>
-        <span data-testid="rubric-total">Total <b className={`mono ${total >= 1 && total <= 100 ? 't-g' : 't-r'}`}>{total}</b> marks</span>
+        <span className="acts" style={{ margin: 0 }}>
+          <button className="btn" onClick={() => { setRows([...rows, { name: '', description: '', marks: 0, weightPct: 0, courseOutcomeId: null, levels: null }]); setDirty(true); }}>+ Add criterion</button>
+          {rows.length > 1 && <button className="btn" onClick={spread}>Split weightage equally</button>}
+        </span>
+        <span data-testid="rubric-total">Weightage <b className={`mono ${Math.abs(weightSum - 100) < 0.05 ? 't-g' : 't-r'}`}>{weightSum}%</b> of 100% · <b className="mono">{totalMarks}</b> marks</span>
       </div>
-      <div className="acts"><button className="btn p" disabled={!dirty || rows.some((r) => !r.name.trim())} onClick={() => (live ? setAsk(true) : save())}>{live ? 'Save rubric change' : 'Save rubric'}</button></div>
+      {poShare.size > 0 && <p className="ms" data-testid="po-share" style={{ margin: 0 }}>Programme outcomes covered: {[...poShare.entries()].sort(([x], [y]) => x.localeCompare(y, undefined, { numeric: true })).map(([k, v]) => `${k} ${r2(v)}%`).join(' · ')}</p>}
+      <div className="acts"><button className="btn p" disabled={!dirty || !ok} onClick={() => (live ? setAsk(true) : save())}>{live ? 'Save rubric change' : 'Save rubric'}</button></div>
       {ask && <ReasonModal onClose={() => setAsk(false)} onSubmit={save} />}
     </>
   );
@@ -379,11 +410,12 @@ function PublishStep({ a, live, onPublished }: { a: A; live: boolean; onPublishe
         <div><span>Who gets it</span><b>{chosen.length ? `${students} students · ${chosen.map((s) => s.name).join(', ')}` : 'No section chosen'}</b></div>
         <div><span>Opens</span><b>{when(a.opensAt)}</b></div>
         <div><span>Due</span><b>{when(a.dueAt)}</b></div>
-        <div><span>Work</span><b>{a.mode === 'team' ? `Teams of ${a.teamMin} to ${a.teamMax}` : 'Individual'}</b></div>
+        <div><span>Work</span><b>{a.mode === 'team' ? `Teams of ${a.teamMax}` : 'Individual'}</b></div>
         <div><span>What they submit</span><b>{a.deliverables.map((d) => d.label).join(', ')}</b></div>
-        <div><span>Marked on</span><b>{a.criteria.length} criteria, out of {a.criteria.reduce((n, c) => n + c.marks, 0)}</b></div>
+        <div><span>Marked on</span><b>{a.criteria.length} criteria, out of {a.totalMarks}</b></div>
+        <div><span>Judged against</span><b>{[a.understanding.guidelinesFile && 'Project guidelines', a.understanding.syllabusFile && 'Syllabus', 'Rubric'].filter(Boolean).join(', ')}</b></div>
       </div>
-      <p className="ms" style={{ margin: 0 }}>After the deadline, the AI marks each project on its own against what you wrote under “How you’ll judge it”. You review the ranking and publish results.</p>
+      <p className="ms" style={{ margin: 0 }}>After the deadline, the AI marks each project on its own against your rubric, its course outcomes, and the project guidelines and syllabus you uploaded. Each student gets a mark and a written reason for every criterion. You review the ranking and publish results.</p>
       {!live && (
         <div className="card" style={{ background: 'var(--s2)' }} data-testid="checklist">
           {issues.length ? (
@@ -416,7 +448,7 @@ function PublishStep({ a, live, onPublished }: { a: A; live: boolean; onPublishe
       {confirm && (
         <Modal title="Publish this assessment?" onClose={() => setConfirm(false)}>
           <p style={{ margin: 0 }}>{students} student{students === 1 ? '' : 's'} in {chosen.map((s) => s.name).join(', ')} will be emailed.</p>
-          <p style={{ marginBottom: 0 }}>“How you’ll judge it” will be <b>locked</b>, so every project is marked against the same standard. Rubric changes will need a reason.</p>
+          <p style={{ marginBottom: 0 }}>The rubric, the project guidelines and the syllabus will be <b>locked</b>, so every project is marked against the same standard. Rubric changes will need a reason.</p>
           <div className="acts" style={{ marginTop: 18 }}><button className="btn" onClick={() => setConfirm(false)}>Cancel</button><button className="btn p" disabled={busy} onClick={publish}>{busy ? 'Publishing…' : 'Publish'}</button></div>
         </Modal>
       )}

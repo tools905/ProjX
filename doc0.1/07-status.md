@@ -7,11 +7,11 @@ Everything below is in the `main` branch.
 | Foundation | Sign-in with email code, roles (admin, faculty, student), audit log of every change, dark mode |
 | Programme admin | Dashboard, term and courses, people, policies, rubric templates, student imports |
 | Batches | Faculty upload students from the Excel template; welcome emails |
-| Assessments | 4-step builder, create from document, AI suggestions, "How you'll judge it", publish summary |
+| Assessments | 3-step builder (Basics with project guidelines + syllabus upload, weightage rubric tied to COs, Publish), create from documents (guidelines PDF + rubric sheet), one fixed team size, publish summary |
 | Teams | Create, invite, accept/decline, leave, auto-lock, faculty place students, disputes |
 | Submission | Files (checked and fingerprinted), GitHub repo (commit pinned), answers, who built what, own-work ticks, receipts |
 | AI marking | Per project, per criterion, two models, hidden identities, checked quotes, copying check with penalty |
-| Results | Ranking, Why? panel, change a mark, publish |
+| Results | Ranking, Why? panel, change a mark, publish; students see each criterion's weightage, CO, mark and reason, plus CO/PO attainment |
 | Grades | Marks, reasons and quotes for students; grievances |
 | Learning loop | Upheld grievance → clarification → new version → re-marking → suggestions |
 | Reports | Faculty: batch ranking as Excel. Programme manager: Overview (faculty, batches, rankings, grievances, learning loop) with Excel downloads, every download audited |

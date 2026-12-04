@@ -69,17 +69,14 @@ test('create from our Word template: one click fills basics, rubric and how each
   const batch = a.sections.find((s: { name: string }) => s.name === BATCH);
   await call('r.menon', 'PATCH', `/v1/assessments/${assessmentId}`, { title: `RAG assistant ${RUN}`, mode: 'individual', opensAt: new Date(Date.now() - 36e5).toISOString(), dueAt: new Date(Date.now() + 48 * 36e5).toISOString(), sectionIds: [batch.id] });
   const cos = a.cos.filter((c: { status: string }) => c.status === 'approved');
-  await call('r.menon', 'PUT', `/v1/assessments/${assessmentId}/rubric`, { criteria: a.criteria.map((c: { name: string; description: string; marks: number }, i: number) => ({ name: c.name, description: c.description, marks: c.marks, courseOutcomeId: cos[i % cos.length].id, levels: null })) });
+  const totalMarks = a.criteria.reduce((n: number, c: { marks: number }) => n + c.marks, 0);
+  await call('r.menon', 'PUT', `/v1/assessments/${assessmentId}/rubric`, { totalMarks, criteria: a.criteria.map((c: { name: string; description: string; marks: number }, i: number) => ({ name: c.name, description: c.description, weightPct: (c.marks / totalMarks) * 100, courseOutcomeId: cos[i % cos.length].id, levels: null })) });
   await call('r.menon', 'PUT', `/v1/assessments/${assessmentId}/deliverables`, { items: [{ kind: 'text', label: 'Report', help: '', required: true, config: { long: true, maxWords: null } }] });
 
   await fac.reload();
-  await fac.getByRole('button', { name: '3. How you’ll judge it' }).click();
-  await expect(fac.getByLabel('In your words, what is this project about? *')).toHaveValue(/RAG support assistant/);
-  await expect(fac.getByTestId('judge-criterion')).toHaveCount(4);
-  await expect(fac.getByLabel('Retrieval design: What does an excellent answer look like?')).toHaveValue(/at least two options/);
-  await fac.getByLabel('Retrieval design: Common mistakes to look for').fill('Claiming retrieval works without measuring it.');
-  await expect(fac.getByTestId('judge-state')).toHaveText('Saved');
-  await fac.getByRole('button', { name: 'Next: Publish' }).click();
+  // The document the assessment was created from is what the AI marks against (no separate "How you'll judge it" step).
+  await expect(fac.getByTestId('doc-guidelines')).toContainText('characters read');
+  await fac.getByRole('button', { name: '3. Publish' }).click();
   await expect(fac.getByTestId('checklist')).toContainText('Ready to publish');
   await fac.getByRole('button', { name: 'Publish assessment' }).click();
   await fac.getByRole('dialog').getByRole('button', { name: 'Publish' }).click();

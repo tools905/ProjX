@@ -17,15 +17,15 @@ test('faculty sees only their course and saves outcomes by keyboard, with no app
   await page.getByTestId('course-card').getByRole('link', { name: /outcomes/i }).click();
   await expect(page).toHaveURL(/\/faculty\/settings\?tab=outcomes/);
   await expect(page.getByRole('grid', { name: 'CO to PO matrix' })).toBeVisible();
-  // Change CO1→PO1 to a different value by keyboard, so the form is dirty on every run.
-  const cell = page.getByRole('button', { name: /^CO1 to PO1 strength/ });
-  const now = (await cell.getAttribute('aria-label'))!.endsWith('3') ? '2' : '3';
-  await cell.focus();
-  await page.keyboard.press(now);
-  await expect(cell).toHaveAccessibleName(`CO1 to PO1 strength ${now}`);
-  await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('2');
-  await expect(page.getByRole('button', { name: 'CO1 to PO2 strength 2' })).toBeFocused();
+  // CO1's PO weightages: 60% / 40%, or 70% / 30%, so the form is dirty on every run. A row must add up to 100%.
+  const po1 = page.getByLabel('CO1 to PO1 weightage'), po2 = page.getByLabel('CO1 to PO2 weightage');
+  const now = (await po1.inputValue()) === '60' ? ['70', '30'] : ['60', '40'];
+  for (const cell of await page.getByLabel(/^CO1 to .+ weightage$/).all()) await cell.fill('');
+  await po1.fill(now[0]!);
+  await expect(page.getByText(/must add up to 100%/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save outcomes' })).toBeDisabled();
+  await po2.fill(now[1]!);
+  await expect(page.getByTestId('co-total-CO1')).toHaveText('100%');
   await page.getByRole('button', { name: 'Save outcomes' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Course outcomes saved' })).toBeVisible(); // save finished
   await expect(page.getByText(/waiting for approval/)).toHaveCount(0);

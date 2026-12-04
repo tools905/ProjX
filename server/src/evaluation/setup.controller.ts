@@ -229,7 +229,7 @@ export class SetupController {
       filled.push('Rubric');
       if (p.criteria.some((c) => Object.keys(c.guide ?? {}).length)) filled.push('How each criterion is judged');
     }
-    const all = ['Title', 'Who submits', 'Opens', 'Due', 'Weight', 'Late policy', 'Brief', 'What students submit', 'Rubric', 'Project understanding', 'How each criterion is judged'];
+    const all = ['Title', 'Who submits', 'Opens', 'Due', 'Weight', 'Late policy', 'Brief', 'What students submit', 'Rubric'];
     return { filled, check: all.filter((x) => !filled.includes(x)) };
   }
 

@@ -19,8 +19,13 @@ const MAX_PROMPT_CHARS = 120_000;
 const round = (n: number) => Math.round(n * 100) / 100;
 const half = (n: number) => Math.round(n * 2) / 2;
 const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
-/** Project text without the "=== source" header lines the transcript builder adds before each part. */
-const ownText = (s: string) => s.replace(/^=== .*$/gm, '');
+/** Project text without the header lines we add: "=== source" per part and "--- path" per file inside a zip. */
+const ownText = (s: string) => s.replace(/^(===|---) .*$/gm, '');
+/** Evidence quotes that are really in the project, each once. */
+const realQuotes = (list: { quote: string; source: string }[] | undefined, hay: string) => {
+  const seen = new Set<string>();
+  return (list ?? []).filter((x) => { const q = x.quote ? squash(x.quote) : ''; if (q.length <= 8 || !hay.includes(q) || seen.has(q)) return false; seen.add(q); return true; });
+};
 
 const JUDGE_SCHEMA: Schema = {
   type: 'object', required: ['score', 'reasoning', 'evidence'],
@@ -218,7 +223,7 @@ export class EvaluationService implements OnModuleInit {
     return truth.criteria.map((c, i) => {
       const j = r.criteria?.find((x) => x?.name && squash(x.name) === squash(c.name)) ?? r.criteria?.[i];
       if (!j) throw new Error(`The AI did not mark “${c.name}”.`);
-      const evidence = (j.evidence ?? []).filter((x) => x.quote && squash(x.quote).length > 8 && hay.includes(squash(x.quote)));
+      const evidence = realQuotes(j.evidence, hay);
       return { score: Math.max(0, Math.min(c.marks, Number(j.score) || 0)), reasoning: String(j.reasoning ?? ''), evidence, summary: i === 0 && r.summary ? String(r.summary) : undefined };
     });
   }
@@ -237,7 +242,7 @@ export class EvaluationService implements OnModuleInit {
         withSummary ? { ...JUDGE_SCHEMA, properties: { ...JUDGE_SCHEMA.properties, summary: { type: 'string' } } } : JUDGE_SCHEMA);
     }
     const hay = squash(ownText(project)); // quotes must come from the student's work, not the "=== file" headers we add
-    const evidence = (j.evidence ?? []).filter((x) => x.quote && squash(x.quote).length > 8 && hay.includes(squash(x.quote)));
+    const evidence = realQuotes(j.evidence, hay);
     return { score: Math.max(0, Math.min(c.marks, Number(j.score) || 0)), reasoning: String(j.reasoning ?? ''), evidence, summary: j.summary ? String(j.summary) : undefined };
   }
 
@@ -260,7 +265,7 @@ export class EvaluationService implements OnModuleInit {
     const cov = (words.length ? hit.length / words.length : 0.5) * 0.6 + (brief.length ? briefHit.length / brief.length : 0.5) * 0.4;
     const empty = project.replace(/\[[^\]]+\]/g, '').trim().length < 40;
     const score = empty ? 0 : half(c.marks * Math.min(1, (slot === 'a' ? 0.3 + 0.7 * cov : 0.25 + 0.75 * cov)));
-    const evidence = hit.slice(0, 3).map((w) => sentences.find((s) => squash(s).includes(w))).filter((s): s is string => !!s).slice(0, 2).map((s) => ({ quote: s.trim().slice(0, 200), source: 'project text' }));
+    const evidence = [...new Set(hit.map((w) => sentences.find((s) => squash(s).includes(w))).filter((s): s is string => !!s))].slice(0, 2).map((s) => ({ quote: s.trim().slice(0, 200), source: 'project text' }));
     const missing = words.filter((w) => !hit.includes(w)).slice(0, 4);
     const co = c.outcome ? ` for ${c.outcome.code} (${c.outcome.statement})` : '';
     return { score, evidence, reasoning: empty ? 'No readable work was found for this criterion, so it scores 0.'

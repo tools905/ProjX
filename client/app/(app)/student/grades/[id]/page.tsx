@@ -7,11 +7,13 @@ import { ErrorCard, Loading, Modal, errText, useToast } from '@/components/ui';
 import { api } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
 
-interface Score { id: string; name: string; max: number; score: number; reasoning: string; evidence: { quote: string; source: string }[]; adjustReason: string | null }
+interface Score { id: string; name: string; max: number; score: number; reasoning: string; evidence: { quote: string; source: string }[]; adjustReason: string | null;
+  weightPct?: number | null; outcome?: { code: string; statement: string } | null }
+interface Attain { cos: { code: string; statement: string; pct: number }[]; pos: { code: string; title: string; pct: number }[] }
 interface G { id: string; scoreId: string | null; text: string; state: 'open' | 'upheld' | 'rejected'; ruling: string | null; mine: boolean }
 interface R {
   id: string; title: string; published: boolean; course?: string; pending?: { startsAt: string | null } | null;
-  result?: null | { updating: boolean; final?: number; total?: number; max?: number; latePenaltyPct?: number; penaltyPct?: number; summary?: string | null; scores?: Score[] };
+  result?: null | { updating: boolean; final?: number; total?: number; max?: number; latePenaltyPct?: number; penaltyPct?: number; summary?: string | null; scores?: Score[]; attainment?: Attain | null };
   grievances?: G[];
 }
 
@@ -50,6 +52,16 @@ function Result({ id }: { id: string }) {
               <span className="ms">Swipe through each criterion below to see why.</span>
             </div>
           </section>
+          <section className="card rise" data-testid="breakdown" style={{ animationDelay: '60ms' }}>
+            <h2 style={{ marginTop: 0 }}>How your mark adds up</h2>
+            <table className="tbl"><thead><tr><th>Criterion</th><th>Weightage</th><th>Course outcome</th><th style={{ textAlign: 'right' }}>Mark</th></tr></thead>
+              <tbody>{res.scores!.map((s) => <tr key={s.id}><td>{s.name}</td><td className="mono">{s.weightPct != null ? `${s.weightPct}%` : '–'}</td><td title={s.outcome?.statement}>{s.outcome?.code ?? '–'}</td><td className="mono" style={{ textAlign: 'right' }}>{s.score} / {s.max}</td></tr>)}
+                <tr><td colSpan={3}><b>Total</b>{(res.latePenaltyPct || res.penaltyPct) ? <span className="ms"> (before penalties {res.total})</span> : null}</td><td className="mono" style={{ textAlign: 'right' }}><b>{res.final} / {res.max}</b></td></tr></tbody></table>
+            {res.attainment && (res.attainment.cos.length > 0) && <div className="grid g2" style={{ marginTop: 14 }} data-testid="attainment">
+              <div><span className="lbl">Course outcomes</span>{res.attainment.cos.map((c) => <div key={c.code} style={{ marginBottom: 8 }}><div className="ch"><span title={c.statement}><b>{c.code}</b> <span className="ms">{c.statement}</span></span><b className="mono">{c.pct}%</b></div><Bar value={c.pct} max={100} /></div>)}</div>
+              <div><span className="lbl">Programme outcomes</span>{res.attainment.pos.map((p) => <div key={p.code} style={{ marginBottom: 8 }}><div className="ch"><span title={p.title}><b>{p.code}</b> <span className="ms">{p.title}</span></span><b className="mono">{p.pct}%</b></div><Bar value={p.pct} max={100} /></div>)}</div>
+            </div>}
+          </section>
           <section className="rise" style={{ animationDelay: '120ms' }}>
             <Swipe label="Marks by criterion" tabs={res.scores!.map((s) => s.name)} full>
               {res.scores!.map((s) => <Criterion key={s.id} s={s} open={open(s.id)} done={r.grievances?.filter((x) => x.scoreId === s.id && x.state !== 'open') ?? []} onAsk={() => setAsk(s)} />)}
@@ -70,6 +82,7 @@ function Criterion({ s, open, done, onAsk }: { s: Score; open?: G; done: G[]; on
   return (
     <div className="card hcard" data-testid="criterion" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="ch"><h2>{s.name}</h2><b className="mono" style={{ fontSize: 22 }}>{s.score}<span className="ms"> / {s.max}</span></b></div>
+      {(s.weightPct != null || s.outcome) && <p className="ms" style={{ margin: 0 }}>{s.weightPct != null ? `${s.weightPct}% of the total` : ''}{s.weightPct != null && s.outcome ? ' · ' : ''}{s.outcome ? `${s.outcome.code}: ${s.outcome.statement}` : ''}</p>}
       <Bar value={s.score} max={s.max} />
       <p style={{ margin: 0 }}>{s.reasoning}</p>
       {s.evidence.length > 0 && <>

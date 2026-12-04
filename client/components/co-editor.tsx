@@ -9,7 +9,10 @@ interface Po { id: string; code: string; title: string }
 interface Co { id?: string; code: string; statement: string; bloomLevel: string | null; status?: string; proposedBy?: string | null; links: Record<string, number> }
 interface Data { course: { code: string; name: string }; pos: Po[]; cos: Co[]; canApprove: boolean; ownProposal: boolean; mode: 'save' }
 
-/** COs + CO-PO matrix (F-PROG-04, F-PROG-12). Faculty on the course and the programme admin save directly; no approval step. */
+/**
+ * COs + CO-PO matrix (F-PROG-04, F-PROG-12). Faculty on the course and the programme admin save directly; no approval step.
+ * Each cell is the weightage (%) of the CO that goes to that PO; a mapped CO's weightages add up to 100 (4 Dec 2026).
+ */
 export function CoEditor({ courseId, onDone }: { courseId: string; onDone?: () => void }) {
   const toast = useToast();
   const { data, error, loading, reload, setData } = useApi<Data>(`/v1/courses/${courseId}/outcomes`);
@@ -46,6 +49,8 @@ export function CoEditor({ courseId, onDone }: { courseId: string; onDone?: () =
 
   const pending = data.cos.filter((c) => c.status === 'proposed');
   const unmapped = cos.filter((c) => !Object.keys(c.links).length).map((c) => c.code);
+  const rowSum = (c: Co) => Object.values(c.links).reduce((n, v) => n + v, 0);
+  const off = cos.filter((c) => Object.keys(c.links).length && rowSum(c) !== 100);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {pending.length > 0 && (
@@ -58,13 +63,14 @@ export function CoEditor({ courseId, onDone }: { courseId: string; onDone?: () =
         <CoGrid pos={data.pos} cos={cos} edit={edit} setCell={setCell} removeCo={removeCo} />
         <div className="cardfoot" style={{ padding: '12px 16px', marginTop: 0 }}>
           <button className="btn" onClick={add}>+ Add outcome</button>
-          <span className="mlegend">Strength: click a cell or type 1, 2, 3 (0 clears)<span className="mcell m1">1</span><span className="mcell m2">2</span><span className="mcell m3">3</span></span>
+          <span className="mlegend">Type the weightage (%) of each outcome that goes to each PO. Each row adds up to 100%.</span>
         </div>
       </div>
+      {off.length > 0 && <p className="sub t-r" role="alert" style={{ margin: 0 }}>{off.map((c) => `${c.code} adds up to ${rowSum(c)}%`).join(', ')}. Each outcome’s PO weightages must add up to 100%.</p>}
       {unmapped.length > 0 && <p className="sub t-a" style={{ margin: 0 }}>{unmapped.join(', ')} {unmapped.length > 1 ? 'map' : 'maps'} to no PO yet. Each outcome needs at least one.</p>}
       <div className="acts">
         {data.canApprove && !dirty && <button className="btn p" onClick={approve} disabled={busy}>Confirm {pending.length} outcome{pending.length > 1 ? 's' : ''}</button>}
-        <button className={`btn ${dirty ? 'p' : ''}`} onClick={save} disabled={busy || !dirty || cos.some((c) => c.statement.trim().length < 5)}>
+        <button className={`btn ${dirty ? 'p' : ''}`} onClick={save} disabled={busy || !dirty || off.length > 0 || cos.some((c) => c.statement.trim().length < 5)}>
           Save outcomes
         </button>
       </div>
@@ -74,12 +80,13 @@ export function CoEditor({ courseId, onDone }: { courseId: string; onDone?: () =
 
 function CoGrid({ pos, cos, edit, setCell, removeCo }: { pos: Po[]; cos: Co[]; edit: (i: number, p: Partial<Co>) => void; setCell: (i: number, po: string, v: number) => void; removeCo: (i: number) => void }) {
   const grid = useRef<HTMLTableElement>(null);
-  const focusCell = (r: number, c: number) => grid.current?.querySelector<HTMLButtonElement>(`[data-cell="${r}-${c}"]`)?.focus();
-  const onKey = (e: React.KeyboardEvent, r: number, c: number, poId: string) => {
+  const focusCell = (r: number, c: number) => grid.current?.querySelector<HTMLInputElement>(`[data-cell="${r}-${c}"]`)?.focus();
+  const onKey = (e: React.KeyboardEvent, r: number, c: number) => {
     const k = e.key;
-    if (['0', '1', '2', '3'].includes(k)) { setCell(r, poId, Number(k)); e.preventDefault(); }
-    else if (k === 'ArrowRight') focusCell(r, Math.min(c + 1, pos.length - 1));
-    else if (k === 'ArrowLeft') focusCell(r, Math.max(c - 1, 0));
+    if (k === 'ArrowRight' && e.altKey) focusCell(r, Math.min(c + 1, pos.length - 1));
+    else if (k === 'ArrowLeft' && e.altKey) focusCell(r, Math.max(c - 1, 0));
+    else if (k === 'ArrowRight') return;
+    else if (k === 'ArrowLeft') return;
     else if (k === 'ArrowDown') focusCell(Math.min(r + 1, cos.length - 1), c);
     else if (k === 'ArrowUp') focusCell(Math.max(r - 1, 0), c);
     else return;
@@ -87,7 +94,7 @@ function CoGrid({ pos, cos, edit, setCell, removeCo }: { pos: Po[]; cos: Co[]; e
   };
   return (
     <table className="tbl mtx" role="grid" aria-label="CO to PO matrix" ref={grid}>
-      <thead><tr><th style={{ minWidth: 300 }}>Course outcome</th>{pos.map((p) => <th key={p.id} title={p.title} scope="col">{p.code}</th>)}<th /></tr></thead>
+      <thead><tr><th style={{ minWidth: 300 }}>Course outcome</th>{pos.map((p) => <th key={p.id} title={p.title} scope="col">{p.code} %</th>)}<th scope="col">Total</th><th /></tr></thead>
       <tbody>
         {cos.map((co, r) => (
           <tr key={r}>
@@ -104,15 +111,17 @@ function CoGrid({ pos, cos, edit, setCell, removeCo }: { pos: Po[]; cos: Co[]; e
               const v = co.links[p.id] ?? 0;
               return (
                 <td key={p.id}>
-                  <button type="button" className={`mcell ${v ? 'm' + v : ''}`} data-cell={`${r}-${c}`}
-                    aria-label={`${co.code} to ${p.code} strength ${v || 'none'}`} onKeyDown={(e) => onKey(e, r, c, p.id)} onClick={() => setCell(r, p.id, (v + 1) % 4)}>{v || '–'}</button>
+                  <input className="in mono" type="number" min={0} max={100} step={5} data-cell={`${r}-${c}`} placeholder="–" value={v || ''} style={{ width: 64, height: 34, padding: '0 6px', textAlign: 'right' }}
+                    aria-label={`${co.code} to ${p.code} weightage`} onKeyDown={(e) => onKey(e, r, c)}
+                    onChange={(e) => setCell(r, p.id, Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0))))} />
                 </td>
               );
             })}
+            {(() => { const t = Object.values(co.links).reduce((n, v) => n + v, 0); return <td className={`mono ${t === 100 ? 't-g' : t ? 't-r' : 'ms'}`} data-testid={`co-total-${co.code}`}>{t ? `${t}%` : '–'}</td>; })()}
             <td><button className="abtn icon del" aria-label={`Remove ${co.code}`} onClick={() => removeCo(r)}>✕</button></td>
           </tr>
         ))}
-        {!cos.length && <tr><td colSpan={pos.length + 2}><span className="sub">No course outcomes yet. Add the first one.</span></td></tr>}
+        {!cos.length && <tr><td colSpan={pos.length + 3}><span className="sub">No course outcomes yet. Add the first one.</span></td></tr>}
       </tbody>
     </table>
   );

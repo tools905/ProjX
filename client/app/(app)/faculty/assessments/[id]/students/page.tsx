@@ -127,7 +127,7 @@ function TeamsTab({ id, onChange }: { id: string; onChange: () => void }) {
     <>
       <section className="card hcard" data-testid="lock">
         <div className="ch">
-          <span>{d.locked ? <><span className="pill n">Locked</span> Only you can change teams now.</> : <><span className="pill b">Open</span> Students are forming teams of {d.min} to {d.max}{d.lockAt ? `. They lock automatically ${when(d.lockAt)}.` : '.'}</>}</span>
+          <span>{d.locked ? <><span className="pill n">Locked</span> Only you can change teams now.</> : <><span className="pill b">Open</span> Students are forming teams of {d.min === d.max ? d.max : `${d.min} to ${d.max}`}{d.lockAt ? `. They lock automatically ${when(d.lockAt)}.` : '.'}</>}</span>
           <button className="btn" onClick={async () => { if (d.locked || await confirm('Students won’t be able to join, leave or invite any more. Pending invites are cancelled.', 'Lock teams now')) run('/teams/lock', 'POST', { locked: !d.locked }, d.locked ? 'Teams unlocked' : 'Teams locked'); }}>{d.locked ? 'Unlock teams' : 'Lock teams now'}</button>
         </div>
       </section>

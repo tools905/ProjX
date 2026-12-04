@@ -40,7 +40,7 @@ function Brief({ id }: { id: string }) {
         <div className="facts" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))' }}>
           <div><span>Due</span><b>{when(b.dueAt)}</b></div>
           <div><span>Time left</span><b>{countdown(b.dueAt)}</b></div>
-          <div><span>Work</span><b>{b.mode === 'team' ? `Team of ${b.team?.min} to ${b.team?.max}` : 'Individual'}</b></div>
+          <div><span>Work</span><b>{b.mode === 'team' ? (b.team?.min === b.team?.max ? `Teams of ${b.team?.max}` : `Team of ${b.team?.min} to ${b.team?.max}`) : 'Individual'}</b></div>
           <div><span>Weight</span><b>{b.weightPct ? `${b.weightPct}% of final grade` : '—'}</b></div>
           <div><span>Opens</span><b>{when(b.opensAt)}</b></div>
         </div>
