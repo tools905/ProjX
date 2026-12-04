@@ -60,3 +60,24 @@ export const marksFor = (totalMarks: number, weightPct: number) => Math.round(to
 export type RubricCriterionInput = z.infer<typeof rubricCriterionSchema>;
 
 export const STUDENT_STATUS_LABEL = { not_started: 'Not started', in_progress: 'In progress', submitted: 'Submitted', viva_ready: 'Viva ready', viva_done: 'Viva done', graded: 'Graded' } as const;
+
+/**
+ * Picks the course outcome each rubric criterion assesses when faculty haven't (4 Dec 2026): the CO whose statement
+ * shares the most words with the criterion's name and description; criteria with no overlap are spread over the COs
+ * that are used least. Criteria that already have a CO keep it.
+ */
+export function autoOutcomes<C extends { name: string; description?: string; courseOutcomeId: string | null }>(criteria: C[], cos: { id: string; code: string; statement: string }[]): C[] {
+  if (!cos.length) return criteria;
+  const words = (t: string) => new Set(t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length > 3).map((w) => w.replace(/(ing|ion|ions|ed|es|s)$/, '')));
+  const used = new Map(cos.map((c) => [c.id, criteria.filter((x) => x.courseOutcomeId === c.id).length]));
+  return criteria.map((c) => {
+    if (c.courseOutcomeId && used.has(c.courseOutcomeId)) return c;
+    const mine = words(`${c.name} ${c.description ?? ''}`);
+    const scored = cos.map((o) => ({ o, n: [...words(o.statement)].filter((w) => mine.has(w)).length }));
+    const best = Math.max(...scored.map((x) => x.n));
+    const pool = best > 0 ? scored.filter((x) => x.n === best).map((x) => x.o) : cos;
+    const pick = [...pool].sort((x, y) => used.get(x.id)! - used.get(y.id)!)[0]!;
+    used.set(pick.id, used.get(pick.id)! + 1);
+    return { ...c, courseOutcomeId: pick.id };
+  });
+}

@@ -52,10 +52,10 @@ test('weightage rubric from a template; save only when weightages total 100%', a
   await fac.getByLabel('Start from a rubric template').selectOption({ label: 'Capstone project (6 criteria)' });
   await expect(fac.getByTestId('criterion')).toHaveCount(6);
   await expect(fac.getByTestId('rubric-total')).toContainText('100%');
-  await fac.getByLabel('Weightage').first().fill('30'); // 20 → 30: 110%, cannot save
+  await fac.getByLabel(/^Weightage % for/).first().fill('30'); // 20 → 30: 110%, cannot save
   await expect(fac.getByTestId('rubric-total')).toContainText('110%');
   await expect(fac.getByRole('button', { name: 'Save rubric' })).toBeDisabled();
-  await fac.getByLabel('Weightage').first().fill('20');
+  await fac.getByLabel(/^Weightage % for/).first().fill('20');
   await expect(fac.getByTestId('rubric-total')).toContainText('100%');
   await fac.getByLabel('Total marks').fill('50');
   await fac.getByRole('button', { name: 'Save rubric' }).click();

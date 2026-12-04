@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpStatus, Inject, Logger, Param, ParseUUIDPipe, Post, Put, UploadedFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { AnyFilesInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import type { Prisma } from '@prisma/client';
-import { DEFAULT_DELIVERABLES, FILE_TYPES, judgingPutSchema, type FileType } from '@projx/shared';
+import { autoOutcomes, DEFAULT_DELIVERABLES, FILE_TYPES, judgingPutSchema, type FileType } from '@projx/shared';
 import { createHash } from 'node:crypto';
 import { AiService, type Schema } from '../ai/ai.service';
 import { fileText } from '../ai/extract';
@@ -224,7 +224,8 @@ export class SetupController {
     if (p.criteria?.length) {
       await this.db.$transaction([
         this.db.rubricCriterion.deleteMany({ where: { assessmentId: id } }),
-        this.db.rubricCriterion.createMany({ data: p.criteria.slice(0, 12).map((c, i) => ({ assessmentId: id, position: i, name: c.name.slice(0, 80), description: (c.description ?? '').slice(0, 240), marks: Math.max(0.5, Math.min(100, c.marks || 1)), guide: c.guide })) }),
+        this.db.rubricCriterion.createMany({ data: autoOutcomes(p.criteria.slice(0, 12).map((c) => ({ ...c, courseOutcomeId: null as string | null })),
+          await this.db.courseOutcome.findMany({ where: { course: { assessments: { some: { id } } }, status: 'approved' }, orderBy: { position: 'asc' } })).map((c, i) => ({ assessmentId: id, position: i, courseOutcomeId: c.courseOutcomeId, name: c.name.slice(0, 80), description: (c.description ?? '').slice(0, 240), marks: Math.max(0.5, Math.min(100, c.marks || 1)), guide: c.guide })) }),
       ]);
       filled.push('Rubric');
       if (p.criteria.some((c) => Object.keys(c.guide ?? {}).length)) filled.push('How each criterion is judged');

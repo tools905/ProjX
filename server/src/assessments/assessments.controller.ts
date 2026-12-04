@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, HttpStatus, Inject, Logger, Param, ParseUUIDPipe, Patch, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { assessmentBasicsSchema, courseFilterSchema, DEFAULT_DELIVERABLES, DEFAULT_VIVA, deliverablesPutSchema, marksFor, rubricPutSchema, vivaSchema, type DeliverableInput } from '@projx/shared';
+import { assessmentBasicsSchema, courseFilterSchema, DEFAULT_DELIVERABLES, DEFAULT_VIVA, autoOutcomes, deliverablesPutSchema, marksFor, rubricPutSchema, vivaSchema, type DeliverableInput } from '@projx/shared';
 import type { Prisma } from '@prisma/client';
 import { createClient } from '@supabase/supabase-js';
 import { createHash } from 'node:crypto';
@@ -135,9 +135,11 @@ export class AssessmentsController {
   @Can('assessment.manage')
   async rubric(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const { totalMarks, criteria: rows, reason } = parse(rubricPutSchema, body);
-    // Weightage-based (4 Dec 2026): each criterion's marks come from the total and its weightage.
-    const criteria = rows.map((c) => ({ ...c, marks: marksFor(totalMarks, c.weightPct) }));
     const a = await this.svc.own(u, id);
+    // Weightage-based (4 Dec 2026): each criterion's marks come from the total and its weightage.
+    // Criteria left without a course outcome are mapped to the course's COs automatically (and so to their POs).
+    const courseCos = await this.db.courseOutcome.findMany({ where: { courseId: a.courseId, status: 'approved' }, orderBy: { position: 'asc' } });
+    const criteria = autoOutcomes(rows, courseCos).map((c) => ({ ...c, marks: marksFor(totalMarks, c.weightPct) }));
     const coIds = new Set((await this.db.courseOutcome.findMany({ where: { courseId: a.courseId }, select: { id: true } })).map((c) => c.id));
     if (criteria.some((c) => c.courseOutcomeId && !coIds.has(c.courseOutcomeId))) throw new ApiException('VALIDATION', 'A criterion uses an outcome from another course.', HttpStatus.BAD_REQUEST);
     const ops = [];
