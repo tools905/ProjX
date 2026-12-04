@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, HttpStatus, Inject, Logger, Param, ParseUUIDPipe, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { Body, Controller, Delete, Get, HttpStatus, Inject, Logger, Param, ParseUUIDPipe, Post, Put, UploadedFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
+import { AnyFilesInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import type { Prisma } from '@prisma/client';
 import { DEFAULT_DELIVERABLES, FILE_TYPES, judgingPutSchema, type FileType } from '@projx/shared';
 import { createHash } from 'node:crypto';
@@ -67,13 +67,18 @@ export class SetupController {
    */
   @Post('prefill')
   @Can('assessment.manage')
-  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 20 * 1024 * 1024 } }))
-  async prefill(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @UploadedFile() file: Express.Multer.File | undefined) {
-    if (!file) throw new ApiException('VALIDATION', 'Choose a .docx or .pdf file.', HttpStatus.BAD_REQUEST);
+  @UseInterceptors(AnyFilesInterceptor({ limits: { fileSize: 20 * 1024 * 1024, files: 6 } }))
+  async prefill(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @UploadedFiles() files: Express.Multer.File[] | undefined) {
+    // One or more documents (e.g. a brief PDF and a rubric spreadsheet): read together as one source.
+    if (!files?.length) throw new ApiException('VALIDATION', 'Choose a .docx, .pdf or .xlsx file.', HttpStatus.BAD_REQUEST);
     const a = await this.svc.own(u, id);
     if (a.status !== 'draft') throw new ApiException('CONFLICT', 'Only drafts can be filled from a document.', HttpStatus.CONFLICT);
-    const text = await fileText(file.originalname, file.buffer);
-    if (text.trim().length < 30) throw new ApiException('VALIDATION', 'We couldn’t read any text in that file. Use a .docx or a text-based .pdf.', HttpStatus.BAD_REQUEST);
+    const parts = await Promise.all(files.map(async (f) => ({ name: f.originalname, text: await fileText(f.originalname, f.buffer) })));
+    const unread = parts.filter((x) => x.text.trim().length < 30).map((x) => x.name);
+    const read = parts.filter((x) => x.text.trim().length >= 30);
+    if (!read.length) throw new ApiException('VALIDATION', 'We couldn’t read any text in those files. Use .docx, .xlsx or a text-based .pdf.', HttpStatus.BAD_REQUEST);
+    const text = read.length === 1 ? read[0]!.text : read.map((x) => `=== ${x.name} ===\n${x.text}`).join('\n\n');
+    const file = { originalname: read.map((x) => x.name).join(', ') };
     let p = parseTemplate(text);
     let via: 'template' | 'ai' | 'text' = 'template';
     let aiError: string | null = null;
@@ -86,7 +91,7 @@ export class SetupController {
         this.ai.lastError.delete('prefill');
         const r = await Promise.race([
           this.ai.json<Raw>('prefill', 'a',
-            'You read a faculty member’s assessment brief and fill a form. Copy only what the document says; leave a field null when it is not in the document. Never invent dates, marks or criteria.',
+            'You read a faculty member’s assessment documents (a brief, and sometimes a rubric or marking-scheme spreadsheet) and fill a form. Rubric criteria and their marks often come from the spreadsheet: copy each parameter with its marks. Copy only what the documents say; leave a field null when it is not in the document. Never invent dates, marks or criteria.',
             `DOCUMENT\n${text.slice(0, 60_000)}`, PREFILL_SCHEMA),
           new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`The AI took too long to read the document.${this.ai.lastError.get('prefill') ? ` Last error: ${this.ai.lastError.get('prefill')}` : ''}`)), PREFILL_BUDGET_MS)),
         ]);
@@ -118,7 +123,7 @@ export class SetupController {
     if (!p) { via = 'text'; p = { brief: text.slice(0, 5000) }; }
     const out = await this.apply(a.id, p);
     await this.saveGuidelines(a.id, file.originalname, text);
-    return { ...out, filled: [...out.filled, 'Guidelines for the AI'], via, aiError };
+    return { ...out, filled: [...out.filled, 'Guidelines for the AI'], via, aiError, unread };
   }
 
   /**

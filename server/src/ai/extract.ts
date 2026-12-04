@@ -24,17 +24,22 @@ export async function fileText(name: string, buf: Buffer): Promise<string> {
     }
     if (ext === 'xlsx') {
       const wb = XLSX.read(buf, { type: 'buffer' });
-      return clip(wb.SheetNames.map((n) => `Sheet ${n}\n${XLSX.utils.sheet_to_csv(wb.Sheets[n]!)}`).join('\n'));
+      // Empty rows (blank evaluation sheets) are dropped so they don't crowd out the content.
+      return clip(wb.SheetNames.map((n) => `Sheet ${n}\n${XLSX.utils.sheet_to_csv(wb.Sheets[n]!).split('\n').filter((l) => /[^,\s]/.test(l)).join('\n')}`).join('\n'));
     }
     if (ext === 'zip') {
       const zip = await JSZip.loadAsync(buf);
       const out: string[] = [];
       let total = 0;
       for (const f of Object.values(zip.files)) {
-        if (f.dir || !CODE.test(f.name) || /node_modules|\.git\//.test(f.name) || total > MAX_FILE_CHARS * 2) continue;
-        const t = await f.async('string');
+        if (f.dir || /node_modules|\.git\/|__MACOSX|\/\._/.test(f.name) || total > MAX_FILE_CHARS * 2) continue;
+        // Documents inside a zip (a report PDF, a slide deck) are read like uploads; code files as text.
+        const doc = /\.(pdf|docx|pptx|xlsx)$/i.test(f.name);
+        if (!doc && !CODE.test(f.name)) continue;
+        const t = doc ? await fileText(f.name, Buffer.from(await f.async('uint8array'))) : await f.async('string');
+        if (!t.trim()) continue;
         total += t.length;
-        out.push(`--- ${f.name}\n${t.slice(0, 8000)}`);
+        out.push(`--- ${f.name}\n${t.slice(0, doc ? 20_000 : 8000)}`);
       }
       return clip(out.join('\n'));
     }

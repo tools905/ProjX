@@ -10,7 +10,9 @@ interface C { id: string; code: string; name: string }
 export function CreateModal({ courses, initial, onClose, onCreated }: { courses: C[]; initial?: string; onClose: () => void; onCreated: (id: string) => void }) {
   const [courseId, setCourseId] = useState(initial ?? courses[0]?.id ?? '');
   const [title, setTitle] = useState('');
-  const [doc, setDoc] = useState<File | null>(null);
+  const [docs, setDocs] = useState<File[]>([]);
+  const doc = docs[0] ?? null;
+  const names = docs.map((d) => d.name).join(', ');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const toast = useToast();
@@ -19,11 +21,11 @@ export function CreateModal({ courses, initial, onClose, onCreated }: { courses:
     try {
       const r = await api<{ id: string }>('/v1/assessments', json('POST', { courseId, title: title || undefined }));
       if (doc) {
-        const fd = new FormData(); fd.append('file', doc);
-        const p = await api<{ filled: string[]; check: string[]; via?: string; aiError?: string | null }>(`/v1/assessments/${r.id}/prefill`, { method: 'POST', body: fd }).catch((x) => { toast(errText(x)); return null; });
+        const fd = new FormData(); for (const d of docs) fd.append('files', d);
+        const p = await api<{ filled: string[]; check: string[]; via?: string; aiError?: string | null; unread?: string[] }>(`/v1/assessments/${r.id}/prefill`, { method: 'POST', body: fd }).catch((x) => { toast(errText(x)); return null; });
         if (p) toast(p.via === 'text'
-          ? `The AI couldn’t read ${doc.name} this time, so its text was added as the brief and as guidelines. Fill the rest in the builder.`
-          : `Filled ${p.filled.length} sections from ${doc.name}.${p.check.length ? ` Please check: ${p.check.join(', ')}.` : ''}`);
+          ? `The AI couldn’t read ${names} this time, so its text was added as the brief and as guidelines. Fill the rest in the builder.`
+          : `Filled ${p.filled.length} sections from ${names}.${p.check.length ? ` Please check: ${p.check.join(', ')}.` : ''}${p.unread?.length ? ` Couldn’t read: ${p.unread.join(', ')}.` : ''}`);
       }
       onCreated(r.id);
     } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
@@ -35,12 +37,16 @@ export function CreateModal({ courses, initial, onClose, onCreated }: { courses:
         <Field label="Course" id="cr-course"><select id="cr-course" className="in" value={courseId} onChange={(e) => setCourseId(e.target.value)}>{courses.map((c) => <option key={c.id} value={c.id}>{c.code} {c.name}</option>)}</select></Field>
         <div>
           <span className="lbl">Start from a document (quickest)</span>
-          <label className="drop" htmlFor="cr-doc" style={{ padding: 14 }}><b>{doc ? doc.name : 'Choose a .docx or .pdf brief'}</b>
-            <div className="ms">Our <a className="lnk" href="/templates/projx-assessment-template.docx" download onClick={(e) => e.stopPropagation()}>Word template</a> fills every field. Any other brief: the AI fills what it finds.</div>
-            <input id="cr-doc" type="file" className="sr" accept=".docx,.pdf" onChange={(e) => setDoc(e.target.files?.[0] ?? null)} /></label>
+          <label className="drop" htmlFor="cr-doc" style={{ padding: 14 }}><b>{docs.length ? `${docs.length} document${docs.length > 1 ? 's' : ''} added · add more` : 'Choose documents: brief, rubric sheet (.pdf, .docx, .xlsx)'}</b>
+            <div className="ms">Add the brief and any rubric or marking sheet; the AI reads them together. Our <a className="lnk" href="/templates/projx-assessment-template.docx" download onClick={(e) => e.stopPropagation()}>Word template</a> fills every field.</div>
+            <input id="cr-doc" type="file" multiple className="sr" accept=".docx,.pdf,.xlsx" onChange={(e) => { const add = Array.from(e.target.files ?? []); setDocs((d) => [...d, ...add.filter((f) => !d.some((x) => x.name === f.name))].slice(0, 6)); e.target.value = ''; }} /></label>
+          {docs.length > 0 && <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 8 }} data-testid="doc-list">
+            {docs.map((d) => <div key={d.name} className="lrow" style={{ padding: '4px 0' }}><span style={{ flex: 1 }}>{d.name} <span className="ms">{Math.max(1, Math.round(d.size / 1024))} KB</span></span>
+              <button type="button" className="abtn icon" aria-label={`Remove ${d.name}`} onClick={() => setDocs((x) => x.filter((y) => y !== d))}>✕</button></div>)}
+          </div>}
         </div>
         <Field label={doc ? 'Title (optional)' : 'Title'} id="cr-title"><input id="cr-title" className="in" required={!doc} minLength={3} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={doc ? 'Taken from the document' : 'Capstone: final project submission'} /></Field>
-        <div className="acts"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn p" disabled={!courseId || busy}>{busy ? (doc ? 'Reading the document (up to 30 s)…' : 'Creating…') : doc ? 'Create from document' : 'Create draft'}</button></div>
+        <div className="acts"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn p" disabled={!courseId || busy}>{busy ? (doc ? `Reading ${docs.length > 1 ? 'the documents' : 'the document'} (up to 30 s)…` : 'Creating…') : doc ? (docs.length > 1 ? 'Create from documents' : 'Create from document') : 'Create draft'}</button></div>
       </form>
     </Modal>
   );
