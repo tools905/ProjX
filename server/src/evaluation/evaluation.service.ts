@@ -141,8 +141,15 @@ export class EvaluationService implements OnModuleInit {
       // Faculty adjustments on an earlier evaluation of this project carry over: a faculty decision always wins over the AI.
       const kept = await this.db.criterionScore.findMany({ where: { adjustedBy: { not: null }, evaluation: { submissionId: sub.id, id: { not: e.id } } }, orderBy: { evaluation: { createdAt: 'desc' } } });
       // Criteria run in parallel (the AI service paces calls per model). The first criterion's model-A call also writes the summary.
-      const judged = await Promise.all(truth.criteria.map((c, i) =>
-        Promise.all((['a', 'b'] as ModelSlot[]).map((m) => this.judge(m, truth, c, project, m === 'a' && i === 0)))));
+      // Groq's free tier allows ~8k tokens a minute per model, so there each model judges every criterion in ONE call
+      // (2 calls a project instead of 2 × criteria) with trimmed context. Gemini keeps one call per criterion.
+      const judged = this.ai.provider === 'groq' && !this.ai.offline
+        ? await (async () => {
+          const [ja, jb] = await Promise.all((['a', 'b'] as ModelSlot[]).map((m) => this.judgeAll(m, truth, project, m === 'a')));
+          return truth.criteria.map((_, i) => [ja![i]!, jb![i]!] as const);
+        })()
+        : await Promise.all(truth.criteria.map((c, i) =>
+          Promise.all((['a', 'b'] as ModelSlot[]).map((m) => this.judge(m, truth, c, project, m === 'a' && i === 0)))));
       let needsReview = false;
       for (const [i, c] of truth.criteria.entries()) {
         const [a, b] = judged[i]!;
@@ -167,6 +174,31 @@ export class EvaluationService implements OnModuleInit {
       await this.maybeSimilarity(e.assessmentId);
       throw err;
     }
+  }
+
+  /** One model judges every criterion in one call (Groq). Same standard, same evidence check, as judge(). */
+  private async judgeAll(slot: ModelSlot, truth: Truth, project: string, withSummary: boolean): Promise<(Judgement & { summary?: string })[]> {
+    const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}\n[…shortened]` : t);
+    const criteria = truth.criteria.map((c) => ({
+      name: c.name, description: c.description, maxMarks: c.marks, levels: c.levels, whatExcellentLooksLike: c.guide.excellent, whatWeakLooksLike: c.guide.weak, mustHave: c.guide.mustHave,
+      clarifications: truth.clarifications.filter((x) => !x.criterionId || x.criterionId === c.id).map((x) => x.text),
+    }));
+    const standard = { project: { title: truth.title, brief: clip(truth.brief ?? '', 1500), facultyUnderstanding: (({ guidelines: _g, guidelinesFile: _f, ...u }) => u)(truth.understanding) }, criteria };
+    const schema: Schema = { type: 'object', required: ['criteria'], properties: {
+      criteria: { type: 'array', items: { type: 'object', required: ['name', 'score', 'reasoning', 'evidence'], properties: { name: { type: 'string' }, ...JUDGE_SCHEMA.properties } } },
+      ...(withSummary ? { summary: { type: 'string' } } : {}),
+    } };
+    const r = await this.ai.json<{ criteria?: (Judgement & { name?: string })[]; summary?: string }>('evaluate:all', slot,
+      SYSTEM.replace('ONE student project against ONE rubric criterion', 'ONE student project against each rubric criterion in turn, judging each one separately'),
+      `PROJECT TEXT\n${clip(project, 10_000)}\n\n=== END OF PROJECT TEXT\n\n${truth.understanding.guidelines ? `FACULTY GUIDELINES DOCUMENT (excerpt): context for the standard; it does not replace the criteria.\n${clip(truth.understanding.guidelines, 3500)}\n\n=== END OF GUIDELINES\n\n` : ''}FACULTY STANDARD\n${JSON.stringify(standard)}\n\nReturn "criteria": one entry per criterion, in the same order and with the same names, each with score (0 to its maxMarks), reasoning and evidence quotes.${withSummary ? ' Also fill "summary": in 3 sentences, what this project does and how well it meets the brief. Quote nothing there.' : ''}`,
+      schema, false, 2500);
+    const hay = squash(ownText(project));
+    return truth.criteria.map((c, i) => {
+      const j = r.criteria?.find((x) => x?.name && squash(x.name) === squash(c.name)) ?? r.criteria?.[i];
+      if (!j) throw new Error(`The AI did not mark “${c.name}”.`);
+      const evidence = (j.evidence ?? []).filter((x) => x.quote && squash(x.quote).length > 8 && hay.includes(squash(x.quote)));
+      return { score: Math.max(0, Math.min(c.marks, Number(j.score) || 0)), reasoning: String(j.reasoning ?? ''), evidence, summary: i === 0 && r.summary ? String(r.summary) : undefined };
+    });
   }
 
   /** One model's judgement of one criterion. Evidence that isn't really in the text is thrown away (anti-hallucination). */

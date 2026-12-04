@@ -49,12 +49,12 @@ export class AiService {
   private get fallbackModel() { return this.provider === 'groq' ? env.GROQ_MODEL_FALLBACK : env.GEMINI_MODEL_FALLBACK; }
 
   /** One Groq call (OpenAI-compatible chat completions, JSON mode). The schema goes in the prompt. */
-  private async groq<T>(model: string, system: string, user: string, schema: Schema, quick: boolean) {
+  private async groq<T>(model: string, system: string, user: string, schema: Schema, quick: boolean, maxOut: number) {
     const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST', signal: AbortSignal.timeout(quick ? 12_000 : 60_000),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.GROQ_API_KEY}` },
       body: JSON.stringify({
-        model, temperature: 0, response_format: { type: 'json_object' },
+        model, temperature: 0, max_tokens: maxOut, ...(/gpt-oss/.test(model) ? { reasoning_effort: 'low' } : {}), response_format: { type: 'json_object' }, // a set cap keeps each request inside the per-minute token limit
         messages: [
           { role: 'system', content: `${system}\n\nReply with one JSON object only, matching this JSON schema (use null for anything unknown):\n${JSON.stringify(schema)}` },
           { role: 'user', content: user },
@@ -84,7 +84,7 @@ export class AiService {
    * thinking set to minimal (the schema already structures the answer). `quick`: one try with a short timeout, for
    * things a page waits on (suggestions).
    */
-  async json<T>(purpose: string, slot: ModelSlot, system: string, user: string, schema: Schema, quick = false): Promise<T> {
+  async json<T>(purpose: string, slot: ModelSlot, system: string, user: string, schema: Schema, quick = false, maxOut = 1500): Promise<T> {
     if (this.offline) throw new Error(`AI is offline (no ${this.provider === 'groq' ? 'GROQ' : 'GEMINI'}_API_KEY)`);
     let model = this.model(slot);
     model = this.groqSwap.get(model) ?? model; // remember a swap so later calls skip the dead model
@@ -93,7 +93,7 @@ export class AiService {
       const t0 = Date.now();
       try {
         const out = await this.slot(model, async () => {
-          if (this.provider === 'groq') return this.groq<T>(model, system, user, schema, quick);
+          if (this.provider === 'groq') return this.groq<T>(model, system, user, schema, quick, maxOut);
           const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
             method: 'POST', signal: AbortSignal.timeout(quick ? 12_000 : 60_000),
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY! },
