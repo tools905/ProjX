@@ -1,0 +1,253 @@
+/* Redesign (4 Dec 2026): student Home / Assessments (Kanban) / Grades and faculty Dashboard / Assessments / Reports / Settings,
+   matched to the reference screens. Loaded after prototype.css; every class here is prefixed x- or overrides on purpose. */
+
+/* Sidebar: the active item is a soft green pill. */
+.nav a.on{background:linear-gradient(90deg,var(--gTint),transparent 160%);box-shadow:inset 0 0 0 1px var(--gEdge)}
+:root[data-px=dark] .nav a.on{background:linear-gradient(90deg,#bada5540,#bada5510)}
+
+/* Page header with the green wave on the right. */
+.xhero{position:relative;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;isolation:isolate;min-height:84px}
+.xhero::before{content:'';position:absolute;right:-32px;top:-46px;width:min(560px,70%);height:180px;z-index:-1;pointer-events:none;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 560 180' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' x2='1'%3E%3Cstop offset='0' stop-color='%23bada55' stop-opacity='0'/%3E%3Cstop offset='.55' stop-color='%23bada55' stop-opacity='.6'/%3E%3Cstop offset='1' stop-color='%23bada55' stop-opacity='0'/%3E%3C/linearGradient%3E%3ClinearGradient id='f' x1='0' x2='1'%3E%3Cstop offset='0' stop-color='%23bada55' stop-opacity='0'/%3E%3Cstop offset='.6' stop-color='%23bada55' stop-opacity='.16'/%3E%3Cstop offset='1' stop-color='%23bada55' stop-opacity='0'/%3E%3C/linearGradient%3E%3Cfilter id='b'%3E%3CfeGaussianBlur stdDeviation='6'/%3E%3C/filter%3E%3C/defs%3E%3Cpath d='M40 120 C150 30 250 150 360 80 S520 30 560 60 L560 110 C520 80 440 120 380 128 C270 175 170 70 60 140Z' fill='url(%23f)' filter='url(%23b)'/%3E%3Cg fill='none' stroke='url(%23g)'%3E%3Cpath d='M40 120 C150 30 250 150 360 80 S520 30 560 60' stroke-width='2'/%3E%3Cpath d='M60 132 C170 50 260 160 370 96 S520 50 560 80' stroke-width='1.2' opacity='.7'/%3E%3Cpath d='M90 146 C190 74 280 168 390 112 S530 72 560 100' stroke-width='.8' opacity='.5'/%3E%3C/g%3E%3C/svg%3E") no-repeat right top/100% 100%}
+.xhero h1{margin:2px 0 2px;font-size:30px;letter-spacing:-.01em}
+.xhero .sub{margin:0}
+.xhero .eye{display:block}
+
+/* Stat tiles with an icon square. */
+.xtiles{display:grid;gap:14px;grid-template-columns:repeat(var(--n,3),minmax(0,1fr))}
+.xtile{display:flex;align-items:center;gap:16px;padding:18px 20px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:inherit;text-decoration:none;text-align:left;transition:border-color .15s,transform .15s;font:inherit}
+.xtile:hover{border-color:var(--line2);transform:translateY(-1px)}
+.xtile.on{border-color:var(--gEdge);background:linear-gradient(135deg,var(--gTint),var(--card) 70%)}
+.xtile b{font-size:26px;line-height:1.1;display:block;font-weight:700}
+.xtile .lab{display:block;color:var(--ink);font-weight:500;font-size:14px}
+.xtile .ms{display:block;font-size:12px;margin-top:6px}
+.xico{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;background:var(--s2);border:1px solid var(--line);color:var(--g);flex:none}
+.xico.n{color:var(--ink)}
+.xsq{width:44px;height:44px;border-radius:10px;display:grid;place-items:center;background:var(--gTint);border:1px solid var(--gEdge);color:var(--g);flex:none}
+@media(max-width:1100px){.xtiles{grid-template-columns:repeat(min(var(--n,3),3),minmax(0,1fr))}}
+@media(max-width:700px){.xtiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Panels and headings inside them. */
+.xpanel{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:20px 22px;display:flex;flex-direction:column;gap:14px}
+.xpanel>.xph{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.xpanel>.xph h2{margin:0;font-size:18px}
+.xph .lnk2{color:var(--ink2);font-size:13px;text-decoration:underline;text-underline-offset:3px}
+.xph .lnk2:hover{color:var(--ink)}
+
+/* Underlined tabs (student Home) and pill tabs (Reports, Settings). */
+.xtabs{display:flex;gap:6px;align-items:center;border-bottom:1px solid var(--line)}
+.xtabs>button{background:none;border:0;padding:10px 14px;font-weight:600;color:var(--ink2);border-bottom:2px solid transparent;margin-bottom:-1px}
+.xtabs>button.on{color:var(--ink);border-color:var(--g)}
+.xtabs .xsort{margin-left:auto;display:flex;align-items:center;gap:4px;color:var(--ink3);font-size:13px}
+.xtabs .xsort select{border:0;background:none;font-weight:600;color:var(--ink);padding:4px}
+.xptabs{display:flex;gap:8px;flex-wrap:wrap}
+.xptabs>button,.xptabs>a{display:inline-flex;align-items:center;gap:8px;height:42px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-weight:600;color:var(--ink);text-decoration:none}
+.xptabs>button:hover,.xptabs>a:hover{border-color:var(--line2)}
+.xptabs>.on{background:var(--gBtn);color:var(--onG);border-color:var(--gBtn)}
+.xrule{border-bottom:1px solid var(--line)}
+
+/* Toolbar: search, dropdowns, view switch. */
+.xbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.xsearch{position:relative;flex:1 1 260px;max-width:420px}
+.xsearch svg{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:var(--ink3);pointer-events:none}
+.xsearch input{width:100%;height:42px;padding:0 14px 0 40px;border-radius:10px;border:1px solid var(--line);background:var(--card)}
+.xsel{height:42px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 12px;font-weight:500;min-width:150px}
+.xseg{display:inline-flex;gap:6px;margin-left:auto}
+.xseg>button{height:42px;display:inline-flex;align-items:center;gap:8px;padding:0 14px;border-radius:10px;border:1px solid transparent;background:none;color:var(--ink2);font-weight:600}
+.xseg>button.on{border-color:var(--gEdge);background:var(--gTint);color:var(--g)}
+.xseg>button.ic{width:42px;padding:0;justify-content:center;border-color:var(--line)}
+.xseg>button.ic.on{border-color:var(--gEdge)}
+
+/* Icon button and ⋯ menu. */
+.xib{width:38px;height:38px;border-radius:9px;border:1px solid var(--line2);display:grid;place-items:center;background:var(--card);color:var(--ink);flex:none;text-decoration:none}
+.xib:hover{border-color:var(--ink3)}
+.xmenu{position:relative;display:inline-flex}
+.xmenu .menu{position:absolute;right:0;top:calc(100% + 6px);min-width:180px;z-index:30}
+.xdots{background:none;border:0;color:var(--ink2);padding:2px 4px;border-radius:6px;display:grid;place-items:center}
+.xdots:hover{color:var(--ink);background:var(--s3)}
+
+/* ---------- Student Home ---------- */
+.xhome{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px;align-items:start}
+.xhome>.main2{display:flex;flex-direction:column;gap:18px}
+.xhome>aside{display:flex;flex-direction:column;gap:16px;position:sticky;top:76px}
+@media(max-width:1100px){.xhome{grid-template-columns:minmax(0,1fr)}.xhome>aside{position:static}}
+.xpc{display:grid;grid-template-columns:48px minmax(0,1fr) auto;gap:18px;align-items:center;padding:18px 20px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:inherit;text-decoration:none}
+.xpc .t{font-size:18px;font-weight:700;margin:2px 0 8px;line-height:1.3}
+.xpc .mid{display:flex;flex-direction:column;gap:10px;min-width:0}
+.xpc .meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;color:var(--ink2);font-size:13px}
+.xpc .meta i{font-style:normal;color:var(--ink3)}
+.xpc .right{display:flex;flex-direction:column;align-items:flex-end;justify-content:space-between;gap:16px;align-self:stretch}
+.xpc .right.c{justify-content:center;flex-direction:row;align-items:center;gap:22px}
+@media(max-width:700px){.xpc{grid-template-columns:40px minmax(0,1fr)}.xpc .right{grid-column:1/-1;align-items:flex-start;flex-direction:row;flex-wrap:wrap}}
+.xsteps{display:flex;gap:6px;flex-wrap:wrap;margin:0;padding:0;list-style:none}
+.xsteps li{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 9px;border-radius:8px;border:1px solid var(--line2);font-size:12.5px;color:var(--ink2);font-weight:500}
+.xsteps li.c{background:var(--s3);color:var(--ink)}
+.xsteps li.d{color:var(--g);border-color:var(--gEdge);background:var(--gTint)}
+.xprog{height:6px;border-radius:99px;background:var(--s3);max-width:400px;overflow:hidden}
+.xprog i{display:block;height:100%;border-radius:99px;background:var(--g);transition:width .8s cubic-bezier(.2,.8,.2,1)}
+.xpill{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:9px;font-size:13px;font-weight:600;border:1px solid var(--gEdge);background:var(--gTint);color:var(--g);white-space:nowrap}
+.xpill.a{border-color:var(--aEdge);background:var(--aTint);color:var(--a)}
+.xpill.r{border-color:var(--rEdge);background:var(--rTint);color:var(--r)}
+.xpill.n{border-color:var(--line2);background:var(--s2);color:var(--ink2)}
+.xpill.b{border-color:transparent;background:var(--bTint);color:var(--b)}
+.xcal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px 0;text-align:center;font-size:13px}
+.xcal .dow{color:var(--ink3);font-size:12px;padding-bottom:6px}
+.xcal .d{width:34px;height:34px;margin:0 auto;border-radius:50%;display:grid;place-items:center;color:var(--ink);border:0;background:none;font:inherit}
+.xcal .d.due{background:var(--gBtn);color:var(--onG);font-weight:700;cursor:pointer}
+.xcal .d.today{box-shadow:inset 0 0 0 1px var(--line2)}
+.xcalh{display:flex;align-items:center;justify-content:space-between}
+.xcalh b{font-size:15px}
+.xcalh button{background:none;border:0;color:var(--ink2);padding:4px;border-radius:6px;display:grid;place-items:center}
+.xcalh button:hover{color:var(--ink);background:var(--s3)}
+.xql{display:flex;flex-direction:column}
+.xql a{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-top:1px solid var(--line);color:var(--ink);text-decoration:none;font-size:14px}
+.xql a:hover{color:var(--g)}
+
+/* ---------- Student Assessments: Kanban ---------- */
+.xkan{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:stretch}
+@media(max-width:900px){.xkan{grid-template-columns:minmax(0,1fr)}}
+.xcol{border:1px solid var(--line);border-radius:14px;background:var(--card);overflow:hidden;min-height:400px;display:flex;flex-direction:column}
+.xcol>header{display:flex;align-items:center;gap:10px;padding:16px 18px;font-weight:700;font-size:17px;border-bottom:1px solid var(--line)}
+.xcol.todo>header{background:linear-gradient(90deg,var(--aTint),transparent 90%)}.xcol.todo>header svg{color:var(--a)}
+.xcol.prog>header{background:linear-gradient(90deg,var(--bTint),transparent 90%)}.xcol.prog>header svg{color:var(--b)}
+.xcol.done>header{background:linear-gradient(90deg,var(--gTint),transparent 90%)}.xcol.done>header svg{color:var(--g)}
+.xcol .cnt{margin-left:auto;min-width:30px;height:26px;padding:0 8px;border-radius:99px;background:var(--s3);display:grid;place-items:center;font-size:13px;font-weight:600}
+.xcol .body{padding:16px;display:flex;flex-direction:column;gap:12px}
+.xcol .empty{color:var(--ink3);font-size:13px;text-align:center;padding:24px 8px}
+.xkc{position:relative;border:1px solid var(--line);border-radius:12px;background:var(--s2);padding:16px 18px;display:flex;flex-direction:column;gap:12px;transition:border-color .15s}
+.xkc:hover{border-color:var(--line2)}
+.xkc .top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.xkc h3{font-size:16px;margin:4px 0 0;line-height:1.35}
+.xkc h3 a{color:inherit;text-decoration:none}
+.xkc h3 a::after{content:'';position:absolute;inset:0;border-radius:12px}
+.xkc .xmenu{position:relative;z-index:2}
+.xkc .foot{display:flex;align-items:center;gap:8px;color:var(--ink2);font-size:13px}
+.xkc .foot .go{margin-left:auto;color:var(--ink);display:grid}
+.xkc.done .foot svg{color:var(--g)}
+.xkc .xprog{max-width:none}
+.xlist{border:1px solid var(--line);border-radius:14px;background:var(--card);overflow:hidden}
+.xlist .r{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1.2fr) 130px 24px;gap:14px;align-items:center;padding:14px 18px;border-top:1px solid var(--line);color:inherit;text-decoration:none}
+.xlist .r:first-child{border-top:0}
+.xlist .r.h{color:var(--ink3);font-size:12px;font-weight:600}
+.xlist a.r:hover{background:var(--s2)}
+
+/* ---------- Student Grades ---------- */
+.xgrades{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:16px;align-items:start}
+@media(max-width:1100px){.xgrades{grid-template-columns:minmax(0,1fr)}}
+.xgtop{display:grid;grid-template-columns:minmax(0,1.45fr) repeat(3,minmax(0,1fr));gap:14px}
+@media(max-width:1000px){.xgtop{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.xover{display:flex;align-items:center;gap:20px;padding:16px 22px;border:1px solid var(--gEdge);border-radius:14px;background:linear-gradient(135deg,var(--gTint),var(--card) 75%)}
+.xover .sep{width:1px;align-self:stretch;background:var(--gEdge)}
+.xover b{font-size:19px}
+.xgt{display:flex;flex-direction:column;gap:8px}
+.xgt .r{display:grid;grid-template-columns:40px minmax(0,1.5fr) minmax(0,1.1fr) minmax(0,.95fr) 100px 18px;gap:12px;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--s2);color:inherit;text-decoration:none}
+.xgt a.r:hover{border-color:var(--line2)}
+.xgt .r.h{border:0;background:none;padding:0 14px;color:var(--ink3);font-size:12px;font-weight:600}
+.xgt .r b{font-size:14.5px}
+.xchip{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;align-items:center;padding:4px 10px;border-radius:99px;background:var(--s3);font-size:12px;font-weight:600;white-space:nowrap;justify-self:start}
+.xgp{display:inline-flex;justify-self:start;align-items:center;padding:4px 12px;border-radius:99px;font-size:12.5px;font-weight:700;border:1px solid var(--line2);background:var(--s3);color:var(--ink2);white-space:nowrap}
+.xgp.g{border-color:var(--g);background:var(--gTint);color:var(--g)}
+.xdist{display:flex;flex-direction:column;gap:12px}
+.xdist .r{display:grid;grid-template-columns:52px minmax(0,1fr) 44px;gap:12px;align-items:center;font-size:13px}
+.xdist .r .tr{height:8px;border-radius:99px;background:var(--s3);overflow:hidden}
+.xdist .r .tr i{display:block;height:100%;background:var(--g);border-radius:99px;transition:width .8s}
+.xdist .r span:last-child{text-align:right;color:var(--ink2)}
+
+/* ---------- Charts: donut, grouped bars, trend ---------- */
+.xdonut{display:flex;align-items:center;gap:28px;flex-wrap:wrap}
+.xdonut .ctr{position:relative;flex:none}
+.xdonut .ctr div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.xdonut .ctr b{font-size:30px;line-height:1}
+.xdonut .leg{flex:1;display:flex;flex-direction:column;gap:6px;border-left:1px solid var(--line);padding-left:22px;min-width:170px}
+.xdonut .leg a{display:flex;align-items:center;gap:10px;color:var(--ink);text-decoration:none;font-size:13.5px;padding:2px 0}
+.xdonut .leg a:hover{color:var(--g)}
+.xdonut .leg i{width:9px;height:9px;border-radius:50%;flex:none}
+.xdonut .leg span:last-child{margin-left:auto;font-family:'IBM Plex Mono',monospace}
+.xgbars{display:flex;flex-direction:column;gap:8px}
+.xgbars .plot{position:relative;display:grid;grid-template-columns:44px minmax(0,1fr)}
+.xgbars .yax{position:relative}
+.xgbars .yax span{position:absolute;right:8px;transform:translateY(50%);font-size:12px;color:var(--ink3)}
+.xgbars .area{position:relative;border-bottom:1px solid var(--line2)}
+.xgbars .grid{position:absolute;left:0;right:0;border-top:1px solid var(--line)}
+.xgbars .groups{position:absolute;inset:0;display:flex;justify-content:space-around;align-items:flex-end}
+.xgbars .grp{display:flex;gap:6px;align-items:flex-end;height:100%;width:min(180px,30%);justify-content:center}
+.xgbars .bar{flex:1;max-width:80px;border-radius:5px 5px 0 0;position:relative;transition:height .8s cubic-bezier(.2,.8,.2,1)}
+.xgbars .bar span{position:absolute;bottom:100%;left:50%;transform:translate(-50%,-4px);font-size:12px;color:var(--ink2);white-space:nowrap}
+.xgbars .xl{display:flex;justify-content:space-around;margin-left:44px}
+.xgbars .xl span{width:min(220px,32%);text-align:center;font-size:13px;color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.xleg{display:flex;gap:16px;align-items:center;font-size:13px;color:var(--ink2)}
+.xleg i{width:11px;height:11px;border-radius:3px;display:inline-block;margin-right:7px;vertical-align:-1px}
+
+/* ---------- Faculty Assessments rows ---------- */
+.xar{position:relative;display:grid;grid-template-columns:44px minmax(0,1.7fr) minmax(0,1fr) 120px 170px auto;gap:18px;align-items:center;padding:14px 18px;border:1px solid var(--line);border-radius:12px;background:var(--card);transition:border-color .15s,box-shadow .15s}
+.xar:hover,.xar:focus-within{border-color:var(--gEdge);box-shadow:0 0 0 1px var(--gEdge)}
+.xar .t{font-size:17px;font-weight:700;margin:1px 0;line-height:1.3}
+.xar .t a{color:inherit;text-decoration:none}
+.xar .t a::after{content:'';position:absolute;inset:0;border-radius:12px}
+.xar .avg{border-left:1px solid var(--line);padding-left:18px;display:flex;flex-direction:column}
+.xar .avg b{font-size:16px}
+.xar .acts2{display:flex;gap:8px;position:relative;z-index:2;justify-content:flex-end}
+.xar .prog{display:flex;flex-direction:column;gap:6px}
+.xar .prog .xprog{max-width:180px}
+.xar .stat{justify-self:center}
+@media(max-width:1000px){.xar{grid-template-columns:44px minmax(0,1fr) auto}.xar .prog,.xar .avg,.xar .stat{display:none}}
+.xgridv{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+@media(max-width:800px){.xgridv{grid-template-columns:minmax(0,1fr)}}
+.xgridv .xar{grid-template-columns:44px minmax(0,1fr) auto;grid-template-areas:'i t a' 'p p p'}
+.xgridv .xar .prog{grid-column:1/-1;display:flex}
+.xgridv .xar .avg,.xgridv .xar .stat{display:none}
+
+/* ---------- Faculty Settings course cards ---------- */
+.xcc{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:18px;align-items:center;padding:18px 22px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+.xcc h2{margin:2px 0 6px;font-size:19px}
+.xcc .xmeta{display:flex;gap:10px;align-items:center;flex-wrap:wrap;color:var(--ink2);font-size:13px}
+.xcc .xmeta span{display:inline-flex;align-items:center;gap:6px}
+.xcc .xmeta i{font-style:normal;color:var(--ink3)}
+.xcc .acts2{display:flex;gap:10px;align-items:center;border-left:1px solid var(--line);padding-left:22px;align-self:stretch}
+@media(max-width:900px){.xcc{grid-template-columns:44px minmax(0,1fr)}.xcc .acts2{grid-column:1/-1;border:0;padding:0;flex-wrap:wrap}}
+.xcc .sq{width:52px;height:52px;border-radius:12px;display:grid;place-items:center;background:var(--gTint);border:1px solid var(--gEdge);color:var(--g)}
+
+/* Notification bell: "Needs your attention" items for faculty. */
+.nlist .nsec{padding:8px 12px 4px;font-size:11.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--ink3)}
+.nitem.todo .ndot{background:var(--a)}
+.nitem.todo.r .ndot{background:var(--r)}
+/* A title link that makes its whole card clickable (buttons inside sit above it with z-index). */
+.stretch-title{color:inherit;text-decoration:none}
+.stretch-title::after{content:'';position:absolute;inset:0;border-radius:14px}
+.stretch-title:hover{color:var(--g)}
+.xsecrow{display:flex;align-items:center;gap:12px;padding:6px 0}
+.xsecrow .xico{border-radius:50%}
+.kebab .menu{top:44px}
+.xar:focus-within{z-index:5}
+a.d{text-decoration:none}
+/* Beat the global input:not(...) rule (higher specificity) for the search box and dropdowns. */
+.xsearch input.xsin{padding:0 14px 0 40px!important;height:42px;border-radius:10px;border-color:var(--line);background-color:var(--card)}
+select.xsel{height:42px;border-radius:10px;border-color:var(--line);background-color:var(--card);padding:0 32px 0 12px}
+/* Faculty dashboard polish (5 tiles fit one line each; AI rings side by side) */
+.xtiles[style*="--n:5"] .xtile,.xtiles .xtile{gap:12px;padding:16px}
+.xtiles .xtile .lab{font-size:13.5px;line-height:1.3}
+.xtiles .xtile .ms{font-size:11.5px;line-height:1.35}
+.xtiles .xtile .xico{width:40px;height:40px}
+.xpanel .meters{flex-wrap:nowrap;gap:0;margin-bottom:14px}
+.xpanel .meters>*{flex:1;min-width:0;padding-right:14px}
+.xpanel .meters>*+*{border-left:1px solid var(--line);padding:0 0 0 18px}
+.arow .pill{white-space:nowrap;flex:none}
+[data-testid="project-status"]{display:flex;flex-direction:column}
+[data-testid="project-status"] .xdonut{flex:1;justify-content:center}
+/* Faculty assessments polish: green active stage chip, compact rows, centred average, select chevrons */
+[data-testid="stage-filter"] .chip{padding:8px 16px;background:var(--card)}
+[data-testid="stage-filter"] .chip.on{background:var(--g);color:#0b0b0b;border-color:var(--g)}
+.xar{padding:12px 18px}
+.xar .avg{align-items:center;text-align:center}
+.xar .avg b{font-size:15px;font-weight:700}
+select.xsel{appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a3a3a3' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center}
+/* Reports polish: bar value labels (global .bar clips), compact centred table, plain KPI numbers */
+.xgbars .bar{overflow:visible;height:auto;background:none}
+.xgbars .area{margin-top:22px}
+[data-testid="report-kpis"] .xtile b.mono{font-family:inherit;font-size:24px}
+[data-testid="batch-table"] td.mono{font-family:inherit;white-space:nowrap;text-align:center}
+[data-testid="batch-table"] th:not(:first-child){text-align:center}
+[data-testid="batch-table"] td,[data-testid="batch-table"] th{padding-left:14px;padding-right:14px}
+[data-testid="batch-table"] td:first-child b{white-space:normal}
+[data-testid="batch-table"] td:last-child{text-align:center}
+.xph button.lnk2{background:none;border:0;padding:0;font:inherit;font-size:13px;cursor:pointer}

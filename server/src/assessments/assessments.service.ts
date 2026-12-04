@@ -1,0 +1,67 @@
+import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+import { DEFAULT_POLICY, DEFAULT_VIVA, type Policy, type VivaConfig } from '@projx/shared';
+import type { AuthUser } from '../auth/request-context';
+import { DB, type Db } from '../common/db';
+import { ApiException, forbidden } from '../common/errors';
+
+export const full = { course: { include: { term: { include: { programme: true } }, staff: true } }, sections: { include: { section: true } }, criteria: { orderBy: { position: 'asc' } }, exclusions: true, deliverables: { where: { removedAt: null }, orderBy: { position: 'asc' } } } satisfies Prisma.AssessmentInclude;
+export type FullAssessment = Prisma.AssessmentGetPayload<{ include: typeof full }>;
+
+export interface Issue { step: 1 | 2 | 3 | 4; message: string }
+
+@Injectable()
+export class AssessmentsService {
+  constructor(@Inject(DB) private db: Db) {}
+
+  /** Loads an assessment the caller may manage (faculty on the course). */
+  async own(u: AuthUser, id: string): Promise<FullAssessment> {
+    const a = await this.db.assessment.findUnique({ where: { id }, include: full });
+    if (!a) throw new ApiException('NOT_FOUND', 'Assessment not found.', HttpStatus.NOT_FOUND);
+    if (u.activeRole !== 'faculty' || !a.course.staff.some((s) => s.userId === u.id)) throw forbidden('This assessment is not in one of your courses.');
+    return a;
+  }
+
+  async policy(programmeId: string): Promise<{ version: number; data: Policy }> {
+    const p = await this.db.programmePolicy.findFirst({ where: { programmeId }, orderBy: { version: 'desc' } });
+    return { version: p?.version ?? 0, data: (p?.data as Policy) ?? DEFAULT_POLICY };
+  }
+
+  viva(a: { viva: unknown }): VivaConfig { return { ...DEFAULT_VIVA, ...((a.viva ?? {}) as Partial<VivaConfig>) }; }
+
+  /** Everything that blocks publishing, each pointing at the builder step that fixes it. */
+  async issues(a: FullAssessment): Promise<Issue[]> {
+    const out: Issue[] = [];
+    const term = a.course.term;
+    if (!a.title?.trim()) out.push({ step: 1, message: 'Give the assessment a title.' });
+    if (!a.sections.length) out.push({ step: 1, message: 'Choose at least one section.' });
+    if (!a.opensAt || !a.dueAt) out.push({ step: 1, message: 'Set the open and due dates.' });
+    else {
+      if (a.opensAt >= a.dueAt) out.push({ step: 1, message: 'The due date must be after the open date.' });
+      const end = new Date(term.endsOn); end.setUTCHours(23, 59, 59, 999);
+      if (a.opensAt < term.startsOn || a.dueAt > end) out.push({ step: 1, message: `Dates must fall inside the term (${term.startsOn.toISOString().slice(0, 10)} to ${term.endsOn.toISOString().slice(0, 10)}).` });
+    }
+    if (!a.deliverables.length) out.push({ step: 1, message: 'Add at least one thing for students to submit.' });
+    if (a.mode === 'team') {
+      if (!a.teamMin || !a.teamMax) out.push({ step: 1, message: 'Set the team size.' });
+      if (!a.teamLockAt) out.push({ step: 1, message: 'Set the team lock date.' });
+      else if (a.dueAt && a.teamLockAt >= a.dueAt) out.push({ step: 1, message: 'Teams must lock before the due date.' });
+    }
+    if (!a.criteria.length) out.push({ step: 2, message: 'Add the rubric.' });
+    else {
+      const total = a.criteria.reduce((s, c) => s + c.marks, 0);
+      if (Math.abs(total - 10) > 1e-9) out.push({ step: 2, message: `Rubric marks add up to ${total}. They must total 10.` });
+      const cos = new Map((await this.db.courseOutcome.findMany({ where: { courseId: a.courseId } })).map((c) => [c.id, c]));
+      // Pilot (2 Dec 2026): course outcomes are optional. Required only when the course has approved outcomes.
+      const useCos = [...cos.values()].some((c) => c.status === 'approved');
+      for (const c of useCos ? a.criteria : []) {
+        const co = c.courseOutcomeId ? cos.get(c.courseOutcomeId) : null;
+        if (!co) out.push({ step: 2, message: `“${c.name}” needs a course outcome.` });
+        else if (co.status !== 'approved') out.push({ step: 2, message: `${co.code} is waiting for the programme admin to approve it.` });
+      }
+    }
+    const u = (a.understanding ?? {}) as { summary?: string };
+    if ((u.summary ?? '').trim().length < 30) out.push({ step: 3, message: 'Describe the project in a few sentences under “How you’ll judge it”. The AI marks against this.' });
+    return out;
+  }
+}

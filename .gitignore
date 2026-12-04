@@ -1,0 +1,17 @@
+node_modules
+.env
+.env.*
+!.env.example
+.next
+dist
+.turbo
+coverage
+test-results
+playwright-report
+.DS_Store
+client/demo/raw
+client/demo/keep
+client/demo/*.mp4
+
+# Playwright MCP screenshots and snapshots (local user testing)
+.playwright-mcp/

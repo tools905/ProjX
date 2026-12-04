@@ -1,0 +1,972 @@
+// ProjX database schema (Supabase Postgres). Phase 1 MVP.
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["relationJoins"]
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum Role {
+  programme_admin
+  faculty
+  student
+
+  @@map("role")
+}
+
+enum ScopeType {
+  institution
+  programme
+  course
+
+  @@map("scope_type")
+}
+
+enum UserStatus {
+  active
+  invited
+  deactivated
+
+  @@map("user_status")
+}
+
+model Institution {
+  id              String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String
+  domainAllowlist String[]    @default([]) @map("domain_allowlist")
+  settings        Json        @default("{}")
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz
+  users           User[]
+  programmes      Programme[]
+
+  @@map("institutions")
+}
+
+/// id equals the Supabase auth.users id. Names are plain text in the MVP (decision 2 Dec 2026).
+model User {
+  id            String        @id @db.Uuid
+  institutionId String        @map("institution_id") @db.Uuid
+  institution   Institution   @relation(fields: [institutionId], references: [id])
+  email         String        @unique
+  name          String
+  rollNo        String?       @map("roll_no")
+  admissionNo   String?       @map("admission_no")
+  gender        String?
+  avatarUrl     String?       @map("avatar_url")
+  status        UserStatus    @default(active)
+  activeRole    Role?         @map("active_role")
+  lastLoginAt   DateTime?     @map("last_login_at") @db.Timestamptz
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+  memberships   Membership[]
+  courseStaff   CourseStaff[]
+  enrolments    Enrolment[]
+  adminOf       Programme[]   @relation("ProgrammeAdmin")
+  teamMembers   TeamMember[]
+  teamInvites   TeamInvite[]
+  ownedParts    ModulePart[]
+
+  @@map("users")
+}
+
+model Membership {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role
+  scopeType ScopeType @map("scope_type")
+  scopeId   String    @map("scope_id") @db.Uuid
+  createdBy String?   @map("created_by") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@unique([userId, role, scopeType, scopeId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  at         DateTime @default(now()) @db.Timestamptz
+  actorId    String?  @map("actor_id") @db.Uuid
+  activeRole Role?    @map("active_role")
+  action     String
+  entityType String?  @map("entity_type")
+  entityId   String?  @map("entity_id")
+  denied     Boolean  @default(false)
+  statusCode String?  @map("status_code")
+  after      Json?
+  ip         String?
+  userAgent  String?  @map("user_agent")
+  requestId  String?  @map("request_id")
+
+  @@index([actorId, at])
+  @@map("audit_log")
+}
+
+/// Every outgoing email lands here in the MVP; /outlook reads it. Gmail API delivery comes later.
+model EmailOutbox {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  to        String    @map("to_email")
+  subject   String
+  html      String
+  text      String?
+  kind      String
+  meta      Json      @default("{}")
+  sentAt    DateTime? @map("sent_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([createdAt])
+  @@map("email_outbox")
+}
+
+// ---------------- M1: programme setup ----------------
+
+enum OutcomeKind {
+  PO
+  PSO
+
+  @@map("outcome_kind")
+}
+
+enum TermStatus {
+  draft
+  active
+  closed
+
+  @@map("term_status")
+}
+
+enum CoStatus {
+  proposed
+  approved
+
+  @@map("co_status")
+}
+
+enum EnrolmentStatus {
+  active
+  removed
+
+  @@map("enrolment_status")
+}
+
+enum ImportKind {
+  students
+  staff
+  teams
+
+  @@map("import_kind")
+}
+
+enum ImportStatus {
+  uploaded
+  validating
+  validated
+  committing
+  committed
+  failed
+  undone
+
+  @@map("import_status")
+}
+
+enum InviteStatus {
+  pending
+  accepted
+  revoked
+
+  @@map("invite_status")
+}
+
+/// One programme per admin (decision 2 Dec 2026).
+model Programme {
+  id             String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  institutionId  String            @map("institution_id") @db.Uuid
+  institution    Institution       @relation(fields: [institutionId], references: [id])
+  code           String
+  name           String
+  adminId        String?           @unique @map("admin_id") @db.Uuid
+  admin          User?             @relation("ProgrammeAdmin", fields: [adminId], references: [id])
+  outcomeVersion Int               @default(1) @map("outcome_version")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+  outcomes       Outcome[]
+  terms          Term[]
+  policies       ProgrammePolicy[]
+  templates      RubricTemplate[]
+  imports        Import[]
+  invites        StaffInvite[]
+
+  @@unique([institutionId, code])
+  @@map("programmes")
+}
+
+model Outcome {
+  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  programmeId String      @map("programme_id") @db.Uuid
+  programme   Programme   @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+  kind        OutcomeKind
+  code        String
+  title       String
+  description String?
+  position    Int         @default(0)
+  version     Int         @default(1)
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  coLinks     CoPo[]
+
+  @@unique([programmeId, version, code])
+  @@map("outcomes")
+}
+
+model Term {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  programmeId  String     @map("programme_id") @db.Uuid
+  programme    Programme  @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+  name         String
+  startsOn     DateTime   @map("starts_on") @db.Date
+  endsOn       DateTime   @map("ends_on") @db.Date
+  gradingDueOn DateTime?  @map("grading_due_on") @db.Date
+  status       TermStatus @default(draft)
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+  courses      Course[]
+
+  @@map("terms")
+}
+
+model Course {
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  termId      String          @map("term_id") @db.Uuid
+  term        Term            @relation(fields: [termId], references: [id], onDelete: Cascade)
+  code        String
+  name        String
+  credits     Int             @default(4)
+  semester    Int?
+  /// Faculty archive a finished course (F-PROG-12): hidden from faculty dashboards, data kept.
+  archivedAt  DateTime?       @map("archived_at") @db.Timestamptz
+  archivedBy  String?         @map("archived_by") @db.Uuid
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+  sections    Section[]
+  staff       CourseStaff[]
+  outcomes    CourseOutcome[]
+  assessments Assessment[]
+
+  @@unique([termId, code])
+  @@map("courses")
+}
+
+model Section {
+  id          String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  courseId    String              @map("course_id") @db.Uuid
+  course      Course              @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  name        String
+  batch       String?
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  enrolments  Enrolment[]
+  assessments AssessmentSection[]
+
+  @@unique([courseId, name])
+  @@map("sections")
+}
+
+model CourseStaff {
+  courseId  String   @map("course_id") @db.Uuid
+  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  userId    String   @map("user_id") @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  isOwner   Boolean  @default(false) @map("is_owner")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@id([courseId, userId])
+  @@map("course_staff")
+}
+
+model Enrolment {
+  id        String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sectionId String          @map("section_id") @db.Uuid
+  section   Section         @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  userId    String          @map("user_id") @db.Uuid
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status    EnrolmentStatus @default(active)
+  importId  String?         @map("import_id") @db.Uuid
+  createdAt DateTime        @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime        @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@unique([sectionId, userId])
+  @@index([userId])
+  @@map("enrolments")
+}
+
+model CourseOutcome {
+  id         String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  courseId   String            @map("course_id") @db.Uuid
+  course     Course            @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  code       String
+  statement  String
+  bloomLevel String?           @map("bloom_level")
+  status     CoStatus          @default(proposed)
+  proposedBy String?           @map("proposed_by") @db.Uuid
+  approvedBy String?           @map("approved_by") @db.Uuid
+  approvedAt DateTime?         @map("approved_at") @db.Timestamptz
+  position   Int               @default(0)
+  createdAt  DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt  DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+  poLinks    CoPo[]
+  criteria   RubricCriterion[]
+
+  @@unique([courseId, code])
+  @@map("course_outcomes")
+}
+
+/// CO-PO correlation strength 1..3 (BR: no zero rows stored).
+model CoPo {
+  courseOutcomeId String        @map("course_outcome_id") @db.Uuid
+  courseOutcome   CourseOutcome @relation(fields: [courseOutcomeId], references: [id], onDelete: Cascade)
+  outcomeId       String        @map("outcome_id") @db.Uuid
+  outcome         Outcome       @relation(fields: [outcomeId], references: [id], onDelete: Cascade)
+  strength        Int           @db.SmallInt
+
+  @@id([courseOutcomeId, outcomeId])
+  @@map("co_po")
+}
+
+/// Versioned: every save creates a new row. Assessments snapshot the version they were published under.
+model ProgrammePolicy {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  programmeId String    @map("programme_id") @db.Uuid
+  programme   Programme @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+  version     Int
+  data        Json
+  createdBy   String?   @map("created_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([programmeId, version])
+  @@map("programme_policies")
+}
+
+model RubricTemplate {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  programmeId String    @map("programme_id") @db.Uuid
+  programme   Programme @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  kind        String
+  criteria    Json
+  published   Boolean   @default(false)
+  usedCount   Int       @default(0) @map("used_count")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("rubric_templates")
+}
+
+model StaffInvite {
+  id          String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  programmeId String       @map("programme_id") @db.Uuid
+  programme   Programme    @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+  userId      String       @map("user_id") @db.Uuid
+  email       String
+  name        String
+  role        Role
+  note        String?
+  status      InviteStatus @default(pending)
+  expiresAt   DateTime     @map("expires_at") @db.Timestamptz
+  invitedBy   String?      @map("invited_by") @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("staff_invites")
+}
+
+model Import {
+  id          String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  programmeId String       @map("programme_id") @db.Uuid
+  programme   Programme    @relation(fields: [programmeId], references: [id], onDelete: Cascade)
+  kind        ImportKind
+  fileName    String       @map("file_name")
+  sectionId   String?      @map("section_id") @db.Uuid
+  columnMap   Json?        @map("column_map")
+  sendInvites Boolean      @default(false) @map("send_invites")
+  status      ImportStatus @default(uploaded)
+  totals      Json         @default("{}")
+  createdBy   String?      @map("created_by") @db.Uuid
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+  undoneAt    DateTime?    @map("undone_at") @db.Timestamptz
+  rows        ImportRow[]
+
+  @@map("imports")
+}
+
+model ImportRow {
+  id          String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  importId    String  @map("import_id") @db.Uuid
+  import      Import  @relation(fields: [importId], references: [id], onDelete: Cascade)
+  rowNo       Int     @map("row_no")
+  data        Json
+  errors      Json    @default("[]")
+  skipped     Boolean @default(false)
+  createdUser Boolean @default(false) @map("created_user")
+  userId      String? @map("user_id") @db.Uuid
+  enrolmentId String? @map("enrolment_id") @db.Uuid
+
+  @@index([importId, rowNo])
+  @@map("import_rows")
+}
+
+// ---------------- M2: assessments & rubrics ----------------
+
+enum AssessmentStatus {
+  draft
+  published
+  closed
+
+  @@map("assessment_status")
+}
+
+enum AssessmentMode {
+  individual
+  team
+
+  @@map("assessment_mode")
+}
+
+model Assessment {
+  id                   String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  courseId             String                @map("course_id") @db.Uuid
+  course               Course                @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title                String
+  kind                 String                @default("capstone")
+  mode                 AssessmentMode        @default(individual)
+  teamMin              Int?                  @map("team_min")
+  teamMax              Int?                  @map("team_max")
+  teamLockAt           DateTime?             @map("team_lock_at") @db.Timestamptz
+  opensAt              DateTime?             @map("opens_at") @db.Timestamptz
+  dueAt                DateTime?             @map("due_at") @db.Timestamptz
+  /// null = programme default (snapshot at publish)
+  latePolicy           Json?                 @map("late_policy")
+  brief                String                @default("")
+  weightPct            Int?                  @map("weight_pct")
+  /// { lengthMin, questions, focus[], requireCamera }
+  viva                 Json                  @default("{}")
+  status               AssessmentStatus      @default(draft)
+  policyVersion        Int?                  @map("policy_version")
+  publishedAt          DateTime?             @map("published_at") @db.Timestamptz
+  createdBy            String?               @map("created_by") @db.Uuid
+  clonedFrom           String?               @map("cloned_from") @db.Uuid
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz
+  sections             AssessmentSection[]
+  criteria             RubricCriterion[]
+  revisions            RubricRevision[]
+  exclusions           ExclusionFile[]
+  /// M3: faculty toggle; false = team-mates must share a section
+  crossSectionTeams    Boolean               @default(false) @map("cross_section_teams")
+  /// M3: automatic nudges (BR-50), on by default
+  autoNudges           Boolean               @default(true) @map("auto_nudges")
+  teamsLocked          Boolean               @default(false) @map("teams_locked")
+  /// set once the lock date has been processed, so a manual unlock is not undone
+  autoLockedAt         DateTime?             @map("auto_locked_at") @db.Timestamptz
+  deliverables         DeliverableItem[]
+  deliverableRevisions DeliverableRevision[]
+  teams                Team[]
+  submissions          Submission[]
+  nudges               Nudge[]
+  sourceOfTruths       SourceOfTruth[]
+  evaluations          Evaluation[]
+  similarityMatches    SimilarityMatch[]
+  /// Pilot: faculty's overall understanding of the project { summary, goals, mustHave, ignore, notes }
+  understanding        Json?
+  similarityThreshold  Int                   @default(40) @map("similarity_threshold")
+  similarityPenaltyPct Int                   @default(20) @map("similarity_penalty_pct")
+  resultsPublishedAt   DateTime?             @map("results_published_at") @db.Timestamptz
+  /// set when evaluation was started automatically at the deadline (once)
+  autoEvaluatedAt      DateTime?             @map("auto_evaluated_at") @db.Timestamptz
+
+  @@index([courseId])
+  @@map("assessments")
+}
+
+model AssessmentSection {
+  assessmentId String     @map("assessment_id") @db.Uuid
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  sectionId    String     @map("section_id") @db.Uuid
+  section      Section    @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  @@id([assessmentId, sectionId])
+  @@map("assessment_sections")
+}
+
+/// Marks across criteria total 10 (BR-05). One CO per criterion; POs derive from the CO-PO matrix.
+model RubricCriterion {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId    String         @map("assessment_id") @db.Uuid
+  assessment      Assessment     @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  position        Int
+  name            String
+  description     String         @default("")
+  marks           Float
+  courseOutcomeId String?        @map("course_outcome_id") @db.Uuid
+  courseOutcome   CourseOutcome? @relation(fields: [courseOutcomeId], references: [id], onDelete: SetNull)
+  /// optional [{ label, points, descriptor }]
+  levels          Json?
+  /// Pilot: how faculty judge this criterion { excellent, average, weak, mustHave, mistakes, ignore }
+  guide           Json?
+
+  @@index([assessmentId])
+  @@map("rubric_criteria")
+}
+
+/// Rubric changes after publish: reason required, before/after kept.
+model RubricRevision {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId String     @map("assessment_id") @db.Uuid
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  reason       String
+  before       Json
+  after        Json
+  createdBy    String?    @map("created_by") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("rubric_revisions")
+}
+
+/// Starter code / templates excluded from similarity (used by M4).
+model ExclusionFile {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId String     @map("assessment_id") @db.Uuid
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  name         String
+  path         String
+  size         Int
+  sha256       String
+  uploadedBy   String?    @map("uploaded_by") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("exclusion_files")
+}
+
+// ---------------- M3: teams & submission ----------------
+
+enum DeliverableKind {
+  file
+  repo
+  url
+  text
+
+  @@map("deliverable_kind")
+}
+
+/// "What to submit", configured by faculty like form fields. Removed items keep their row (removedAt) so old versions still read.
+model DeliverableItem {
+  id           String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId String          @map("assessment_id") @db.Uuid
+  assessment   Assessment      @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  position     Int
+  kind         DeliverableKind
+  label        String
+  help         String          @default("")
+  required     Boolean         @default(true)
+  /// file: { types[], maxMb, maxFiles } · text: { long, maxWords }
+  config       Json            @default("{}")
+  removedAt    DateTime?       @map("removed_at") @db.Timestamptz
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([assessmentId])
+  @@map("deliverable_items")
+}
+
+model DeliverableRevision {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId String     @map("assessment_id") @db.Uuid
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  reason       String
+  before       Json
+  after        Json
+  createdBy    String?    @map("created_by") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("deliverable_revisions")
+}
+
+model Team {
+  id           String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId String       @map("assessment_id") @db.Uuid
+  assessment   Assessment   @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  name         String
+  createdBy    String       @map("created_by") @db.Uuid
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  members      TeamMember[]
+  invites      TeamInvite[]
+
+  @@unique([assessmentId, name])
+  @@map("teams")
+}
+
+/// One team per student per assessment (unique assessment + user).
+model TeamMember {
+  teamId       String   @map("team_id") @db.Uuid
+  team         Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  assessmentId String   @map("assessment_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  addedBy      String?  @map("added_by") @db.Uuid
+  joinedAt     DateTime @default(now()) @map("joined_at") @db.Timestamptz
+
+  @@id([teamId, userId])
+  @@unique([assessmentId, userId])
+  @@map("team_members")
+}
+
+enum TeamInviteStatus {
+  pending
+  accepted
+  declined
+  cancelled
+
+  @@map("team_invite_status")
+}
+
+model TeamInvite {
+  id        String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  teamId    String           @map("team_id") @db.Uuid
+  team      Team             @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  inviteeId String           @map("invitee_id") @db.Uuid
+  invitee   User             @relation(fields: [inviteeId], references: [id], onDelete: Cascade)
+  invitedBy String           @map("invited_by") @db.Uuid
+  status    TeamInviteStatus @default(pending)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([inviteeId, status])
+  @@map("team_invites")
+}
+
+enum SubmissionStatus {
+  draft
+  submitted
+
+  @@map("submission_status")
+}
+
+enum ProcessingState {
+  received
+  scanned
+  waiting_checks
+  failed
+
+  @@map("processing_state")
+}
+
+/// One per team (team work) or per student (individual). ownerKey = teamId or userId.
+model Submission {
+  id             String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId   String              @map("assessment_id") @db.Uuid
+  assessment     Assessment          @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  ownerKey       String              @map("owner_key") @db.Uuid
+  teamId         String?             @map("team_id") @db.Uuid
+  userId         String?             @map("user_id") @db.Uuid
+  status         SubmissionStatus    @default(draft)
+  /// draft answers by item id: text/url = string, repo = { url, fullName, branch, commit }
+  answers        Json                @default("{}")
+  processing     ProcessingState?
+  processingNote String?             @map("processing_note")
+  needsUpdate    Boolean             @default(false) @map("needs_update")
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+  files          SubmissionFile[]
+  versions       SubmissionVersion[]
+  parts          ModulePart[]
+  declarations   Declaration[]
+
+  @@unique([assessmentId, ownerKey])
+  @@map("submissions")
+}
+
+/// Files in the working copy. Versions keep their own snapshot, so storage objects are never deleted once submitted.
+model SubmissionFile {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  submissionId String     @map("submission_id") @db.Uuid
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  itemId       String     @map("item_id") @db.Uuid
+  name         String
+  path         String
+  size         Int
+  mime         String     @default("application/octet-stream")
+  sha256       String?
+  uploadedBy   String     @map("uploaded_by") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([submissionId])
+  @@map("submission_files")
+}
+
+/// Immutable receipt of one submit (BR-12). All versions kept; the latest is active.
+model SubmissionVersion {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  submissionId String     @map("submission_id") @db.Uuid
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  number       Int
+  receiptCode  String     @unique @map("receipt_code")
+  submittedBy  String     @map("submitted_by") @db.Uuid
+  submittedAt  DateTime   @default(now()) @map("submitted_at") @db.Timestamptz
+  late         Boolean    @default(false)
+  lateDays     Int        @default(0) @map("late_days")
+  penaltyPct   Float      @default(0) @map("penalty_pct")
+  fingerprint  String
+  /// [{ itemId, label, name, size, sha256, path }]
+  files        Json
+  /// [{ itemId, label, kind, value }]
+  answers      Json
+  /// [{ name, ownerId, ownerName }]
+  parts        Json       @default("[]")
+
+  @@unique([submissionId, number])
+  @@map("submission_versions")
+}
+
+/// A team's part (BR-10). ownerId = the member who claims it.
+model ModulePart {
+  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  submissionId String        @map("submission_id") @db.Uuid
+  submission   Submission    @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  position     Int
+  name         String
+  ownerId      String?       @map("owner_id") @db.Uuid
+  owner        User?         @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  reviews      ClaimReview[]
+
+  @@index([submissionId])
+  @@map("module_parts")
+}
+
+enum ClaimVerdict {
+  confirm
+  dispute
+
+  @@map("claim_verdict")
+}
+
+/// A teammate confirms or disputes a claim (BR-11). Faculty resolve disputes.
+model ClaimReview {
+  id         String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  partId     String       @map("part_id") @db.Uuid
+  part       ModulePart   @relation(fields: [partId], references: [id], onDelete: Cascade)
+  reviewerId String       @map("reviewer_id") @db.Uuid
+  verdict    ClaimVerdict
+  reason     String?
+  resolvedAt DateTime?    @map("resolved_at") @db.Timestamptz
+  resolvedBy String?      @map("resolved_by") @db.Uuid
+  resolution String?
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([partId, reviewerId])
+  @@map("claim_reviews")
+}
+
+/// Own-work declaration for the next submit; cleared after each submit.
+model Declaration {
+  submissionId String     @map("submission_id") @db.Uuid
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  userId       String     @map("user_id") @db.Uuid
+  at           DateTime   @default(now()) @db.Timestamptz
+
+  @@id([submissionId, userId])
+  @@map("declarations")
+}
+
+/// Every nudge sent (manual or automatic). Used for "last nudged", the 12 h cooldown and de-duplication.
+model Nudge {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId String     @map("assessment_id") @db.Uuid
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  userId       String     @map("user_id") @db.Uuid
+  kind         String
+  sentBy       String?    @map("sent_by") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([assessmentId, userId])
+  @@map("nudges")
+}
+
+// ---------------- Pilot: AI evaluation ----------------
+
+/// The frozen basis for every evaluation of an assessment. v1 at publish; each upheld grievance adds a clarification as a new version.
+model SourceOfTruth {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId String     @map("assessment_id") @db.Uuid
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  version      Int
+  /// { title, brief, understanding, deliverables[], criteria[{ id, name, description, marks, levels, guide }], clarifications[{ criterionId, text, fromGrievanceId, at }] }
+  data         Json
+  reason       String
+  createdBy    String?    @map("created_by") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([assessmentId, version])
+  @@map("sources_of_truth")
+}
+
+/// Text the AI reads for one submitted version (files + repo), plus Git contribution per member.
+model SubmissionText {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  submissionId String   @map("submission_id") @db.Uuid
+  version      Int
+  /// [{ source, text }]
+  parts        Json
+  chars        Int
+  /// { byEmail/login: { commits, files } } from the repo, or null
+  git          Json?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([submissionId, version])
+  @@map("submission_texts")
+}
+
+enum EvaluationState {
+  queued
+  running
+  done
+  failed
+
+  @@map("evaluation_state")
+}
+
+/// One isolated AI evaluation of one submission version against one source-of-truth version.
+model Evaluation {
+  id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId   String           @map("assessment_id") @db.Uuid
+  assessment     Assessment       @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  submissionId   String           @map("submission_id") @db.Uuid
+  version        Int
+  truthVersion   Int              @map("truth_version")
+  state          EvaluationState  @default(queued)
+  error          String?
+  /// sum of criterion scores, before penalty
+  total          Float?
+  similarityPct  Float?           @map("similarity_pct")
+  penaltyPct     Float            @default(0) @map("penalty_pct")
+  latePenaltyPct Float            @default(0) @map("late_penalty_pct")
+  final          Float?
+  needsReview    Boolean          @default(false) @map("needs_review")
+  summary        String?
+  /// [{ name, userId, parts[], commits, files, note }]
+  contributions  Json             @default("[]")
+  current        Boolean          @default(true)
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  finishedAt     DateTime?        @map("finished_at") @db.Timestamptz
+  scores         CriterionScore[]
+  grievances     Grievance[]
+
+  @@index([assessmentId, current])
+  @@index([submissionId])
+  @@map("evaluations")
+}
+
+model CriterionScore {
+  id           String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  evaluationId String      @map("evaluation_id") @db.Uuid
+  evaluation   Evaluation  @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  criterionId  String      @map("criterion_id") @db.Uuid
+  position     Int
+  name         String
+  max          Float
+  scoreA       Float       @map("score_a")
+  scoreB       Float       @map("score_b")
+  score        Float
+  /// the two models disagree by more than 1 point (BR-24)
+  red          Boolean     @default(false)
+  reasoning    String
+  /// [{ quote, source }]
+  evidence     Json        @default("[]")
+  adjusted     Float?
+  adjustReason String?     @map("adjust_reason")
+  adjustedBy   String?     @map("adjusted_by") @db.Uuid
+  grievances   Grievance[]
+
+  @@index([evaluationId])
+  @@map("criterion_scores")
+}
+
+/// The only cross-project step: text overlap between two submissions of the same assessment.
+model SimilarityMatch {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId String     @map("assessment_id") @db.Uuid
+  assessment   Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  aId          String     @map("a_id") @db.Uuid
+  bId          String     @map("b_id") @db.Uuid
+  pct          Float
+  /// [{ a, b }] matching passages
+  passages     Json
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([assessmentId, aId, bId])
+  @@map("similarity_matches")
+}
+
+enum GrievanceState {
+  open
+  upheld
+  rejected
+
+  @@map("grievance_state")
+}
+
+/// Student challenges a criterion's reasoning after publish. An upheld ruling becomes a clarification in the source of truth.
+model Grievance {
+  id            String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  evaluationId  String          @map("evaluation_id") @db.Uuid
+  evaluation    Evaluation      @relation(fields: [evaluationId], references: [id], onDelete: Cascade)
+  scoreId       String?         @map("score_id") @db.Uuid
+  score         CriterionScore? @relation(fields: [scoreId], references: [id], onDelete: SetNull)
+  raisedBy      String          @map("raised_by") @db.Uuid
+  text          String
+  state         GrievanceState  @default(open)
+  ruling        String?
+  clarification String?
+  ruledBy       String?         @map("ruled_by") @db.Uuid
+  ruledAt       DateTime?       @map("ruled_at") @db.Timestamptz
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([evaluationId])
+  @@map("grievances")
+}
+
+/// Every AI call: what for, which model, how long, whether it worked. No student text is stored here.
+model AiCall {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  purpose   String
+  model     String
+  ms        Int
+  ok        Boolean
+  error     String?
+  tokensIn  Int?     @map("tokens_in")
+  tokensOut Int?     @map("tokens_out")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([createdAt])
+  @@map("ai_calls")
+}
+
+/// In-app notifications (the bell). Every app email also creates one, so alerts reach people even when email is not delivered.
+model Notification {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  kind      String
+  title     String
+  body      String    @default("")
+  url       String?
+  readAt    DateTime? @map("read_at") @db.Timestamptz
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([userId, createdAt])
+  @@map("notifications")
+}

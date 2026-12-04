@@ -1,0 +1,22 @@
+# Backup keep-alive: pings the API (Render) and web app (Vercel) every 10 minutes, so Render's free plan
+# does not put the API to sleep even after a deploy or restart (the API also pings itself).
+# Set repository variables (Settings → Secrets and variables → Actions → Variables):
+#   PROJX_API_URL  e.g. https://projx-api.onrender.com
+#   PROJX_WEB_URL  e.g. https://projx.vercel.app
+# GitHub may delay scheduled runs by a few minutes, and pauses them after 60 days with no commits.
+name: keep-alive
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping API
+        if: ${{ vars.PROJX_API_URL != '' }}
+        run: curl -fsS --max-time 90 "${{ vars.PROJX_API_URL }}/v1/health" || echo "API ping failed"
+      - name: Ping web app
+        if: ${{ vars.PROJX_WEB_URL != '' }}
+        run: curl -fsS --max-time 60 -o /dev/null "${{ vars.PROJX_WEB_URL }}/login" || echo "Web ping failed"
