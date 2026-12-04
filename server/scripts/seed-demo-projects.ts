@@ -1,12 +1,17 @@
 /**
- * Creates 3 small demo projects through the real API, so the real AI marks them:
- *  1. "GenAI Customer Support Assistant" (team): 2 teams submit, AI evaluates, faculty PUBLISH results.
- *  2. "Customer Churn Prediction" (individual): 4 students (one near-copy) submit, AI evaluates, faculty PUBLISH results.
+ * Demo data for every page, created through the real API so the real AI marks the projects:
+ *  1. "GenAI Customer Support Assistant" (team): 3 teams submit, AI evaluates, faculty PUBLISH results; one grievance
+ *     upheld (becomes a clarification, project re-marked), one mark changed by faculty with a reason.
+ *  2. "Customer Churn Prediction" (individual): 4 students (one near-copy) submit, AI evaluates, faculty PUBLISH results;
+ *     one grievance waiting for faculty, one rejected.
  *  3. "Prompt Engineering Playbook" (individual): open, nobody has submitted (try submitting as Diya).
+ *  4. "Gen AI for Business Capstone" (individual): a draft with a weightage rubric, guidelines and syllabus, not published.
+ * Every Excel download then has rows: faculty Results and Reports, the programme Overview, the student import template.
  * Faculty: Prof. R. Menon (CS4101, CSE Sec A). Demo students: Diya, Kiran, Meera, Arjun, Rahul, Sneha.
  *
  * Needs the API running (local or deployed): API_URL=http://localhost:4000 by default.
  * Run after reset-demo-data.ts:  cd server && npx tsx scripts/seed-demo-projects.ts
+ * Local stand-in auth (no Supabase): LOCAL_JWT=1 signs tokens with SUPABASE_JWT_SECRET for the seeded users.
  */
 import './_seed-env';
 import { NestFactory } from '@nestjs/core';
@@ -25,6 +30,15 @@ const D = '@demo.projx.in';
 const tokens = new Map<string, string>();
 async function tok(local: string) {
   if (tokens.has(local)) return tokens.get(local)!;
+  if (process.env.LOCAL_JWT === '1') {
+    const { SignJWT } = await import('jose');
+    const ctx = await context();
+    const u = await ctx.get<Db>(DB).user.findFirstOrThrow({ where: { email: local + D } });
+    const t = await new SignJWT({ role: 'authenticated' }).setProtectedHeader({ alg: 'HS256' }).setSubject(u.id).setIssuer(`${env.SUPABASE_URL}/auth/v1`)
+      .setAudience('authenticated').setExpirationTime('2h').sign(new TextEncoder().encode(env.SUPABASE_JWT_SECRET!));
+    tokens.set(local, t);
+    return t;
+  }
   const admin = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
   const anon = createClient(env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY!, { auth: { persistSession: false } });
   const { data, error } = await admin.auth.admin.generateLink({ type: 'magiclink', email: local + D });
@@ -53,7 +67,7 @@ async function setup(o: { title: string; mode: 'team' | 'individual'; brief: str
   let a = await call(F, 'GET', `/v1/assessments/${id}`);
   const secA = a.sections.find((s: any) => s.name === 'CSE Sec A');
   await call(F, 'PATCH', `/v1/assessments/${id}`, { title: o.title, mode: o.mode, brief: o.brief, sectionIds: [secA.id], opensAt: iso(-24), dueAt: iso(24 * 10), weightPct: 40,
-    latePolicy: { allowed: true, graceDays: 2, penaltyPctPerDay: 10 }, ...(o.mode === 'team' ? { teamMax: 3, teamLockAt: iso(24 * 5) } : {}) });
+    latePolicy: { allowed: true, graceDays: 2, penaltyPctPerDay: 10 }, ...(o.mode === 'team' ? { teamMax: 2, teamLockAt: iso(24 * 5) } : {}) }); // demo teams are pairs
   const cos = a.cos.filter((c: any) => c.status === 'approved');
   // Weightage-based rubric: total marks plus each criterion's share (%).
   const totalMarks = o.criteria.reduce((n, c) => n + c.marks, 0);
@@ -81,6 +95,13 @@ async function submit(who: string, id: string, answers: Record<string, string>, 
   console.log(`  ${who} submitted ${s.receipt.code}`);
 }
 
+/** A student raises a grievance about one criterion of their published result. */
+async function grievance(who: string, id: string, criterion: string, text: string) {
+  const r = await call(who, 'GET', `/v1/student/grades/${id}`);
+  const s = r.result?.scores?.find((x: any) => x.name === criterion);
+  if (s) { await call(who, 'POST', `/v1/student/grades/${id}/grievances`, { scoreId: s.id, text }); console.log(`  ${who} raised a grievance about ${criterion}`); }
+}
+
 async function team(id: string, name: string, lead: string, mates: string[]) {
   const t = await call(lead, 'POST', `/v1/student/assessments/${id}/team`, { name });
   const classmates = (await call(lead, 'GET', `/v1/student/assessments/${id}/classmates`)).items;
@@ -98,9 +119,10 @@ async function team(id: string, name: string, lead: string, mates: string[]) {
  * Done in this process, not through the shared queue, so the live API's worker doesn't pick these up.
  */
 let app: Awaited<ReturnType<typeof NestFactory.createApplicationContext>> | null = null;
+const context = async () => (app ??= await NestFactory.createApplicationContext(AppModule, { logger: ['error', 'warn'] }));
 async function evaluated(id: string, n: number) {
-  app ??= await NestFactory.createApplicationContext(AppModule, { logger: ['error', 'warn'] });
-  const db = app.get<Db>(DB), evals = app.get(EvaluationService), truth = app.get(TruthService);
+  await context();
+  const db = app!.get<Db>(DB), evals = app!.get(EvaluationService), truth = app!.get(TruthService);
   const t = (await truth.latest(id))!;
   const subs = await db.submission.findMany({ where: { assessmentId: id, versions: { some: {} } }, include: { versions: { orderBy: { number: 'desc' }, take: 1 } } });
   const rows = [];
@@ -109,7 +131,8 @@ async function evaluated(id: string, n: number) {
   for (let i = 0; i < rows.length; i += 3) await Promise.all(rows.slice(i, i + 3).map((e) => evals.runProject(e.id).catch((err) => console.log('  failed:', (err as Error).message))));
   await evals.similarity(id);
   const r = await call(F, 'GET', `/v1/assessments/${id}/results`);
-  for (const x of r.rows) console.log(`   #${x.rank} ${x.name.padEnd(22)} ${String(x.final).padStart(5)} / 10${x.penaltyPct ? `  (copying ${x.similarityPct}% → −${x.penaltyPct}%)` : ''}${x.needsReview ? '  [Check]' : ''}`);
+  const max = r.criteria.reduce((t: number, c: any) => t + c.max, 0);
+  for (const x of r.rows) console.log(`   #${x.rank} ${x.name.padEnd(22)} ${String(x.final).padStart(5)} / ${max}${x.penaltyPct ? `  (copying ${x.similarityPct}% → −${x.penaltyPct}%)` : ''}${x.needsReview ? '  [Check]' : ''}`);
   return r;
 }
 
@@ -138,9 +161,22 @@ async function evaluated(id: string, n: number) {
   await team(p1, 'Team Pulse', 'rohan.mehta', ['divya.nair']);
   await submit('rohan.mehta', p1, { 'Project report': 'We chunked the knowledge base into 400-token pieces with 50-token overlap and used text-embedding-3-small, retrieving the top 4 chunks. We did not compare other settings because of time. Each answer lists the source article at the end. If no chunk is relevant the bot says it is not sure, but it still tries to answer. We checked 40 questions by hand: 31 were fully correct, 6 partly correct and 3 wrong, mostly when the answer was spread across two articles. We would test chunk sizes next.' },
     [{ name: 'Retrieval pipeline', owner: 'rohan.mehta' }, { name: 'Answer formatting and testing', owner: 'divya.nair' }], ['divya.nair']);
-  await evaluated(p1, 3);
+  const r1 = await evaluated(p1, 3);
   await call(F, 'POST', `/v1/assessments/${p1}/results/publish`);
   console.log('  results published');
+  // Faculty change one mark (with a reason), and a grievance is upheld: its ruling becomes a clarification for the AI.
+  const pulse = r1.rows.find((x: any) => x.name === 'Team Pulse');
+  if (pulse) {
+    const d = await call(F, 'GET', `/v1/evaluations/${pulse.evaluationId}`);
+    const s = d.scores.find((x: any) => x.name === 'Evaluation') ?? d.scores[0];
+    await call(F, 'POST', `/v1/evaluations/${pulse.evaluationId}/scores/${s.id}`, { score: Math.min(s.max, Math.round((s.score + 0.5) * 2) / 2), reason: 'They checked 40 answers by hand and explained the errors; that is a fair method for this size.' });
+    console.log(`  faculty adjusted Team Pulse · ${s.name}`);
+  }
+  await grievance('meera.krishnan', p1, 'Evaluation', 'We tested twenty real customer questions and wrote down which ones failed. That is an evaluation, even if it is small.');
+  const g1 = (await call(F, 'GET', `/v1/assessments/${p1}/results`)).grievances.find((g: any) => g.state === 'open');
+  if (g1) await call(F, 'POST', `/v1/grievances/${g1.id}/rule`, { uphold: true, ruling: 'Fair point: a small hand-checked test set counts as an evaluation, though it earns less than a labelled set.',
+    clarification: 'A small hand-checked test set (about 20 questions) counts as an evaluation method; give partial credit, more when failures are analysed.' });
+  console.log('  grievance upheld (re-marking queued for the live API)');
 
   console.log('2. Customer Churn Prediction (individual, evaluated, waiting for faculty)');
   const p2 = await setup({
@@ -162,6 +198,11 @@ async function evaluated(id: string, n: number) {
   await evaluated(p2, 4);
   await call(F, 'POST', `/v1/assessments/${p2}/results/publish`);
   console.log('  results published');
+  await grievance('sneha.iyer', p2, 'Modelling and validation', 'I reported accuracy because the teacher said accuracy in class. I also tried two models before choosing random forest.');
+  await grievance('nikhil.kumar', p2, 'Business recommendation', 'My recommendation is concrete: a discount to move to yearly plans, aimed at month-to-month customers.');
+  const g2 = (await call(F, 'GET', `/v1/assessments/${p2}/results`)).grievances.find((g: any) => g.state === 'open' && /yearly/.test(g.text));
+  if (g2) await call(F, 'POST', `/v1/grievances/${g2.id}/rule`, { uphold: false, ruling: 'The action is clear, but it is not tied to the model’s drivers or an expected impact, which the criterion asks for.' });
+  console.log('  grievances: one waiting for faculty, one rejected');
 
   console.log('3. Prompt Engineering Playbook (individual, open)');
   await setup({
@@ -175,6 +216,18 @@ async function evaluated(id: string, n: number) {
     ],
     items: [{ kind: 'text', label: 'Playbook', help: 'Paste your playbook.', required: true, config: { long: true, maxWords: 1500 } }],
   });
+  console.log('4. Gen AI for Business Capstone (draft: weightage rubric, guidelines, syllabus)');
+  {
+    const course = (await call(F, 'GET', '/v1/faculty/courses')).items.find((c: any) => c.code === 'CS4101');
+    const { id } = await call(F, 'POST', '/v1/assessments', { courseId: course.id, title: 'Gen AI for Business Capstone' });
+    await call(F, 'PATCH', `/v1/assessments/${id}`, { mode: 'team', teamMax: 3, brief: 'Pick one of six business problems and build a working generative-AI solution with a human review step. Submit the project overview, deliverables and screenshots.' });
+    await call(F, 'PUT', `/v1/assessments/${id}/rubric`, { totalMarks: 25, criteria: [['Clarity of Problem Statement', 20], ['Approach to the Capstone', 20], ['Quality of Outcome', 25], ['Variety of Tools/Applications used', 15], ['Applicability of the Solution', 20]]
+      .map(([name, weightPct]) => ({ name, description: '', weightPct, courseOutcomeId: null, levels: null })) }); // COs are mapped automatically
+    for (const [doc, text] of [['guidelines', 'Capstone guidelines: choose one business problem (market insights, project delivery, team matching, vendor comparison, brand-safe content, cost and sustainability). Use synthetic or anonymised data, show one working journey from input to useful output, include a human review point, and define one or two business metrics. Submit a 2-3 page project overview with screenshots.'],
+      ['syllabus', 'Gen AI for Business. Units: 1 Generative AI foundations and prompting; 2 Retrieval and grounding; 3 Workflow automation with n8n and APIs; 4 Evaluation, risk and human review; 5 Business cases and metrics. Course outcomes CO1-CO4 as in the course.']] as const) {
+      const f = new FormData(); f.append('file', new Blob([text]), `${doc}.txt`); await call(F, 'POST', `/v1/assessments/${id}/${doc}`, f);
+    }
+  }
   console.log('Done. Demo code 123456. Faculty: r.menon (Results pages). Students with grades: diya.malhotra, kiran.patel, rahul.gupta, pooja.das. Try submitting project 3 as diya.malhotra.');
   await app?.close();
 })().catch((e) => { console.error(e); process.exit(1); });
