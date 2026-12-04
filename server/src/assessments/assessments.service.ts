@@ -50,7 +50,7 @@ export class AssessmentsService {
     if (!a.criteria.length) out.push({ step: 2, message: 'Add the rubric.' });
     else {
       const total = a.criteria.reduce((s, c) => s + c.marks, 0);
-      if (Math.abs(total - 10) > 1e-9) out.push({ step: 2, message: `Rubric marks add up to ${total}. They must total 10.` });
+      if (total < 1 || total > 100) out.push({ step: 2, message: `Rubric marks add up to ${total}. The total must be between 1 and 100.` }); // any total, e.g. 10 or 25 (4 Dec 2026)
       const cos = new Map((await this.db.courseOutcome.findMany({ where: { courseId: a.courseId } })).map((c) => [c.id, c]));
       // Pilot (2 Dec 2026): course outcomes are optional. Required only when the course has approved outcomes.
       const useCos = [...cos.values()].some((c) => c.status === 'approved');

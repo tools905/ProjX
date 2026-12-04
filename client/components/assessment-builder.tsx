@@ -321,7 +321,7 @@ function Rubric({ a, live, onSaved, register }: { a: A; live: boolean; onSaved: 
       </div>
       <div className="ch">
         <button className="btn" onClick={() => { setRows([...rows, { name: '', description: '', marks: 1, courseOutcomeId: null, levels: null }]); setDirty(true); }}>+ Add criterion</button>
-        <span data-testid="rubric-total">Total <b className={`mono ${Math.abs(total - 10) < 1e-9 ? 't-g' : 't-r'}`}>{total}</b> of 10 marks</span>
+        <span data-testid="rubric-total">Total <b className={`mono ${total >= 1 && total <= 100 ? 't-g' : 't-r'}`}>{total}</b> marks</span>
       </div>
       <div className="acts"><button className="btn p" disabled={!dirty || rows.some((r) => !r.name.trim())} onClick={() => (live ? setAsk(true) : save())}>{live ? 'Save rubric change' : 'Save rubric'}</button></div>
       {ask && <ReasonModal onClose={() => setAsk(false)} onSubmit={save} />}

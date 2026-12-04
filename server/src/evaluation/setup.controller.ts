@@ -110,6 +110,7 @@ export class SetupController {
           criteria: (r.criteria ?? []).flatMap((c) => {
             const name = str(c?.name); const marks = num(c?.marks);
             if (!name || !marks || marks <= 0) return []; // no marks in the document means no rubric to copy
+            if (/^(grand\s+)?total\b/i.test(name)) return []; // a sheet's total row is not a criterion
             return [{ name, marks, description: str(c.description) ?? '', guide: Object.fromEntries(Object.entries({ excellent: str(c.excellent), weak: str(c.weak), mustHave: str(c.mustHave) }).filter(([, x]) => x)) as Record<string, string> }];
           }),
           understanding: Object.fromEntries(Object.entries({ summary: str(r.summary), goals: str(r.goals) }).filter(([, x]) => x)) as Record<string, string>,
@@ -187,7 +188,7 @@ export class SetupController {
     if (p.criteria?.length) {
       await this.db.$transaction([
         this.db.rubricCriterion.deleteMany({ where: { assessmentId: id } }),
-        this.db.rubricCriterion.createMany({ data: p.criteria.slice(0, 12).map((c, i) => ({ assessmentId: id, position: i, name: c.name.slice(0, 80), description: (c.description ?? '').slice(0, 240), marks: Math.max(0.5, Math.min(10, c.marks || 1)), guide: c.guide })) }),
+        this.db.rubricCriterion.createMany({ data: p.criteria.slice(0, 12).map((c, i) => ({ assessmentId: id, position: i, name: c.name.slice(0, 80), description: (c.description ?? '').slice(0, 240), marks: Math.max(0.5, Math.min(100, c.marks || 1)), guide: c.guide })) }),
       ]);
       filled.push('Rubric');
       if (p.criteria.some((c) => Object.keys(c.guide ?? {}).length)) filled.push('How each criterion is judged');

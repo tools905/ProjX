@@ -67,7 +67,7 @@ function Brief({ id }: { id: string }) {
             {b.mode === 'team' && <p className="ms" style={{ margin: 0 }}>Your team also lists its parts, and each of you claims the parts you built.</p>}
           </section>
           <section className="card" style={{ padding: 0 }}>
-            <div className="cardhead"><h2>How you will be marked</h2><span className="ms">Out of 10</span></div>
+            <div className="cardhead"><h2>How you will be marked</h2><span className="ms">Out of {Math.round(b.rubric.reduce((s, c) => s + c.marks, 0) * 10) / 10}</span></div>
             <table className="tbl"><tbody>
               {b.rubric.map((c, i) => (
                 <tr key={i} data-testid="rubric-row"><td><b>{c.name}</b>{c.description && <div className="ms">{c.description}</div>}{c.co && <div className="ms">{c.co.code}: {c.co.statement}</div>}

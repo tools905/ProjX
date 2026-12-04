@@ -136,7 +136,7 @@ export class AssessmentsController {
     if (a.status !== 'draft') {
       if (!reason) throw new ApiException('VALIDATION', 'Students can already see this rubric. Say why you are changing it.', HttpStatus.BAD_REQUEST);
       const total = criteria.reduce((s, c) => s + c.marks, 0);
-      if (Math.abs(total - 10) > 1e-9) throw new ApiException('VALIDATION', `Marks add up to ${total}. They must total 10.`, HttpStatus.BAD_REQUEST);
+      if (total < 1 || total > 100) throw new ApiException('VALIDATION', `Marks add up to ${total}. The total must be between 1 and 100.`, HttpStatus.BAD_REQUEST);
       const strip = (c: { name: string; marks: number; courseOutcomeId: string | null }) => ({ name: c.name, marks: c.marks, courseOutcomeId: c.courseOutcomeId });
       ops.push(this.db.rubricRevision.create({ data: { assessmentId: id, reason, before: a.criteria.map(strip), after: criteria.map(strip), createdBy: u.id } }));
     }

@@ -5,7 +5,7 @@ export const ASSESSMENT_KINDS = ['capstone', 'code', 'report'] as const;
 /** Rubric template (F-PROG-06): criteria marks total 10 (BR-05). CO mapping happens per course in M2. */
 export const criterionSchema = z.object({
   name: z.string().trim().min(1, 'Name the criterion.').max(80),
-  marks: z.number().min(0.5).max(10),
+  marks: z.number().min(0.5).max(100),
   description: z.string().trim().max(240).default(''),
 });
 export const templateSchema = z.object({
