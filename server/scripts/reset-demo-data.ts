@@ -10,7 +10,7 @@ import { PrismaClient } from '@prisma/client';
 import { createClient } from '@supabase/supabase-js';
 import { env } from '../src/env';
 
-const KEEP_SECTIONS = new Set(['CSE Sec A', 'CSE Sec B', 'M.Tech AI']);
+const KEEP_SECTIONS = new Set(['CSE Sec A', 'CSE Sec B', 'M.Tech AI', 'Gen AI Batch 4']);
 
 (async () => {
   if (!process.argv.includes('--yes')) { console.log('Dry run. Add --yes to delete.'); }

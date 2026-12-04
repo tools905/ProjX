@@ -205,9 +205,9 @@ export class SubmissionService implements OnModuleInit {
     }
     await this.db.submission.update({ where: { id: submissionId }, data: { processing: 'scanned' } });
     await this.db.submission.update({ where: { id: submissionId }, data: { processing: 'waiting_checks' } });
-    // AI evaluation starts automatically at the deadline (students may still replace their work before it).
-    // A submission that arrives after the deadline (late) is evaluated straight away.
-    if (s.assessment.dueAt && new Date() >= s.assessment.dueAt) await this.q.send('eval.auto', { submissionId, ownerId: 'system' });
+    // AI evaluation starts as soon as the project is submitted (4 Dec 2026: no wait for the deadline). A replaced
+    // submission is evaluated again; faculty see the result at once, students only after faculty publish (BR-02).
+    await this.q.send('eval.auto', { submissionId, ownerId: 'system' });
     return { ok: true };
   }
 

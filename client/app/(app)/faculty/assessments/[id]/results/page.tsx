@@ -16,7 +16,7 @@ interface Results {
   queue: { running: number; queued: number; runningAll: number; queuedAll: number; cap: number; autoStartAt: string | null };
   criteria: { name: string; max: number }[]; rows: Row[]; failed: { evaluationId: string; name: string; error: string }[]; grievances: Gr[];
 }
-type Score = { id: string; name: string; max: number; score: number; scoreA: number; scoreB: number; red: boolean; reasoning: string; evidence: { quote: string; source: string }[]; adjusted: number | null; adjustReason: string | null; standard: Record<string, string> };
+type Score = { id: string; name: string; max: number; score: number; scoreA: number; scoreB: number; red: boolean; reasoning: string; evidence: { quote: string; source: string }[]; adjusted: number | null; adjustReason: string | null; standard: Record<string, string>; weightPct?: number | null; outcome?: string | null };
 type DGr = { id: string; scoreId: string | null; who: string; text: string; state: string; ruling: string | null; clarification: string | null; createdAt?: string };
 interface Detail {
   id: string; name: string; members: string[]; people?: Person[]; team?: boolean; roll: string | null; final: number; total: number; summary: string | null; truthVersion: number; needsReview?: boolean; version?: number;
@@ -25,6 +25,9 @@ interface Detail {
   contributions: { userId: string | null; name: string; parts: string[]; commits: number | null }[];
   similar: { with: string; pct: number; passages: string[] }[];
   grievances: DGr[];
+  submission?: { files: { label: string; name: string; size: number; url: string | null }[]; answers: { label: string; kind: string; value: string }[]; read: { source: string; chars: number; text: string }[] };
+  copyingRule?: { threshold: number; penaltyPct: number };
+  attainment?: { cos: { code: string; statement: string; pct: number }[]; pos: { code: string; title: string; pct: number }[] };
 }
 
 type Filter = 'all' | 'check' | 'grievance' | 'late' | 'copying' | 'reeval';
@@ -46,7 +49,7 @@ function Page({ id }: { id: string }) {
   const toast = useToast();
   const { confirm, node } = useConfirm();
   const { data: r, error, loading, reload } = useApi<Results>(`/v1/assessments/${id}/results`);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(() => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('evaluation'))); // from the "Evaluated" email
   const [rule, setRule] = useState<Gr | null>(null);
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -275,6 +278,21 @@ function Profile({ id, order, go, row, of, threshold, onClose, onChanged }: { id
             </div>
           </section>
 
+          {/* What was submitted: the files, the answers, and exactly the text the AI read (the basis of every mark). */}
+          {d.submission && (
+            <section className="dcol" style={{ gap: 8 }} data-testid="submitted">
+              <h3 style={{ margin: 0 }}>What was submitted</h3>
+              {d.submission.files.map((f, i) => (
+                <div key={i} className="lrow" style={{ padding: '6px 0' }}><span style={{ flex: 1 }}><b>{f.name}</b> <span className="ms">· {f.label} · {(f.size / 1024 / 1024).toFixed(1)} MB</span></span>
+                  {f.url && <a className="abtn" href={f.url} target="_blank" rel="noreferrer">Download</a>}</div>
+              ))}
+              {d.submission.answers.map((x, i) => <div key={i} className="ms"><b>{x.label}:</b> {x.kind === 'url' || x.kind === 'repo' ? <a className="lnk" href={x.value} target="_blank" rel="noreferrer">{x.value}</a> : x.value.slice(0, 300)}</div>)}
+              {d.submission.read.length > 0 && <details><summary className="ms">Text the AI read ({d.submission.read.reduce((n, x) => n + x.chars, 0).toLocaleString('en-IN')} characters from {d.submission.read.length} part{d.submission.read.length === 1 ? '' : 's'})</summary>
+                {d.submission.read.map((x, i) => <details key={i} style={{ marginTop: 6 }}><summary className="ms"><b>{x.source}</b> · {x.chars.toLocaleString('en-IN')} characters</summary>
+                  <pre className="ms" style={{ whiteSpace: 'pre-wrap', maxHeight: 280, overflow: 'auto', background: 'var(--s2)', padding: 10, borderRadius: 8 }}>{x.text}</pre></details>)}</details>}
+            </section>
+          )}
+
           {/* Marks by criterion: bar + Model A/B on the same scale + one-line reason; details on demand. */}
           <section className="dcol" style={{ gap: 8 }}>
             <div className="ch"><h3 style={{ margin: 0 }}>Marks by criterion</h3>
@@ -286,6 +304,11 @@ function Profile({ id, order, go, row, of, threshold, onClose, onChanged }: { id
             ))}
           </section>
 
+          <section className="dcol" style={{ gap: 4 }} data-testid="copying">
+            <h3 style={{ margin: 0 }}>Copying and plagiarism check</h3>
+            <span className="ms">Every project is compared with every other one in this assessment (8-word passages, starter files excluded). Above {d.copyingRule?.threshold ?? threshold}% matching text, {d.copyingRule?.penaltyPct ?? 0}% comes off the total automatically and you get an alert.</span>
+            {!d.similar.length && <span className="pill g" style={{ alignSelf: 'flex-start' }}>No matching text found</span>}
+          </section>
           {d.similar.length > 0 && (
             <section className="dcol" style={{ gap: 8 }}><h3 style={{ margin: 0 }}>Matching text in other projects</h3>
               {d.similar.map((m, i) => (
@@ -315,7 +338,7 @@ function Criterion({ s, evalId, open, toggle, grievances, onChanged, onRuled }: 
   return (
     <section className={`crit ${open ? 'open' : ''} ${s.red ? 'dis' : ''}`} data-testid="score">
       <button className="crow" onClick={toggle} aria-expanded={open}>
-        <span className="cname"><b>{s.name}</b><span className="ms">{oneLine(s.reasoning) || 'No reason given.'}</span></span>
+        <span className="cname"><b>{s.name}</b>{(s.weightPct != null || s.outcome) && <span className="ms mono"> {[s.weightPct != null ? `${s.weightPct}%` : '', s.outcome ?? ''].filter(Boolean).join(' · ')}</span>}<span className="ms">{oneLine(s.reasoning) || 'No reason given.'}</span></span>
         <span className="ctrack" aria-hidden>
           <i className="cfill" style={{ width: `${p}%`, background: TONE[tone(p)] }} />
           <i className="cdot a" style={{ left: `${pctOf(s.scoreA, s.max)}%` }} title={`Model A ${s.scoreA}`} />

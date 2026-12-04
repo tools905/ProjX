@@ -195,7 +195,8 @@ export class EvaluationService implements OnModuleInit {
       const contributions = this.contributions(people, parts, text.git as Record<string, { name: string; email: string | null; login: string | null; commits: number }> | null);
       const summary = judged[0]?.[0]?.summary || null;
       await this.db.evaluation.update({ where: { id: e.id }, data: { state: 'done', needsReview, contributions, summary, finishedAt: new Date() } });
-      await this.recompute(e.id);
+      const done = await this.recompute(e.id);
+      await this.notifyEvaluated(e.assessmentId, done.final, truth.criteria.reduce((n, c) => n + c.marks, 0), people.map((p) => p.name), needsReview, e.id);
       await this.maybeSimilarity(e.assessmentId);
       return { ok: true };
     } catch (err) {
@@ -272,6 +273,19 @@ export class EvaluationService implements OnModuleInit {
       : `Offline check (no AI key set): the project uses ${hit.length} of ${words.length} key terms of “${c.name}”${co} and ${briefHit.length} of ${brief.length} key terms of the project guidelines.${missing.length ? ` Not found: ${missing.join(', ')}.` : ''} Set an AI key for a full written assessment.` };
   }
 
+  /** Faculty on the course hear at once (in-app and email) that a project has been marked; students hear nothing yet. */
+  private async notifyEvaluated(assessmentId: string, final: number | null, max: number, names: string[], check: boolean, evaluationId: string) {
+    const a = await this.db.assessment.findUniqueOrThrow({ where: { id: assessmentId }, include: { course: { include: { staff: { include: { user: true } } } } } });
+    const who = names.join(', ') || 'A project';
+    for (const s of a.course.staff) {
+      await this.email.send(s.user.email, 'eval.project', `Evaluated: ${who} · ${a.title}`, [
+        `Hello ${s.user.name.replace(/^(Dr|Prof)\.\s+/, '').split(' ')[0]},`,
+        `The AI has marked ${who}'s project for ${a.title}: ${final ?? 0} / ${Math.round(max * 100) / 100}.${check ? ' It is marked “Check”: the two AI models disagreed, or a mark has no quote to back it.' : ''}`,
+        'Open it to see what was submitted, the mark and reason for each criterion with quotes from the work, and any copying matches. Students see nothing until you publish.',
+      ], { label: 'Review the result', url: `${env.WEB_ORIGIN}/faculty/assessments/${assessmentId}/results?evaluation=${evaluationId}` }).catch((err) => this.log.warn(`notify faculty failed: ${(err as Error).message}`));
+    }
+  }
+
   /** Who did what: claimed parts + Git commits matched by email or name. */
   private contributions(people: User[], parts: VPart[], git: Record<string, { name: string; email: string | null; login: string | null; commits: number }> | null) {
     const authors = Object.values(git ?? {});
@@ -314,6 +328,10 @@ export class EvaluationService implements OnModuleInit {
       const raw = ((t?.parts ?? []) as { text: string }[]).map((p) => p.text).join('\n');
       sets.set(e.submissionId, { set: new Set([...shingles(raw)].filter((s) => !starter.has(s))), raw });
     }
+    // Pairs already over the threshold were alerted on an earlier run; only new ones raise an alert.
+    const key = (x: string, y: string) => [x, y].sort().join('|');
+    const alerted = new Set((await this.db.similarityMatch.findMany({ where: { assessmentId, pct: { gte: a.similarityThreshold } } })).map((m) => key(m.aId, m.bId)));
+    const fresh: { a: string; b: string; pct: number }[] = [];
     await this.db.similarityMatch.deleteMany({ where: { assessmentId } });
     const best = new Map<string, number>();
     const ids = [...sets.keys()];
@@ -326,17 +344,27 @@ export class EvaluationService implements OnModuleInit {
       if (pct < 10) continue;
       await this.db.similarityMatch.create({ data: { assessmentId, aId: ids[i]!, bId: ids[j]!, pct, passages: shared.slice(0, 5).map((s) => ({ a: s, b: s })) } });
       for (const id of [ids[i]!, ids[j]!]) best.set(id, Math.max(best.get(id) ?? 0, pct));
+      if (pct >= a.similarityThreshold && !alerted.has(key(ids[i]!, ids[j]!))) fresh.push({ a: ids[i]!, b: ids[j]!, pct });
     }
     for (const e of evals) {
       const pct = best.get(e.submissionId) ?? 0;
       await this.db.evaluation.update({ where: { id: e.id }, data: { similarityPct: pct, penaltyPct: pct >= a.similarityThreshold ? a.similarityPenaltyPct : 0, needsReview: e.needsReview || pct >= a.similarityThreshold } });
       await this.recompute(e.id);
     }
-    // Tell the faculty the batch is marked (in-app; students see nothing until faculty publish).
-    const staff = await this.db.courseStaff.findMany({ where: { courseId: a.courseId }, select: { userId: true } });
-    const check = evals.filter((e) => e.needsReview || (best.get(e.submissionId) ?? 0) >= a.similarityThreshold).length;
-    if (staff.length && evals.length) await this.email.notify(staff.map((x) => x.userId), 'eval.done', `AI marking finished: ${a.title}`,
-      `${evals.length} project${evals.length > 1 ? 's' : ''} marked${check ? `, ${check} marked “Check”` : ''}. Review the ranking and publish results.`, `/faculty/assessments/${a.id}/results`);
+    // Copying / plagiarism alert to faculty for every pair newly over the threshold (projects are marked one by one as they arrive).
+    if (fresh.length) {
+      const staff = await this.db.courseStaff.findMany({ where: { courseId: a.courseId }, include: { user: true } });
+      const names = new Map<string, string>();
+      for (const sid of new Set(fresh.flatMap((f) => [f.a, f.b]))) {
+        const sub = await this.db.submission.findUnique({ where: { id: sid } });
+        names.set(sid, sub ? (await this.work.people(sub)).map((p) => p.name).join(', ') : 'a project');
+      }
+      const lines = fresh.map((f) => `${names.get(f.a)} and ${names.get(f.b)}: ${f.pct}% matching text (−${a.similarityPenaltyPct}% applied to both).`);
+      for (const s of staff) await this.email.send(s.user.email, 'eval.copying', `Copying alert: ${a.title}`, [
+        `Hello ${s.user.name.replace(/^(Dr|Prof)\.\s+/, '').split(' ')[0]},`, `Matching text above your ${a.similarityThreshold}% threshold was found:`, ...lines,
+        'Open the result to compare the passages side by side. You can change the marks if the overlap is allowed (for example shared starter text).',
+      ], { label: 'Review the matches', url: `${env.WEB_ORIGIN}/faculty/assessments/${a.id}/results` }).catch((err) => this.log.warn(`copying alert failed: ${(err as Error).message}`));
+    }
     return { pairs: ids.length * (ids.length - 1) / 2 };
   }
 }

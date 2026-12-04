@@ -161,6 +161,14 @@ export class ResultsController {
     const matches = await this.db.similarityMatch.findMany({ where: { assessmentId: e.assessmentId, OR: [{ aId: e.submissionId }, { bId: e.submissionId }] }, orderBy: { pct: 'desc' } });
     const truth = await this.truth.get(e.assessmentId, e.truthVersion);
     const history = await grievanceHistory(this.db, e.submissionId, e.scores);
+    // What the student submitted: the files (with a download link), their answers, and the text the AI actually read.
+    const read = await this.db.submissionText.findUnique({ where: { submissionId_version: { submissionId: e.submissionId, version: e.version } } });
+    const files = await Promise.all((v.files as { label: string; name: string; size: number; path: string }[]).map(async (f) => ({
+      label: f.label, name: f.name, size: f.size, url: (await this.work.storage.createSignedUrl(f.path, 3600, { download: f.name })).data?.signedUrl ?? null })));
+    const submission = { files, answers: (v.answers as { label: string; kind: string; value: unknown }[]).map((x) => ({ label: x.label, kind: x.kind,
+      value: typeof x.value === 'string' ? x.value : (x.value as { fullName?: string; url?: string; commit?: string })?.url ?? JSON.stringify(x.value) })),
+      read: ((read?.parts ?? []) as { source: string; text: string }[]).map((p) => ({ source: p.source, chars: p.text.length, text: p.text.slice(0, 6000) })) };
+    const asmt = await this.db.assessment.findUniqueOrThrow({ where: { id: e.assessmentId }, select: { similarityThreshold: true, similarityPenaltyPct: true } });
     const people = new Map((await this.db.user.findMany({ where: { id: { in: history.map((g) => g.raisedBy) } } })).map((x) => [x.id, x.name]));
     return {
       id: e.id, ...owners.get(e.submissionId)!, state: e.state, final: e.final, total: e.total, summary: e.summary, truthVersion: e.truthVersion,
@@ -170,7 +178,7 @@ export class ResultsController {
         adjusted: s.adjusted, adjustReason: s.adjustReason, standard: truth.criteria.find((c) => c.id === s.criterionId)?.guide ?? {},
         weightPct: truth.criteria.find((c) => c.id === s.criterionId)?.weightPct ?? null, outcome: truth.criteria.find((c) => c.id === s.criterionId)?.outcome?.code ?? null })),
       attainment: attainment(truth, e.scores.map((s) => ({ criterionId: s.criterionId, score: s.adjusted ?? s.score, max: s.max }))),
-      contributions: e.contributions,
+      contributions: e.contributions, submission, copyingRule: { threshold: asmt.similarityThreshold, penaltyPct: asmt.similarityPenaltyPct },
       similar: matches.map((m) => ({ with: owners.get(m.aId === e.submissionId ? m.bId : m.aId)?.name ?? '—', pct: m.pct, passages: (m.passages as { a: string }[]).map((p) => p.a) })),
       grievances: history.map((g) => ({ id: g.id, scoreId: g.scoreId, who: people.get(g.raisedBy) ?? '—', text: g.text, state: g.state, ruling: g.ruling, clarification: g.clarification, createdAt: iso(g.createdAt) })),
     };

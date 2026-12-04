@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { PrismaClient, type Role } from '@prisma/client';
 import { createClient } from '@supabase/supabase-js';
 import { DEFAULT_POLICY } from '@projx/shared';
-import { BATCHES, CAPSTONE_COS, COURSES, DBMS_COS, DOMAIN, INSTITUTION, OUTCOMES, PROGRAMMES, STAFF, TEMPLATES, emailOf, students } from './seed-data';
+import { BATCHES, CAPSTONE_COS, COURSES, DBMS_COS, GENAI_COS, DOMAIN, INSTITUTION, OUTCOMES, PROGRAMMES, STAFF, TEMPLATES, emailOf, students } from './seed-data';
 config({ path: join(__dirname, '../../.env.local') });
 config({ path: join(__dirname, '../../../.env') });
 
@@ -105,7 +105,7 @@ async function main() {
       await db.courseStaff.upsert({ where: { courseId_userId: { courseId: course.id, userId: owner } }, create: { courseId: course.id, userId: owner, isOwner: true }, update: { isOwner: true } });
       await member(owner, 'faculty');
 
-      for (const b of pg.sections) {
+      for (const b of c.batches ?? pg.sections.filter((x) => x !== 'b4')) {
         const sec = await db.section.upsert({
           where: { courseId_name: { courseId: course.id, name: BATCHES[b].section } },
           create: { courseId: course.id, name: BATCHES[b].section, batch: BATCHES[b].batch }, update: { batch: BATCHES[b].batch },
@@ -113,9 +113,9 @@ async function main() {
         await db.enrolment.createMany({ data: roster.filter((s) => s.batch === b).map((s) => ({ sectionId: sec.id, userId: idOf.get(s.name)! })), skipDuplicates: true });
       }
 
-      const seedCos = c.code === 'CS4101' ? CAPSTONE_COS : c.code === 'CS3202' ? DBMS_COS : [];
+      const seedCos = c.code === 'CS4101' ? CAPSTONE_COS : c.code === 'GA401' ? GENAI_COS : c.code === 'CS3202' ? DBMS_COS : [];
       for (const [i, co] of seedCos.entries()) {
-        const approved = c.code === 'CS4101';
+        const approved = c.code === 'CS4101' || c.code === 'GA401';
         const row = await db.courseOutcome.upsert({
           where: { courseId_code: { courseId: course.id, code: co.code } },
           create: { courseId: course.id, code: co.code, statement: co.statement, bloomLevel: co.bloom, position: i, proposedBy: owner,
