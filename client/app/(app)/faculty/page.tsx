@@ -24,6 +24,11 @@ function stage(b: Batch): { pill: [string, string]; line: string; cta: [string, 
   if (b.status === 'draft') return { pill: ['n', 'Draft'], line: 'Not visible to students yet', cta: ['Continue editing', base, false] };
   const due = b.dueAt ? new Date(b.dueAt).getTime() : null;
   if (b.marking > 0) return { pill: ['b', 'AI marking'], line: `${b.marked} of ${b.marked + b.marking} marked`, cta: ['Watch', `${base}/insights`, false] };
+  if (b.resultsPublishedAt && !b.unreleased && b.marked) {
+    const still = due && due > Date.now() ? ` · ${subs}, closes ${countdown(b.dueAt)}` : '';
+    if (b.grievancesOpen) return { pill: ['r', `${b.grievancesOpen} grievance${b.grievancesOpen > 1 ? 's' : ''}`], line: `Published · average ${b.avg ?? '—'}/${b.max ?? '—'}${still}`, cta: ['Answer', `${base}/results`, true] };
+    return { pill: ['g', 'Published'], line: `Average ${b.avg ?? '—'}/${b.max ?? '—'}${b.pass != null ? ` · ${b.pass}% passed` : ''}${still}`, cta: b.check ? ['Review “Check”', `${base}/results`, true] : ['See results', `${base}/insights`, false] };
+  }
   if (due && due > Date.now()) {
     const ai = b.marked ? ` · ${b.marked} marked by AI${b.check ? `, ${b.check} to check` : ''}` : '';
     return { pill: ['b', 'Open'], line: `${subs} · closes ${countdown(b.dueAt)}${ai}`, cta: b.check ? ['Review “Check”', `${base}/results`, true] : ['Track & nudge', `${base}/students`, false] };

@@ -69,8 +69,10 @@ test('students form a team: invite a classmate from the same section, accept', a
   const kiran = await loggedIn(browser, 'kiran.patel', `/student/assessments/${A.id}`);
   const card = kiran.getByTestId('team-card');
   await expect(kiran.getByTestId('next-step')).toContainText('Form or join a team');
-  await card.getByLabel('Team name').fill(TEAM);
-  await card.getByRole('button', { name: 'Create team' }).click();
+  await card.getByTestId('create-team').click();
+  const dlg = kiran.getByTestId('create-team-dialog');
+  await dlg.getByLabel('Team name').fill(TEAM);
+  await dlg.getByRole('button', { name: 'Create team' }).click();
   await expect(card.getByTestId('team-name')).toHaveText(TEAM);
   await expect(card.getByText('Your team needs 1 more member.')).toBeVisible();
   // A team below the minimum size cannot submit yet.

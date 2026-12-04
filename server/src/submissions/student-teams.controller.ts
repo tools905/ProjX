@@ -67,16 +67,30 @@ export class StudentTeamsController {
   @Can('team.join')
   async create(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     const { name } = parse(teamNameSchema, body);
+    // Optional: classmates picked in the "Create team" dialog. They get invites and join when they accept.
+    const { inviteIds } = parse(z.object({ inviteIds: z.array(z.string().uuid()).max(20).default([]) }).passthrough(), body);
     const { a } = await this.work.forStudent(u, id);
     if (a.mode !== 'team') throw new ApiException('CONFLICT', 'This is individual work.', HttpStatus.CONFLICT);
     this.work.assertUnlocked(a);
     if (await this.work.teamOf(id, u.id)) throw new ApiException('CONFLICT', 'You are already on a team for this assessment.', HttpStatus.CONFLICT);
+    const picks = [...new Set(inviteIds)];
+    if (picks.length + 1 > a.teamMax!) throw new ApiException('VALIDATION', `A team has at most ${a.teamMax} members including you. Pick up to ${a.teamMax! - 1}.`, HttpStatus.BAD_REQUEST);
+    const open = new Map((await this.classmates(u, id)).items.map((c) => [c.id, c]));
+    const gone = picks.filter((p) => !open.has(p));
+    if (gone.length) throw new ApiException('CONFLICT', 'Someone you picked just joined another team. Pick again.', HttpStatus.CONFLICT);
     try {
-      await this.db.team.create({ data: { assessmentId: id, name, createdBy: u.id, members: { create: { assessmentId: id, userId: u.id } } } });
+      await this.db.$transaction(async (tx) => {
+        const t = await tx.team.create({ data: { assessmentId: id, name, createdBy: u.id, members: { create: { assessmentId: id, userId: u.id } } } });
+        if (picks.length) await tx.teamInvite.createMany({ data: picks.map((p) => ({ teamId: t.id, inviteeId: p, invitedBy: u.id })) });
+      });
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new ApiException('CONFLICT', 'That name is taken. Try another.', HttpStatus.CONFLICT);
       throw e;
     }
+    const invitees = await this.db.user.findMany({ where: { id: { in: picks } } });
+    await Promise.all(invitees.map((v) => this.email.send(v.email, 'team.invite', `${u.name} invited you to join “${name}”`, [
+      `Hello ${first(v.name)},`, `${u.name} invited you to their team “${name}” for ${a.title}.`, 'Open the assessment to accept or decline.',
+    ], { label: 'See the invite', url: `${env.WEB_ORIGIN}/student/assessments/${a.id}` }).catch(() => undefined)));
     return this.view(a, u);
   }
 

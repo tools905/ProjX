@@ -18,9 +18,9 @@ export function TeamCard({ assessmentId, onChange }: { assessmentId: string; onC
   const { me } = useMe();
   const { confirm, node } = useConfirm();
   const { data: t, setData } = useApi<TeamView>(`/v1/student/assessments/${assessmentId}/team`);
-  const [name, setName] = useState(`${me.user.name.split(' ')[0]}’s team`);
   const [busy, setBusy] = useState(false);
   const [picker, setPicker] = useState(false);
+  const [maker, setMaker] = useState(false);
   if (!t) return <section className="card hcard" data-testid="team-card-loading" aria-busy="true"><h2>Your team</h2><p className="sub" style={{ margin: 0 }}>Loading your team…</p></section>;
   if (t.mode !== 'team') return null;
 
@@ -44,13 +44,10 @@ export function TeamCard({ assessmentId, onChange }: { assessmentId: string; onC
 
       {!team && t.locked && <p style={{ margin: 0 }}>Teams are locked. Your faculty will place you on a team and you’ll get an email.</p>}
       {!team && !t.locked && (
-        <form onSubmit={(e) => { e.preventDefault(); run(`/v1/student/assessments/${assessmentId}/team`, 'POST', { name }, 'Team created. Now invite your classmates.'); }} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <p className="sub" style={{ margin: 0 }}>{t.invites.length ? 'Or start your own team.' : 'Start a team and invite classmates, or wait for someone to invite you.'}</p>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <input className="in" aria-label="Team name" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} />
-            <button className={`btn ${t.invites.length ? '' : 'p'}`} disabled={busy || name.trim().length < 2}>Create team</button>
-          </div>
-        </form>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <p className="sub" style={{ margin: 0, flex: 1 }}>{t.invites.length ? 'Or start your own team.' : 'Start a team and pick classmates from your batch, or wait for someone to invite you.'}</p>
+          <button className={`btn ${t.invites.length ? '' : 'p'}`} disabled={busy} onClick={() => setMaker(true)} data-testid="create-team">Create team</button>
+        </div>
       )}
 
       {team && (
@@ -80,6 +77,8 @@ export function TeamCard({ assessmentId, onChange }: { assessmentId: string; onC
       <p className="ms" style={{ margin: 0 }}>{t.locked ? 'Only your faculty can change teams now.' : t.lockAt ? `Teams lock ${when(t.lockAt)}. After that, only your faculty can change them.` : ''}</p>
       {picker && team && <Picker assessmentId={assessmentId} crossSection={t.crossSection} onClose={() => setPicker(false)}
         onInvite={(id, who) => run(`/v1/student/teams/${team.id}/invites`, 'POST', { userId: id }, `Invite sent to ${who}`).then((ok) => { if (ok) setPicker(false); })} />}
+      {maker && <CreateTeam assessmentId={assessmentId} min={t.min} max={t.max} crossSection={t.crossSection} defaultName={`${me.user.name.split(' ')[0]}’s team`} onClose={() => setMaker(false)}
+        onCreate={(name, ids) => run(`/v1/student/assessments/${assessmentId}/team`, 'POST', { name, inviteIds: ids }, ids.length ? `Team created. ${ids.length} invite${ids.length > 1 ? 's' : ''} sent.` : 'Team created.').then((ok) => { if (ok) setMaker(false); })} />}
       {node}
     </section>
   );
@@ -103,6 +102,53 @@ function Picker({ assessmentId, crossSection, onClose, onInvite }: { assessmentI
           </div>
         ))}
       </div>
+    </Modal>
+  );
+}
+
+/** One dialog to start a team: name it, tick classmates from the batch, create. Picked classmates get an invite and join when they accept. */
+function CreateTeam({ assessmentId, min, max, crossSection, defaultName, onClose, onCreate }: {
+  assessmentId: string; min: number; max: number; crossSection: boolean; defaultName: string; onClose: () => void; onCreate: (name: string, ids: string[]) => Promise<unknown>;
+}) {
+  const { data } = useApi<{ items: { id: string; name: string; roll: string | null; section: string }[] }>(`/v1/student/assessments/${assessmentId}/classmates`);
+  const [name, setName] = useState(defaultName);
+  const [q, setQ] = useState('');
+  const [pick, setPick] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const room = max - 1;
+  const list = (data?.items ?? []).filter((c) => `${c.name} ${c.roll ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const byId = new Map((data?.items ?? []).map((c) => [c.id, c]));
+  const toggle = (id: string) => setPick((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length < room ? [...p, id] : p));
+  const need = Math.max(0, min - 1 - pick.length);
+  return (
+    <Modal title="Create your team" onClose={onClose}>
+      <form onSubmit={async (e) => { e.preventDefault(); setBusy(true); await onCreate(name.trim(), pick); setBusy(false); }} style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="create-team-dialog">
+        <label className="lbl" htmlFor="tm-name">Team name</label>
+        <input id="tm-name" className="in" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} required minLength={2} />
+        <div className="ch"><span className="lbl" style={{ margin: 0 }}>Pick teammates {crossSection ? 'from this assessment' : 'from your batch'}</span><span className="ms mono">{pick.length} / {room}</span></div>
+        {pick.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {pick.map((id) => <button type="button" key={id} className="pill g" style={{ border: 0, cursor: 'pointer' }} onClick={() => toggle(id)} aria-label={`Remove ${byId.get(id)?.name}`}>{byId.get(id)?.name} ✕</button>)}
+          </div>
+        )}
+        <input className="in" aria-label="Search classmates" placeholder="Search by name or roll number" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div style={{ maxHeight: 280, overflowY: 'auto', border: '1px solid var(--line)', borderRadius: 8 }}>
+          {!data && <p className="sub" style={{ padding: 12, margin: 0 }}>Loading your batch…</p>}
+          {data && !list.length && <p className="sub" style={{ padding: 12, margin: 0 }}>{data.items.length ? 'No one matches.' : 'Everyone in your batch is already on a team.'}</p>}
+          {list.slice(0, 80).map((c) => {
+            const on = pick.includes(c.id); const full = !on && pick.length >= room;
+            return (
+              <label key={c.id} className="lrow" data-testid="team-pick" style={{ padding: '8px 12px', cursor: full ? 'not-allowed' : 'pointer', opacity: full ? 0.5 : 1, background: on ? 'var(--gTint)' : undefined }}>
+                <input type="checkbox" checked={on} disabled={full} onChange={() => toggle(c.id)} />
+                <span style={{ flex: 1 }}>{c.name} <span className="ms mono">{c.roll}</span>{crossSection && <span className="ms"> · {c.section}</span>}</span>
+              </label>
+            );
+          })}
+        </div>
+        <p className="ms" style={{ margin: 0 }}>{need ? `Teams need ${min} to ${max} members. Pick ${need} more, or add them later.` : `They’ll get an invite and join when they accept.`}</p>
+        <div className="acts"><button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn p" disabled={busy || name.trim().length < 2}>{busy ? 'Creating…' : pick.length ? `Create team & invite ${pick.length}` : 'Create team'}</button></div>
+      </form>
     </Modal>
   );
 }
