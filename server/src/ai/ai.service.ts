@@ -32,6 +32,20 @@ export class AiService {
     if (this.provider === 'groq') return slot === 'a' ? env.GROQ_MODEL_A : env.GROQ_MODEL_B;
     return slot === 'a' ? env.GEMINI_MODEL_A : env.GEMINI_MODEL_B;
   }
+  /** Groq models this key can use, fetched once when a configured model turns out not to exist. */
+  private groqModels: Promise<string[]> | null = null;
+  private groqSwap = new Map<string, string>();
+  private groqTried: Set<string> | null = null;
+  private async groqPick(not: string[]): Promise<string | null> {
+    this.groqModels ??= fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${env.GROQ_API_KEY}` }, signal: AbortSignal.timeout(10_000) })
+      .then((r) => r.json() as Promise<{ data?: { id: string; active?: boolean }[] }>)
+      .then((b) => (b.data ?? []).filter((m) => m.active !== false).map((m) => m.id).filter((id) => !/whisper|tts|guard|embed|vision|compound/i.test(id)))
+      .catch(() => { this.groqModels = null; return []; });
+    const ids = await this.groqModels;
+    const prefer = [/gpt-oss-120b/, /llama-4-maverick/, /llama-3\.3-70b/, /qwen.*32b/, /gpt-oss-20b/, /llama-4-scout/, /kimi/, /llama/];
+    for (const re of prefer) { const id = ids.find((x) => re.test(x) && !not.includes(x)); if (id) return id; }
+    return ids.find((x) => !not.includes(x)) ?? null;
+  }
   private get fallbackModel() { return this.provider === 'groq' ? env.GROQ_MODEL_FALLBACK : env.GEMINI_MODEL_FALLBACK; }
 
   /** One Groq call (OpenAI-compatible chat completions, JSON mode). The schema goes in the prompt. */
@@ -73,6 +87,7 @@ export class AiService {
   async json<T>(purpose: string, slot: ModelSlot, system: string, user: string, schema: Schema, quick = false): Promise<T> {
     if (this.offline) throw new Error(`AI is offline (no ${this.provider === 'groq' ? 'GROQ' : 'GEMINI'}_API_KEY)`);
     let model = this.model(slot);
+    model = this.groqSwap.get(model) ?? model; // remember a swap so later calls skip the dead model
     let unavailableCount = 0;
     for (let attempt = 1; ; attempt++) {
       const t0 = Date.now();
@@ -104,6 +119,12 @@ export class AiService {
         const location = /location is not supported/i.test(err.message);
         const quota = err.status === 429;
         const unavailable = !location && (err.status === 404 || (err.status ?? 0) >= 500 || err.name === 'TimeoutError' || /timeout|aborted/i.test(err.message));
+        // Groq retires models often: a model that doesn't exist is swapped at once for one this key can use.
+        if (this.provider === 'groq' && (err.status === 404 || /does not exist|decommissioned|not found/i.test(err.message))) {
+          const tried = [...(this.groqTried ??= new Set()).add(model)];
+          const next = await this.groqPick(tried);
+          if (next && attempt < 6) { this.log.warn(`${model} unavailable on Groq, using ${next}`); this.groqSwap.set(model, next); model = next; continue; }
+        }
         if (unavailable && ++unavailableCount >= 2 && model !== this.fallbackModel) { this.log.warn(`${model} unavailable, falling back to ${this.fallbackModel}`); model = this.fallbackModel; continue; }
         const retry = attempt < (location ? 10 : 6) && (location || quota || unavailable || !err.status || err.name === 'SyntaxError');
         if (!retry) throw err;
