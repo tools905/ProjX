@@ -96,6 +96,9 @@ export const CAPSTONE_COS = [
   { code: 'CO3', statement: 'Build and test a working system that matches the design', bloom: 'Create', row: [0, 1, 2, 3, 3, 1, 3, 1] },
   { code: 'CO4', statement: 'Explain their own contribution and work in a team', bloom: 'Understand', row: [0, 0, 0, 1, 0, 3, 1, 0] },
 ];
+/** Existing students who also take a batch's course (e.g. Diya Malhotra, CSE Sec A, also in Prof. Divya Menon's Gen AI Batch 4). */
+export const ALSO_IN: Partial<Record<keyof typeof BATCHES, string[]>> = { b4: ['Diya Malhotra'] };
+
 /** GA401 COs (approved), mapped to POs; the seed stores the 0-3 row as weightages (%) that add up to 100. */
 export const GENAI_COS = [
   { code: 'CO1', statement: 'Define a clear business problem or opportunity and who it affects', bloom: 'Analyse', row: [1, 3, 1, 0, 0, 0, 0, 1] },

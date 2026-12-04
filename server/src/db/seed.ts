@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { PrismaClient, type Role } from '@prisma/client';
 import { createClient } from '@supabase/supabase-js';
 import { DEFAULT_POLICY } from '@projx/shared';
-import { BATCHES, CAPSTONE_COS, COURSES, DBMS_COS, GENAI_COS, DOMAIN, INSTITUTION, OUTCOMES, PROGRAMMES, STAFF, TEMPLATES, emailOf, students } from './seed-data';
+import { ALSO_IN, BATCHES, CAPSTONE_COS, COURSES, DBMS_COS, GENAI_COS, DOMAIN, INSTITUTION, OUTCOMES, PROGRAMMES, STAFF, TEMPLATES, emailOf, students } from './seed-data';
 config({ path: join(__dirname, '../../.env.local') });
 config({ path: join(__dirname, '../../../.env') });
 
@@ -110,7 +110,8 @@ async function main() {
           where: { courseId_name: { courseId: course.id, name: BATCHES[b].section } },
           create: { courseId: course.id, name: BATCHES[b].section, batch: BATCHES[b].batch }, update: { batch: BATCHES[b].batch },
         });
-        await db.enrolment.createMany({ data: roster.filter((s) => s.batch === b).map((s) => ({ sectionId: sec.id, userId: idOf.get(s.name)! })), skipDuplicates: true });
+        const also = (ALSO_IN[b] ?? []).map((n) => idOf.get(n)).filter((x): x is string => !!x);
+        await db.enrolment.createMany({ data: [...roster.filter((s) => s.batch === b).map((s) => idOf.get(s.name)!), ...also].map((userId) => ({ sectionId: sec.id, userId })), skipDuplicates: true });
       }
 
       const seedCos = c.code === 'CS4101' ? CAPSTONE_COS : c.code === 'GA401' ? GENAI_COS : c.code === 'CS3202' ? DBMS_COS : [];
