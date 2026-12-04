@@ -419,7 +419,7 @@ function PublishStep({ a, live, onPublished }: { a: A; live: boolean; onPublishe
       {!live && (
         <div className="card" style={{ background: 'var(--s2)' }} data-testid="checklist">
           {issues.length ? (
-            <><b>Before you publish</b><ul className="rules">{issues.map((x, i) => <li key={i}>{x.message} <span className="ms">(step {x.step})</span></li>)}</ul></>
+            <><b>Worth checking (optional, publishing still works)</b><ul className="rules">{issues.map((x, i) => <li key={i}>{x.message} <span className="ms">(step {x.step})</span></li>)}</ul></>
           ) : <span className="t-g"><b>Ready to publish.</b> {students} students in {chosen.map((s) => s.name).join(', ')} will get an email.</span>}
         </div>
       )}

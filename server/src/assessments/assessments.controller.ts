@@ -265,8 +265,8 @@ export class AssessmentsController {
   async publish(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     const a = await this.svc.own(u, id);
     if (a.status !== 'draft') throw new ApiException('CONFLICT', 'This assessment is already published.', HttpStatus.CONFLICT);
+    // Nothing is mandatory (4 Dec 2026): the checklist is advice shown to faculty, it never blocks publishing.
     const issues = await this.svc.issues(a);
-    if (issues.length) throw new ApiException('VALIDATION', 'Fix these before publishing.', HttpStatus.BAD_REQUEST, { issues });
     const policy = await this.svc.policy(a.course.term.programmeId);
     try { await this.truth.freeze(id, 'Published', u.id); } // the source of truth every evaluation reads
     catch (e) { if ((e as { code?: string }).code === 'P2002') throw new ApiException('CONFLICT', 'This assessment is already being published.', HttpStatus.CONFLICT); throw e; }
@@ -277,15 +277,15 @@ export class AssessmentsController {
     });
     if (!moved.count) throw new ApiException('CONFLICT', 'This assessment is already published.', HttpStatus.CONFLICT);
     const students = await this.db.user.findMany({ where: { enrolments: { some: { status: 'active', sectionId: { in: a.sections.map((s) => s.sectionId) } } } }, select: { email: true, name: true } });
-    const due = a.dueAt!.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+    const due = a.dueAt?.toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
     let failed = 0;
     for (let i = 0; i < students.length; i += 25) {
       await Promise.all(students.slice(i, i + 25).map((s) => this.email.send(s.email, 'assessment.published', `New assessment: ${a.title}`, [
-        `Hello ${(s.name || 'there').split(' ')[0]},`, `${u.name} has published “${a.title}” for ${a.course.code} ${a.course.name}.`, `It is due on ${due} (IST).`,
+        `Hello ${(s.name || 'there').split(' ')[0]},`, `${u.name} has published “${a.title}” for ${a.course.code} ${a.course.name}.`, due ? `It is due on ${due} (IST).` : 'Your faculty will share the due date.',
         a.mode === 'team' ? 'This is team work: form or join a team before the team lock date.' : 'This is individual work.',
       ], { label: 'Open the brief', url: `${env.WEB_ORIGIN}/student/assessments/${id}` }).catch((e: Error) => { failed += 1; this.log.warn(`publish ${id}: email to ${s.email} failed: ${e.message}`); })));
     }
-    return { ...(await this.view(await this.svc.own(u, id))), notified: students.length - failed, emailFailed: failed };
+    return { ...(await this.view(await this.svc.own(u, id))), notified: students.length - failed, emailFailed: failed, warnings: issues };
   }
 
   @Post('assessments/:id/clone')
