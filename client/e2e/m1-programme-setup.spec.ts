@@ -7,13 +7,16 @@ test.describe.configure({ mode: 'serial' });
 let admin: Page;
 test.beforeAll(async ({ browser }) => { admin = await loggedIn(browser, 'vikram.nair', '/admin'); });
 
-test('faculty sees only their course and proposes outcomes by keyboard', async ({ browser }) => {
+test('faculty sees only their course and saves outcomes by keyboard, with no approval step', async ({ browser }) => {
   const page = await loggedIn(browser, 'divya.menon', '/faculty');
-  const cards = page.getByTestId('course-card');
-  await expect(cards).toHaveCount(1);
-  await expect(cards.first()).toContainText('CS3202 DBMS');
-  await cards.first().getByRole('link').click();
-  await expect(page.getByRole('heading', { name: 'Course outcomes' })).toBeVisible();
+  const rows = page.getByTestId('course-row');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('CS3202 DBMS');
+  await rows.first().getByRole('button', { name: 'Open', exact: true }).click();
+  await expect(page).toHaveURL(/\/faculty\?course=/);
+  await page.getByTestId('course-card').getByRole('link', { name: /outcomes/i }).click();
+  await expect(page).toHaveURL(/\/faculty\/settings\?tab=outcomes/);
+  await expect(page.getByRole('grid', { name: 'CO to PO matrix' })).toBeVisible();
   // Change CO1→PO1 to a different value by keyboard, so the form is dirty on every run.
   const cell = page.getByRole('button', { name: /^CO1 to PO1 strength/ });
   const now = (await cell.getAttribute('aria-label'))!.endsWith('3') ? '2' : '3';
@@ -23,20 +26,14 @@ test('faculty sees only their course and proposes outcomes by keyboard', async (
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('2');
   await expect(page.getByRole('button', { name: 'CO1 to PO2 strength 2' })).toBeFocused();
-  await page.getByRole('button', { name: 'Propose changes' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Sent to the programme admin for approval' })).toBeVisible(); // save finished
-  await expect(page.getByText('Waiting for the programme admin to approve.')).toBeVisible();
+  await page.getByRole('button', { name: 'Save outcomes' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Course outcomes saved' })).toBeVisible(); // save finished
+  await expect(page.getByText(/waiting for approval/)).toHaveCount(0);
 });
 
-test('admin approves proposed outcomes from the dashboard', async () => {
+test('faculty outcome changes need no admin approval', async () => {
   await admin.goto('/admin');
-  const item = admin.getByTestId('attention-item').filter({ hasText: 'CS3202' });
-  await expect(item).toContainText('waiting for approval');
-  await item.getByRole('button', { name: 'Review and approve' }).click();
-  const drawer = admin.getByRole('dialog', { name: /CS3202/ });
-  await expect(drawer.getByRole('button', { name: /^CO1 to PO1 strength [23]$/ })).toBeVisible();
-  await drawer.getByRole('button', { name: /^Approve \d outcome/ }).click();
-  await expect(admin.getByTestId('attention-item').filter({ hasText: 'CS3202' })).toHaveCount(0);
+  await expect(admin.getByTestId('attention-item').filter({ hasText: 'CS3202' }).filter({ hasText: 'waiting for approval' })).toHaveCount(0);
 });
 
 test('admin adds a course, assigns faculty from the dashboard, then deletes it', async () => {

@@ -248,6 +248,9 @@ model Course {
   name        String
   credits     Int             @default(4)
   semester    Int?
+  /// Faculty archive a finished course (F-PROG-12): hidden from faculty dashboards, data kept.
+  archivedAt  DateTime?       @map("archived_at") @db.Timestamptz
+  archivedBy  String?         @map("archived_by") @db.Uuid
   createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz
   updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz
   sections    Section[]

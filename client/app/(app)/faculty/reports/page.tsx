@@ -1,12 +1,14 @@
 'use client';
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
-import { Bars } from '@/components/charts';
+import { useEffect, useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { GroupedBars } from '@/components/charts';
+import { Icon } from '@/components/icons';
 import { RoleGate } from '@/components/role-gate';
 import { ErrorCard, Loading, errText, useToast } from '@/components/ui';
 import { downloadFile } from '@/lib/download';
 import { useApi } from '@/lib/hooks';
-import type { Batch } from '../page';
+import { useCourse, withCourse, type Batch, type FacultyCourse } from '@/lib/faculty';
 
 interface R {
   batches: Batch[]; assessments: string[];
@@ -20,22 +22,37 @@ export default function ReportsPage() { return <RoleGate role="faculty"><Reports
 
 function Reports() {
   const toast = useToast();
-  const { data, error, loading, reload } = useApi<R>('/v1/faculty/reports');
-  const [tab, setTab] = useState<'batch' | 'students' | 'grievances'>('batch');
+  const router = useRouter();
+  const params = useSearchParams();
+  const [course] = useCourse();
+  const { data, error, loading, reload } = useApi<R>(withCourse('/v1/faculty/reports', null, { courseId: course }));
+  type Tab = 'batch' | 'students' | 'grievances';
+  const fromUrl = (): Tab => { const t = params.get('tab'); return t === 'students' || t === 'grievances' ? t : 'batch'; };
+  const [tab, setTabState] = useState<Tab>(fromUrl);
+  useEffect(() => { setTabState(fromUrl()); }, [params]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setTab = (t: Tab) => { setTabState(t); router.replace(withCourse('/faculty/reports', course, { tab: t === 'batch' ? null : t }), { scroll: false }); };
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
   const students = useMemo(() => (data?.students ?? []).filter((s) => !q || `${s.name} ${s.ids}`.toLowerCase().includes(q.toLowerCase())), [data, q]);
   const avgOf = (s: R['students'][number]) => { const v = Object.values(s.marks).filter((x): x is number => x != null); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
-  async function xlsx() { setBusy(true); try { await downloadFile('/v1/faculty/reports/export', 'projx-faculty-reports.xlsx'); } catch (e) { toast(errText(e)); } finally { setBusy(false); } }
+  const courseList = useApi<{ items: FacultyCourse[] }>('/v1/faculty/courses');
+  const studentCount = (courseList.data?.items ?? []).filter((c) => !course || c.id === course).reduce((n, c) => n + c.students, 0);
+  const batches = data?.batches ?? [];
+  const subs = batches.reduce((n, b) => n + b.submitted, 0);
+  const marked = batches.filter((b) => b.avg != null && b.max);
+  const weight = marked.reduce((n, b) => n + Math.max(1, b.marked), 0);
+  const avg10 = marked.length ? Math.round((marked.reduce((n, b) => n + (b.avg! / b.max!) * 10 * Math.max(1, b.marked), 0) / weight) * 10) / 10 : null;
+  const pass = marked.length ? Math.round(marked.reduce((n, b) => n + (b.pass ?? 0) * Math.max(1, b.marked), 0) / weight) : null;
+  async function xlsx() { setBusy(true); try { await downloadFile(withCourse('/v1/faculty/reports/export', null, { courseId: course }), 'projx-faculty-reports.xlsx'); } catch (e) { toast(errText(e)); } finally { setBusy(false); } }
   return (
     <main className="wrap">
-      <div className="head rise"><div><h1>Reports</h1><p className="sub">How your batches and students are doing, across all your assessments this term.</p></div>
-        <button className="btn p" disabled={busy || !data} onClick={xlsx} data-testid="download-reports">{busy ? 'Preparing…' : 'Download Excel'}</button></div>
+      <div className="xhero rise"><div><h1>Reports</h1><p className="sub">Track performance, submissions, and evaluation metrics {course ? 'in this course' : 'across your courses'}.</p></div>
+        <button className="btn" style={{ borderColor: 'var(--g)', color: 'var(--g)' }} disabled={busy || !data} onClick={xlsx} data-testid="download-reports"><Icon n="download" s={17} />{busy ? 'Preparing…' : 'Download Excel'}</button></div>
       {loading && !data && <Loading />}
       {error && <ErrorCard error={error} retry={reload} />}
       {data && (
         <>
-          <div className="tabs2" role="tablist">
+          <div className="xptabs" role="tablist">
             {([['batch', 'Batch performance'], ['students', `Students (${data.students.length})`], ['grievances', `Grievances (${data.grievances.length})`]] as const).map(([k, l]) => (
               <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>
             ))}
@@ -43,25 +60,29 @@ function Reports() {
 
           {tab === 'batch' && (
             <>
-              {data.batches.some((b) => b.avg != null) && (
-                <section className="card rise" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <h2>Average and pass rate by assessment</h2>
-                  <div className="grid g2">
-                    <Bars label="Average %" unit="%" max={100} data={data.batches.filter((b) => b.avg != null && b.max).map((b) => ({ label: b.title, value: Math.round((b.avg! / b.max!) * 100), hint: `average ${b.avg ?? '—'} / ${b.max ?? '—'}`, color: 'var(--g)' }))} />
-                    <Bars label="Pass rate" unit="%" max={100} data={data.batches.filter((b) => b.avg != null && b.max).map((b) => ({ label: b.title, value: b.pass ?? 0, hint: 'at least 40% of the marks', color: 'var(--b)' }))} />
-                  </div>
-                  <div className="legend"><span><i style={{ background: 'var(--g)' }} />Average mark</span><span><i style={{ background: 'var(--b)' }} />Pass rate</span></div>
+              <div className="xtiles rise" style={{ ['--n' as string]: 4 }} data-testid="report-kpis">
+                {([['people', String(studentCount), 'Total students'], ['layers', String(subs), 'Total submissions'], ['bars', avg10 != null ? `${avg10} / 10` : '—', 'Average mark'], ['checkc', pass != null ? `${pass}%` : '—', 'Pass rate (≥ 40%)']] as const).map(([ic, v, l]) => (
+                  <div key={l} className="xtile" style={{ cursor: 'default' }}><span className="xico"><Icon n={ic} s={20} /></span><span><b className="mono">{v}</b><span className="lab">{l}</span></span></div>
+                ))}
+              </div>
+              {marked.length > 0 && (
+                <section className="xpanel rise">
+                  <div className="xph"><h2>Average and pass rate by assessment</h2>
+                    <div className="xleg"><span><i style={{ background: 'var(--g)' }} />Average mark (% of total)</span><span><i style={{ background: 'color-mix(in srgb, var(--g) 45%, white)' }} />Pass rate (≥ 40%)</span></div></div>
+                  <GroupedBars label="Average mark and pass rate by assessment" height={170}
+                    series={[{ label: 'Average mark', color: 'var(--g)' }, { label: 'Pass rate', color: 'color-mix(in srgb, var(--g) 45%, white)' }]}
+                    groups={marked.map((b) => ({ label: b.title, values: [Math.round((b.avg! / b.max!) * 100), b.pass ?? 0] }))} />
                 </section>
               )}
               <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
                 <table className="tbl t2" data-testid="batch-table">
-                  <thead><tr><th>Assessment</th><th>Submitted</th><th>Late</th><th>Marked</th><th>Average</th><th>Median</th><th>Pass</th><th>Check</th><th>Copying</th><th>Grievances</th><th>Published</th></tr></thead>
+                  <thead><tr><th>Assessment</th><th>Submitted</th><th>Marked</th><th>Average</th><th>Median</th><th>Pass rate</th><th>Grievances</th><th>Published</th></tr></thead>
                   <tbody>{data.batches.map((b) => (
                     <tr key={b.id}>
                       <td><Link className="qname" href={`/faculty/assessments/${b.id}/insights`}>{b.title}</Link><div className="ms">{b.course}</div></td>
-                      <td className="mono">{b.submitted}{b.mode === 'team' ? '' : `/${b.students}`}</td><td className="mono">{b.late}</td><td className="mono">{b.marked}</td>
-                      <td className="mono">{b.avg ?? '—'}{b.max ? <span className="ms">/{b.max}</span> : null}</td><td className="mono">{b.median ?? '—'}</td>
-                      <td className="mono" style={{ color: tone(b.pass) }}>{b.pass != null ? `${b.pass}%` : '—'}</td><td className="mono">{b.check}</td><td className="mono">{b.copying}</td>
+                      <td className="mono">{b.submitted}{b.mode === 'team' ? '' : ` / ${b.students}`}{b.late ? <span className="ms"> ({b.late} late)</span> : null}</td><td className="mono">{b.marked}</td>
+                      <td className="mono">{b.avg ?? '–'}{b.max && b.avg != null ? <span className="ms"> / {b.max}</span> : null}</td><td className="mono">{b.median ?? '–'}</td>
+                      <td className="mono" style={{ color: tone(b.pass) }}>{b.pass != null ? `${b.pass}%` : '–'}</td>
                       <td className="mono">{b.grievances}{b.grievancesOpen ? <span className="ms"> ({b.grievancesOpen} open)</span> : null}</td>
                       <td>{b.resultsPublishedAt ? <span className="pill g">Yes</span> : <span className="pill n">No</span>}</td>
                     </tr>

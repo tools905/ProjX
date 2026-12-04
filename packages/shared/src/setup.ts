@@ -43,6 +43,15 @@ export const courseSchema = z.object({
   credits: z.number().int().min(1).max(10).default(4),
   sections: z.array(z.string().trim().min(1).max(40)).min(1, 'Add at least one section.').max(10),
 });
+/** What faculty may change on their own course (F-PROG-12). Code and sections stay with the programme admin. */
+export const facultyCourseSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  credits: z.number().int().min(1).max(10),
+});
+/** Permanent delete: the faculty member types the course code to confirm. */
+export const courseDeleteSchema = z.object({ confirm: z.string().trim().min(1, 'Type the course code to confirm.') });
+export const courseFilterSchema = z.object({ courseId: z.string().uuid().optional() });
+
 export const courseStaffSchema = z.object({
   staff: z.array(z.object({ userId: z.string().uuid(), isOwner: z.boolean() })).max(10)
     .refine((s) => s.filter((x) => x.isOwner).length <= 1, 'Only one owner per course.'),

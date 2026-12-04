@@ -15,8 +15,8 @@ test('signed-out users are sent to login', async ({ page }) => {
 
 for (const [who, home, nav] of [
   ['vikram.nair', '/admin', 'Dashboard'],
-  ['divya.menon', '/faculty', 'Overview'],
-  ['rohan.mehta', '/student', 'Today'],
+  ['divya.menon', '/faculty', 'Dashboard'],
+  ['rohan.mehta', '/student', 'Home'],
 ] as const) {
   test(`${who} signs in and lands on ${home}`, async ({ browser }) => {
     const page = await pageAs(browser, who);
@@ -41,7 +41,7 @@ test('Prof. R. Menon switches between faculty and programme admin', async ({ bro
   await expect(page.getByRole('link', { name: 'Students' })).toBeVisible();
   await sel.selectOption('faculty');
   await expect(page).toHaveURL(/\/faculty$/);
-  await expect(page.getByRole('link', { name: 'My courses' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Assessments', exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByLabel('Switch role')).toHaveValue('faculty'); // persisted server-side
 });

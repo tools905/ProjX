@@ -4,15 +4,18 @@ export interface NavItem { href: string; label: string; icon: string; milestone:
 
 /** Navigation per role, copied from the prototype's NAV. `milestone` = when the page gets real content. */
 export const NAV: Record<Role, NavItem[]> = {
-  // Pilot (2 Dec 2026): two student views only.
+  // Redesign (4 Dec 2026): Home, Assessments (Kanban) and Grades.
   student: [
-    { href: '/student', label: 'Today', icon: 'tasks', milestone: 'M3', blurb: 'What to do now, what is being evaluated, and your results.' },
-    { href: '/student/grades', label: 'Grades', icon: 'results', milestone: 'P', blurb: 'Your results with the reason for each mark.' },
+    { href: '/student', label: 'Home', icon: 'home', milestone: 'M3', blurb: 'What to do now, what is being evaluated, and your results.' },
+    { href: '/student/assessments', label: 'Assessments', icon: 'doc', milestone: 'P', blurb: 'All your projects on one board: to do, in progress, submitted.' },
+    { href: '/student/grades', label: 'Grades', icon: 'bars', milestone: 'P', blurb: 'Your results with the reason for each mark.' },
   ],
   faculty: [
-    { href: '/faculty', label: 'Overview', icon: 'dash', milestone: 'P', blurb: 'Your courses, their assessments and what to do next.' },
+    // F-RPT-06: one dashboard per course (switch in the top bar); F-PROG-12: course settings and outcomes.
+    { href: '/faculty', label: 'Dashboard', icon: 'dash', milestone: 'P', blurb: 'Your courses at a glance: what needs you, projects, AI marking and students.' },
     { href: '/faculty/assessments', label: 'Assessments', icon: 'create', milestone: 'M2', blurb: 'Create, publish and track assessments.' },
-    { href: '/faculty/reports', label: 'Reports', icon: 'results', milestone: 'P', blurb: 'Batch performance, students and grievances, with Excel download.' },
+    { href: '/faculty/reports', label: 'Reports', icon: 'doc', milestone: 'P', blurb: 'Batch performance, students and grievances, with Excel download.' },
+    { href: '/faculty/settings', label: 'Settings', icon: 'gear', milestone: 'P', blurb: 'Your courses, their outcomes and their students.' },
   ],
   // Simple admin experience (decision 2 Dec 2026): Dashboard is the action hub. Later items appear as milestones land.
   programme_admin: [

@@ -15,6 +15,8 @@ export const PERMISSIONS = {
   'staff.manage': ['programme_admin'],
   'rubricTemplate.publish': ['programme_admin'],
   'assessment.manage': ['faculty'],
+  /** Edit, archive, restore or delete a course they own (F-PROG-12). Creating courses stays with the programme admin. */
+  'course.configure': ['faculty'],
   'assessment.publish': ['faculty'],
   'assessment.view': ['programme_admin', 'faculty', 'student'],
   'team.manage': ['faculty'],

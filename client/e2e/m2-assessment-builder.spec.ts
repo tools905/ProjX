@@ -116,13 +116,16 @@ test('after publishing, a rubric change needs a reason and is recorded', async (
 
 test('clone makes a new draft, which can be deleted', async () => {
   await fac.goto('/faculty/assessments');
-  await fac.getByTestId('assessment-row').filter({ hasText: TITLE }).first().getByRole('button', { name: 'Clone' }).click();
+  // Clone and Delete live in the row's ⋯ menu.
+  await fac.getByTestId('assessment-row').filter({ hasText: TITLE }).first().getByRole('button', { name: 'More actions' }).click();
+  await fac.getByRole('menuitem', { name: 'Clone' }).click();
   await expect(fac).toHaveURL(/\/faculty\/assessments\/[0-9a-f-]{36}$/);
   await expect(fac.getByLabel('Title')).toHaveValue(`${TITLE} (copy)`);
   await fac.goto('/faculty/assessments');
   const copy = fac.getByTestId('assessment-row').filter({ hasText: `${TITLE} (copy)` });
   await expect(copy).toContainText('Draft');
-  await copy.getByRole('button', { name: 'Delete' }).click();
+  await copy.getByRole('button', { name: 'More actions' }).click();
+  await copy.getByRole('menuitem', { name: 'Delete' }).click();
   await fac.getByRole('dialog', { name: 'Are you sure?' }).getByRole('button', { name: 'Delete' }).click();
   await expect(copy).toHaveCount(0);
 });

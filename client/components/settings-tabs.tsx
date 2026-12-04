@@ -9,7 +9,7 @@ const d = (s: string | null | undefined) => (s ? s.slice(0, 10) : '');
 const nice = (s: string | null | undefined) => (s ? new Date(s).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 
 // ================= Term and courses (F-PROG-02) =================
-interface Course { id: string; code: string; name: string; credits: number; sections: { id: string; name: string; batch: string | null; students: number }[]; staff: { id: string; name: string; isOwner: boolean }[] }
+interface Course { id: string; code: string; name: string; credits: number; archivedAt?: string | null; sections: { id: string; name: string; batch: string | null; students: number }[]; staff: { id: string; name: string; isOwner: boolean }[] }
 interface TermData { term: { id: string; name: string; startsOn: string; endsOn: string; gradingDueOn: string | null } | null; courses: Course[] }
 interface Person { id: string; name: string; email: string; roles: string[]; courses: string[]; status: string; lastLoginAt: string | null; you: boolean }
 interface PeopleData { people: Person[]; invites: { id: string; name: string; email: string; role: string; createdAt: string; expiresAt: string; expired: boolean }[] }
@@ -61,7 +61,7 @@ export function TermTab() {
               const owner = c.staff.find((s) => s.isOwner) ?? c.staff[0];
               return (
                 <tr key={c.id} data-testid="course-row">
-                  <td><b>{c.code}</b> {c.name}<div className="ms">{c.credits} credits</div></td>
+                  <td><b>{c.code}</b> {c.name}{c.archivedAt && <> <span className="pill n">Archived by faculty</span></>}<div className="ms">{c.credits} credits</div></td>
                   <td className="ms">{c.sections.map((s) => `${s.name} (${s.students})`).join(', ')}</td>
                   <td><select aria-label={`Faculty for ${c.code}`} value={owner?.id ?? ''} onChange={(e) => assign(c, e.target.value)}>
                     <option value="">Not assigned</option>{faculty.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}

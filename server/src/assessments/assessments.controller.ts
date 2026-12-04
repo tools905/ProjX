@@ -1,6 +1,6 @@
-import { Body, Controller, Delete, Get, HttpStatus, Inject, Param, ParseUUIDPipe, Patch, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpStatus, Inject, Param, ParseUUIDPipe, Patch, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { assessmentBasicsSchema, DEFAULT_DELIVERABLES, DEFAULT_VIVA, deliverablesPutSchema, rubricPutSchema, vivaSchema, type DeliverableInput } from '@projx/shared';
+import { assessmentBasicsSchema, courseFilterSchema, DEFAULT_DELIVERABLES, DEFAULT_VIVA, deliverablesPutSchema, rubricPutSchema, vivaSchema, type DeliverableInput } from '@projx/shared';
 import { createClient } from '@supabase/supabase-js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -28,9 +28,11 @@ export class AssessmentsController {
 
   @Get('faculty/assessments')
   @Can('assessment.manage')
-  async list(@CurrentUser() u: AuthUser) {
+  async list(@CurrentUser() u: AuthUser, @Query() q: unknown) {
+    const { courseId } = parse(courseFilterSchema, q ?? {});
+    if (courseId) await this.scope.facultyCourse(u, courseId);
     const rows = await this.db.assessment.findMany({
-      where: { course: { staff: { some: { userId: u.id } }, term: { status: 'active' } } },
+      where: { course: { staff: { some: { userId: u.id } }, term: { status: 'active' }, archivedAt: null }, ...(courseId ? { courseId } : {}) },
       include: { _count: { select: { submissions: { where: { versions: { some: {} } } } } }, course: { select: { code: true, name: true } }, sections: { include: { section: { include: { _count: { select: { enrolments: { where: { status: 'active' } } } } } } } } },
       orderBy: [{ dueAt: 'asc' }],
     });
@@ -38,7 +40,7 @@ export class AssessmentsController {
     rows.sort((x, y) => rank[x.status] - rank[y.status]);
     return {
       items: rows.map((a) => ({
-        id: a.id, title: a.title, status: a.status, mode: a.mode, dueAt: date(a.dueAt), course: `${a.course.code} ${a.course.name}`,
+        id: a.id, courseId: a.courseId, title: a.title, kind: a.kind, status: a.status, mode: a.mode, dueAt: date(a.dueAt), course: `${a.course.code} ${a.course.name}`,
         sections: a.sections.map((s) => s.section.name), students: a.sections.reduce((n, s) => n + s.section._count.enrolments, 0),
         submitted: a._count.submissions, teams: a.mode === 'team',
       })),

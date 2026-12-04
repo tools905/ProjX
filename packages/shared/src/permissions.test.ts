@@ -16,6 +16,12 @@ describe('permission matrix', () => {
     expect(can('faculty', 'submission.create')).toBe(false);
     expect(can('programme_admin', 'submission.create')).toBe(false);
   });
+  it('faculty configure their courses; only the programme admin creates them', () => {
+    for (const r of ROLES) {
+      expect(can(r, 'course.configure')).toBe(r === 'faculty');
+      expect(can(r, 'programme.manage')).toBe(r === 'programme_admin');
+    }
+  });
   it('only programme admin manages rosters and staff', () => {
     for (const r of ROLES) {
       expect(can(r, 'roster.manage')).toBe(r === 'programme_admin');

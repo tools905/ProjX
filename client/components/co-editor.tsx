@@ -7,9 +7,9 @@ import { ErrorCard, Loading, errText, useToast } from './ui';
 
 interface Po { id: string; code: string; title: string }
 interface Co { id?: string; code: string; statement: string; bloomLevel: string | null; status?: string; proposedBy?: string | null; links: Record<string, number> }
-interface Data { course: { code: string; name: string }; pos: Po[]; cos: Co[]; canApprove: boolean; ownProposal: boolean; mode: 'approve' | 'propose' }
+interface Data { course: { code: string; name: string }; pos: Po[]; cos: Co[]; canApprove: boolean; ownProposal: boolean; mode: 'save' }
 
-/** COs + CO-PO matrix (F-PROG-04). Faculty propose; admin approves (or edits, which approves). */
+/** COs + CO-PO matrix (F-PROG-04, F-PROG-12). Faculty on the course and the programme admin save directly; no approval step. */
 export function CoEditor({ courseId, onDone }: { courseId: string; onDone?: () => void }) {
   const toast = useToast();
   const { data, error, loading, reload, setData } = useApi<Data>(`/v1/courses/${courseId}/outcomes`);
@@ -34,13 +34,13 @@ export function CoEditor({ courseId, onDone }: { courseId: string; onDone?: () =
     try {
       const d = await api<Data>(`/v1/courses/${courseId}/outcomes`, json('PUT', { cos: cos.map(({ code, statement, bloomLevel, links }) => ({ code, statement, bloomLevel, links })) }));
       setData(d);
-      toast(data!.mode === 'approve' ? 'Course outcomes saved and approved' : 'Sent to the programme admin for approval');
+      toast('Course outcomes saved');
       onDone?.();
     } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   }
   async function approve() {
     setErr(''); setBusy(true);
-    try { setData(await api<Data>(`/v1/courses/${courseId}/outcomes/approve`, json('POST'))); toast('Course outcomes approved'); onDone?.(); }
+    try { setData(await api<Data>(`/v1/courses/${courseId}/outcomes/approve`, json('POST'))); toast('Course outcomes confirmed'); onDone?.(); }
     catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   }
 
@@ -50,9 +50,7 @@ export function CoEditor({ courseId, onDone }: { courseId: string; onDone?: () =
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {pending.length > 0 && (
         <div className="banner warn" role="status"><span>
-          {data.mode === 'approve'
-            ? data.ownProposal ? 'You proposed these outcomes, so another admin must approve them.' : `${pending.length} outcome${pending.length > 1 ? 's' : ''} proposed by ${pending[0].proposedBy ?? 'faculty'}. Check the matrix, then approve.`
-            : 'Waiting for the programme admin to approve.'}
+          {`${pending.length} outcome${pending.length > 1 ? 's were' : ' was'} left waiting for approval${pending[0].proposedBy ? ` (proposed by ${pending[0].proposedBy})` : ''}. Approval is no longer needed: check the matrix, then confirm.`}
         </span></div>
       )}
       {err && <div className="banner warn" role="alert"><span>{err}</span></div>}
@@ -65,9 +63,9 @@ export function CoEditor({ courseId, onDone }: { courseId: string; onDone?: () =
       </div>
       {unmapped.length > 0 && <p className="sub t-a" style={{ margin: 0 }}>{unmapped.join(', ')} {unmapped.length > 1 ? 'map' : 'maps'} to no PO yet. Each outcome needs at least one.</p>}
       <div className="acts">
-        {data.canApprove && !dirty && <button className="btn p" onClick={approve} disabled={busy}>Approve {pending.length} outcome{pending.length > 1 ? 's' : ''}</button>}
+        {data.canApprove && !dirty && <button className="btn p" onClick={approve} disabled={busy}>Confirm {pending.length} outcome{pending.length > 1 ? 's' : ''}</button>}
         <button className={`btn ${dirty ? 'p' : ''}`} onClick={save} disabled={busy || !dirty || cos.some((c) => c.statement.trim().length < 5)}>
-          {data.mode === 'approve' ? 'Save and approve' : 'Propose changes'}
+          Save outcomes
         </button>
       </div>
     </div>

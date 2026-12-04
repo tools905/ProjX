@@ -73,4 +73,25 @@ Every endpoint: Zod + role/scope guard; grades, source of truth and rulings audi
 | 11 Results page | Done | `/faculty/assessments/:id/results`: run, progress, ranking, "Why?" drawer (reasons, evidence, both model marks, who did what, matches, your standard), change a mark with a reason, Publish results |
 | 12 Grades + grievances | Done | `/student/grades`; grievance per criterion; faculty Uphold (with a clarification → source of truth v+1 → re-evaluate) or Don’t uphold |
 
+
+### Faculty dashboard and course settings (4 Dec 2026)
+
+| Feature | Status | Notes |
+|---|---|---|
+| F-RPT-06 Faculty dashboard | Done, e2e-tested | `/faculty` replaces "My courses": clickable tiles (students, submissions, AI marked, ready to publish, grievances), Needs you, project status by stage, AI evaluations (model agreement, Check), students by section and who hasn't submitted. Top-bar course switcher (`?course=`, remembered) drives Dashboard, Assessments (`?stage=` chips) and Reports (`?tab=`); Insights opens on `?tab=ai`. APIs take `?courseId=` (scope-checked) |
+| F-GRADE results view (row 11 follow-up) | Done, e2e-tested | `/faculty/assessments/:id/results`: ranking is a colour-coded heatmap (dashed = models disagree, * = changed by you) with search, filters (Check, Grievance, Late, Copying, Re-evaluating) and sorting by any column; full criterion names. Clicking a project opens its profile in the slider: final mark bar with penalties, why it is "Check", team members with roll numbers, claimed parts and commit share, then each criterion as a mark bar with Model A/B markers and a one-line reason; criteria that need a look open by themselves. Marks are changed and grievances decided inline; ‹ Prev / Next › and ←/→ step through the table's order |
+| F-PROG-12 Faculty course settings | Done, e2e-tested | `/faculty/settings`: Courses (edit name/credits, archive/restore, or delete permanently by typing the code), Course outcomes, Students. Faculty cannot create courses. Archived courses leave faculty views; admin sees "Archived by faculty". Migration `20261204120000_course_archive` |
+
+### UI redesign to the reference screens (4 Dec 2026, later)
+
+| Feature | Status | Notes |
+|---|---|---|
+| F-STU-01 Student home | Done, e2e-tested | `/student`: greeting, To do / Being evaluated / Results out tiles, tabs (To do, Submitted, Results) with sort, one card per project with steps (Submit → AI evaluation → Results), progress, countdown and next action; right rail with next due, a calendar of due dates and quick links to `/student/help` |
+| F-STU-02 Student assessments board | Done | `/student/assessments`: every project as a Kanban (To do · In progress · Submitted) or a list (`?view=list`), with search, course and status filters and a ⋯ menu. "In progress" shows the share of required items uploaded (API `progress.complete`) |
+| F-STU-03 Student grades | Done, e2e-tested | `/student/grades`: overall grade ring (mean of published marks out of 10), Projects / Evaluated / Pending, project table with grade pills, grade trend and distribution. Marks show only after faculty publish (API unchanged) |
+| F-RPT-06 Faculty dashboard (revised) | Done, e2e-tested | "Needs you" moved off the dashboard into the bell (Needs your attention section, counted in the badge). Dashboard: tiles, project status donut, AI evaluations, course-wise students, your courses |
+| Faculty Assessments, Reports, Settings restyle | Done, e2e-tested | Assessments as rows (icon, course, mode · due, submitted bar, average, status, open, ⋯) or grid, with search, course and type filters; Reports with KPI tiles and a grouped bar chart (average and pass rate per assessment); Settings with icon tabs and course cards |
+
+Changed rule (4 Dec 2026): faculty set course outcomes directly. Saves are approved at once, with no programme-admin approval; "Confirm" clears any left "proposed". Faculty owning a course may archive or permanently delete it.
+
 Changed rule: CLAUDE.md non-negotiables 1–2 now describe batch publish + grievance review. Course outcomes are required on rubric criteria only when the course has approved outcomes.

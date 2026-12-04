@@ -30,4 +30,22 @@ export class ScopeService {
     if (!isAdmin && !isStaff) throw forbidden('This course is not assigned to you.');
     return { course: c, isAdmin, isStaff };
   }
+
+  /** A course this faculty member teaches. Used to filter dashboards by course (`?courseId=`). */
+  async facultyCourse(u: AuthUser, courseId: string) {
+    const r = await this.course(u, courseId);
+    if (!r.isStaff) throw forbidden('This course is not assigned to you.');
+    return r.course;
+  }
+
+  /**
+   * A course this faculty member may configure (edit, archive, restore, delete): its owner,
+   * or any assigned faculty when the programme admin has not named an owner.
+   */
+  async ownedCourse(u: AuthUser, courseId: string) {
+    const c = await this.facultyCourse(u, courseId);
+    const owner = c.staff.some((s) => s.isOwner);
+    if (owner && !c.staff.some((s) => s.userId === u.id && s.isOwner)) throw forbidden('Only the course owner can change this course.');
+    return c;
+  }
 }

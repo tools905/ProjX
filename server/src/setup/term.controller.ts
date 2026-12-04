@@ -28,7 +28,7 @@ export class TermController {
     return {
       term,
       courses: courses.map((c) => ({
-        id: c.id, code: c.code, name: c.name, credits: c.credits,
+        id: c.id, code: c.code, name: c.name, credits: c.credits, archivedAt: c.archivedAt?.toISOString() ?? null,
         sections: c.sections.map((s) => ({ id: s.id, name: s.name, batch: s.batch, students: s._count.enrolments })),
         staff: c.staff.map((s) => ({ ...s.user, isOwner: s.isOwner })),
       })),

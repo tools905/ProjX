@@ -96,3 +96,97 @@ export function Stack({ parts, total, label }: { parts: { value: number; color: 
     </div>
   );
 }
+
+// ================= Redesign charts (4 Dec 2026) =================
+
+/** Donut with a number in the middle and a clickable legend. Parts with value 0 still show in the legend. */
+export function Donut({ parts, total, label, size = 150 }: { parts: { label: string; value: number; color: string; href?: string }[]; total: number; label: string; size?: number }) {
+  const on = useOn();
+  const r = 48, c = 2 * Math.PI * r;
+  const sum = parts.reduce((n, p) => n + p.value, 0);
+  let at = 0;
+  return (
+    <div className="xdonut">
+      <div className="ctr" style={{ width: size, height: size }} role="img" aria-label={`${total} ${label}: ${parts.map((p) => `${p.value} ${p.label}`).join(', ')}`}>
+        <svg viewBox="0 0 120 120" width={size} height={size} aria-hidden>
+          <circle cx="60" cy="60" r={r} fill="none" stroke="var(--s3)" strokeWidth="12" />
+          {sum > 0 && parts.filter((p) => p.value > 0).map((p) => {
+            const len = (p.value / sum) * c, gap = parts.filter((x) => x.value > 0).length > 1 ? 2 : 0;
+            const el = <circle key={p.label} cx="60" cy="60" r={r} fill="none" stroke={p.color} strokeWidth="12" transform="rotate(-90 60 60)"
+              strokeDasharray={`${Math.max(0, len - gap)} ${c}`} strokeDashoffset={on ? -at : c} style={{ transition: 'stroke-dashoffset .9s cubic-bezier(.2,.8,.2,1)' }} />;
+            at += len; return el;
+          })}
+        </svg>
+        <div><b className="mono">{total}</b><span className="ms">{label}</span></div>
+      </div>
+      <div className="leg">{parts.map((p) => {
+        const row = <><i style={{ background: p.color }} /><span>{p.label}</span><span>{p.value}</span></>;
+        return p.href ? <a key={p.label} href={p.href}>{row}</a> : <a key={p.label} role="presentation">{row}</a>;
+      })}</div>
+    </div>
+  );
+}
+
+/** Two bars per group (e.g. average mark and pass rate per assessment), 0–100 axis. */
+export function GroupedBars({ groups, series, height = 150, label }: { groups: { label: string; values: (number | null)[] }[]; series: { label: string; color: string }[]; height?: number; label: string }) {
+  const on = useOn();
+  const ticks = [0, 20, 40, 60, 80, 100];
+  return (
+    <div className="xgbars" role="group" aria-label={label}>
+      <div className="plot" style={{ height }}>
+        <div className="yax">{ticks.map((t) => <span key={t} style={{ bottom: `${t}%` }}>{t}%</span>)}</div>
+        <div className="area">
+          {ticks.slice(1).map((t) => <i key={t} className="grid" style={{ bottom: `${t}%` }} />)}
+          <div className="groups">{groups.map((g) => (
+            <div key={g.label} className="grp">{g.values.map((v, i) => (
+              <div key={i} className="bar" title={`${g.label} · ${series[i]?.label}: ${v == null ? '—' : `${v}%`}`}
+                style={{ height: on && v != null ? `${Math.max(0, Math.min(100, v))}%` : 0, background: series[i]?.color }}>
+                {v != null && <span>{v}%</span>}
+              </div>
+            ))}</div>
+          ))}</div>
+        </div>
+      </div>
+      <div className="xl">{groups.map((g) => <span key={g.label} title={g.label}>{g.label}</span>)}</div>
+    </div>
+  );
+}
+
+/** Area line of marks over time (0–max). */
+export function Trend({ points, max = 10, height = 130, label }: { points: { x: string; y: number }[]; max?: number; height?: number; label: string }) {
+  const w = 300, h = 120, pl = 26, pb = 18;
+  const xs = (i: number) => pl + (points.length > 1 ? (i / (points.length - 1)) * (w - pl - 8) : (w - pl) / 2);
+  const ys = (v: number) => 6 + (1 - v / max) * (h - pb - 6);
+  const line = points.map((p, i) => `${i ? 'L' : 'M'}${xs(i)},${ys(p.y)}`).join(' ');
+  const flat = points.length === 1 ? `M${pl},${ys(points[0]!.y)} L${w - 8},${ys(points[0]!.y)}` : line;
+  const area = points.length ? `${flat} L${points.length === 1 ? w - 8 : xs(points.length - 1)},${h - pb} L${points.length === 1 ? pl : xs(0)},${h - pb} Z` : '';
+  const ticks = [0, max * 0.2, max * 0.4, max * 0.6, max * 0.8, max];
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} width="100%" height={height} role="img" aria-label={`${label}: ${points.map((p) => `${p.x} ${p.y}`).join(', ') || 'no data'}`}>
+      <defs><linearGradient id="trendfill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="var(--g)" stopOpacity=".45" /><stop offset="1" stopColor="var(--g)" stopOpacity="0" /></linearGradient></defs>
+      {ticks.map((t) => <text key={t} x={pl - 6} y={ys(t) + 3} textAnchor="end" fontSize="9" fill="var(--ink3)">{Math.round(t)}</text>)}
+      {points.length > 0 && <>
+        <path d={area} fill="url(#trendfill)" />
+        <path d={flat} fill="none" stroke="var(--g)" strokeWidth="1.6" />
+        <circle cx={points.length === 1 ? w - 8 : xs(points.length - 1)} cy={ys(points[points.length - 1]!.y)} r="3.5" fill="var(--g)" />
+      </>}
+      {points.length > 0 && <text x={points.length === 1 ? w - 8 : xs(points.length - 1)} y={h - 4} textAnchor="end" fontSize="9" fill="var(--ink3)">{points[points.length - 1]!.x}</text>}
+    </svg>
+  );
+}
+
+/** Green score ring with "/max" under the number (student Home and Grades). */
+export function GreenRing({ value, max, size = 76, stroke = 9 }: { value: number; max: number; size?: number; stroke?: number }) {
+  const on = useOn();
+  const r = 50 - stroke / 2, c = 2 * Math.PI * r, pct = max ? Math.max(0, Math.min(1, value / max)) : 0;
+  return (
+    <div className="ring" style={{ width: size, height: size }} role="img" aria-label={`${value} out of ${max}`}>
+      <svg viewBox="0 0 100 100" width={size} height={size} aria-hidden>
+        <circle cx="50" cy="50" r={r} fill="none" stroke="var(--s3)" strokeWidth={stroke} />
+        <circle cx="50" cy="50" r={r} fill="none" stroke="var(--g)" strokeWidth={stroke} strokeLinecap="round" transform="rotate(-90 50 50)"
+          strokeDasharray={c} strokeDashoffset={on ? c * (1 - pct) : c} style={{ transition: 'stroke-dashoffset 1s cubic-bezier(.2,.8,.2,1)' }} />
+      </svg>
+      <div className="ring-in"><b className="mono" style={{ fontSize: size * 0.27 }}>{value}</b><span className="ms" style={{ fontSize: Math.max(10, size * 0.14) }}>/{max}</span></div>
+    </div>
+  );
+}

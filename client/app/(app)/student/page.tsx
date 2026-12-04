@@ -1,135 +1,234 @@
 'use client';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Journey } from '@/components/journey';
+import { GreenRing } from '@/components/charts';
+import { Icon, projectIcon } from '@/components/icons';
 import { useMe } from '@/components/me-provider';
 import { RoleGate } from '@/components/role-gate';
-import { CountUp, ScoreRing, Swipe } from '@/components/swipe';
+import { CountUp } from '@/components/swipe';
 import { ErrorCard, Loading } from '@/components/ui';
 import { countdown } from '@/lib/format';
-import { useApi } from '@/lib/hooks';
+import { daysLeft, useStudentWork, when, type StudentGrade, type StudentItem } from '@/lib/student';
 
-interface Item {
-  id: string; title: string; course: string; mode: string; opensAt: string | null; dueAt: string | null; status: string; next: string; team: string | null;
-  receipt: string | null; late: boolean; step: number; evaluation: { state: string; pct: number; position?: number; startsAt?: string | null } | null;
-}
-interface Grade { id: string; title: string; course: string; published: boolean; final: number | null; max: number | null; updating: boolean }
-
-const due = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'No due date');
 const hello = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
+type Tab = 'todo' | 'waiting' | 'results';
+type Sort = 'soon' | 'late' | 'course';
 
-/** Student landing: Today. What to do now (swipe), what is being evaluated, and results that are out. */
-export default function StudentHome() { return <RoleGate role="student"><Today /></RoleGate>; }
+/** Student Home (redesign, 4 Dec 2026): tiles, one list of projects (filter by tab), and a rail with the next deadline, a calendar and quick links. */
+export default function StudentHome() { return <RoleGate role="student"><Home /></RoleGate>; }
 
-function Today() {
+function Home() {
   const { me } = useMe();
-  const { data, error, loading, reload } = useApi<{ items: Item[] }>('/v1/student/assessments');
-  const grades = useApi<{ items: Grade[] }>('/v1/student/grades');
-  const items = data?.items ?? [];
-  const results = (grades.data?.items ?? []).filter((g) => g.published && g.final != null);
-  const resultIds = new Set(results.map((g) => g.id));
-  // Done from the student's side: work is in and nothing is asked of them (results may or may not be out yet).
-  const ACT = ['Update needed', 'Upload again', 'Replacing: submit again'];
-  const handedIn = (a: Item) => !!a.receipt && !ACT.includes(a.next);
-  const todo = items.filter((a) => !handedIn(a)).sort((x, y) => (x.dueAt ? +new Date(x.dueAt) : Infinity) - (y.dueAt ? +new Date(y.dueAt) : Infinity));
-  const todoIds = new Set(todo.map((a) => a.id));
-  const waiting = items.filter((a) => !todoIds.has(a.id) && !resultIds.has(a.id));
+  const w = useStudentWork();
+  const { list, grades, items, todo, waiting, results } = w;
+  const [tab, setTab] = useState<Tab | null>(null); // none chosen: every project, To do first
+  const [sort, setSort] = useState<Sort>('soon');
 
   const live = waiting.some((a) => a.evaluation && ['waiting', 'queued', 'running'].includes(a.evaluation.state));
-  useEffect(() => { if (!live) return; const t = setInterval(() => { reload(); grades.reload(); }, 5000); return () => clearInterval(t); }, [live, reload, grades.reload]);
+  useEffect(() => { if (!live) return; const t = setInterval(() => { list.reload(); grades.reload(); }, 5000); return () => clearInterval(t); }, [live, list.reload, grades.reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const refs = { todo: useRef<HTMLElement>(null), waiting: useRef<HTMLElement>(null), results: useRef<HTMLElement>(null) };
-  const jump = (k: keyof typeof refs) => refs[k].current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const order = useMemo(() => {
+    const due = (a: { dueAt?: string | null }) => (a.dueAt ? +new Date(a.dueAt) : Infinity);
+    return <T extends { dueAt?: string | null; course: string }>(xs: T[]) => [...xs].sort((x, y) => sort === 'course' ? x.course.localeCompare(y.course) || due(x) - due(y) : sort === 'late' ? due(y) - due(x) : due(x) - due(y));
+  }, [sort]);
+  const byId = new Map(items.map((a) => [a.id, a]));
+  const nextDue = [...todo].filter((a) => a.dueAt && +new Date(a.dueAt) > Date.now()).sort((x, y) => +new Date(x.dueAt!) - +new Date(y.dueAt!))[0] ?? null;
   const first = me.user.name.split(' ')[0];
-  const line = !data ? (error ? '' : 'Loading your day…') : !items.length ? 'Nothing assigned yet.'
-    : todo.length ? `You have ${todo.length} project${todo.length > 1 ? 's' : ''} to work on${todo[0]?.dueAt ? `. Next due ${countdown(todo[0].dueAt).replace(' left', '')} from now` : ''}.`
+  const data = list.data;
+  const line = !data ? (list.error ? '' : 'Loading your day…') : !items.length ? 'Nothing assigned yet.'
+    : todo.length ? `You have ${todo.length} project${todo.length > 1 ? 's' : ''} to work on${nextDue ? `. Next due in ${countdown(nextDue.dueAt).replace(' left', '')} from now` : ''}.`
     : waiting.length ? 'All your work is in. We’ll tell you when results are out.' : 'You’re all caught up.';
+  const show = (k: Tab) => !tab || tab === k;
 
   return (
     <main className="wrap">
-      <div className="today-hero rise">
-        <div><p className="eye" style={{ margin: 0 }}>{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
-          <h1>{hello()}, {first}</h1><p className="sub" data-testid="today-line">{line}</p></div>
-      </div>
-      {loading && !data && <Loading />}
-      {error && <ErrorCard error={error} retry={reload} />}
-      {data && !items.length && <div className="card rise" data-testid="nothing-assigned"><b>Nothing assigned yet</b><p className="sub">When your faculty publish an assessment, it shows up here and you get an email.</p></div>}
+      <div className="xhome">
+        <div className="main2">
+          <div className="xhero rise"><div>
+            <span className="eye">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+            <h1>{hello()}, {first} <span aria-hidden>👋</span></h1><p className="sub" data-testid="today-line">{line}</p></div>
+          </div>
+          {list.loading && !data && <Loading />}
+          {list.error && <ErrorCard error={list.error} retry={list.reload} />}
+          {data && !items.length && <div className="card rise" data-testid="nothing-assigned"><b>Nothing assigned yet</b><p className="sub">When your faculty publish an assessment, it shows up here and you get an email.</p></div>}
 
-      {items.length > 0 && (
-        <div className="grid g3 g3s rise" style={{ animationDelay: '80ms' }}>
-          {([['todo', todo.length, 'To do', 'var(--a)'], ['waiting', waiting.length, 'Being evaluated', 'var(--b)'], ['results', results.length, 'Results out', 'var(--g)']] as const).map(([k, n, l, c]) => (
-            <button key={k} className="card stat lift" onClick={() => jump(k)} data-testid={`stat-${k}`}>
-              <b className="mono" style={{ color: n ? c : 'var(--ink3)' }}><CountUp to={n} /></b><span className="ms">{l}</span>
-            </button>
-          ))}
+          {items.length > 0 && <>
+            <div className="xtiles rise" style={{ ['--n' as string]: 3, animationDelay: '60ms' }}>
+              {([['todo', todo.length, 'To do', 'doc'], ['waiting', waiting.length, 'Being evaluated', 'hourglass'], ['results', results.length, 'Results out', 'bars']] as const).map(([k, n, l, ic]) => (
+                <button key={k} className={`xtile ${tab === k ? 'on' : ''}`} onClick={() => setTab(tab === k ? null : k)} aria-pressed={tab === k} data-testid={`stat-${k}`}>
+                  <span className={`xico ${k === 'waiting' ? 'n' : ''}`}><Icon n={ic} s={20} /></span>
+                  <span><b className="mono"><CountUp to={n} /></b><span className="lab">{l}</span></span>
+                </button>
+              ))}
+            </div>
+
+            <div className="xtabs rise" role="tablist" aria-label="Show" style={{ animationDelay: '100ms' }}>
+              {([['todo', `To do (${todo.length})`], ['waiting', `Submitted (${waiting.length})`], ['results', `Results (${results.length})`]] as const).map(([k, l]) => (
+                <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(tab === k ? null : k)}>{l}</button>
+              ))}
+              <label className="xsort">Sort:
+                <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort projects">
+                  <option value="soon">Due soonest</option><option value="late">Due latest</option><option value="course">Course</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="dcol rise" style={{ animationDelay: '140ms', gap: 12 }}>
+              {show('todo') && order(todo).map((a) => <TodoCard key={a.id} a={a} />)}
+              {show('waiting') && order(waiting).map((a) => <WaitCard key={a.id} a={a} />)}
+              {show('results') && order(results.map((g) => ({ ...g, dueAt: byId.get(g.id)?.dueAt ?? null }))).map((g) => <ResultCard key={g.id} g={g} />)}
+              {tab && !(tab === 'todo' ? todo : tab === 'waiting' ? waiting : results).length && (
+                <div className="card"><span className="sub">{tab === 'todo' ? 'Nothing to do right now.' : tab === 'waiting' ? 'Nothing is being evaluated.' : 'No results yet. They appear once your faculty publish them.'}</span></div>
+              )}
+            </div>
+          </>}
         </div>
-      )}
 
-      {todo.length > 0 && (
-        <section ref={refs.todo} className="rise" style={{ animationDelay: '140ms', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="secthead"><h2>To do</h2><span className="ms">Swipe · soonest first</span></div>
-          <Swipe label="Projects to do">{todo.map((a) => <TodoCard key={a.id} a={a} />)}</Swipe>
-        </section>
-      )}
-
-      {waiting.length > 0 && (
-        <section ref={refs.waiting} className="rise" style={{ animationDelay: '200ms', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="secthead"><h2>Submitted</h2>{live && <span className="ms"><span className="livedot" /> Updating live</span>}</div>
-          <Swipe label="Submitted projects">{waiting.map((a) => <WaitCard key={a.id} a={a} />)}</Swipe>
-        </section>
-      )}
-
-      {results.length > 0 && (
-        <section ref={refs.results} className="rise" style={{ animationDelay: '260ms', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="secthead"><h2>Results</h2><Link href="/student/grades" className="ms">All grades →</Link></div>
-          <Swipe label="Results">{results.map((g) => (
-            <Link key={g.id} href={`/student/grades/${g.id}`} className="card lift tcard" data-testid="result-card" style={{ flexDirection: 'row', alignItems: 'center', gap: 18 }}>
-              <ScoreRing value={g.final!} max={g.max!} size={92} />
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
-                <span className="eye">{g.course}</span><h2>{g.title}</h2>
-                <span className="go">See why <span>→</span></span>
-              </div>
-            </Link>
-          ))}</Swipe>
-        </section>
-      )}
+        <aside className="rise" style={{ animationDelay: '120ms' }}>
+          <section className="xpanel" data-testid="next-due">
+            <div className="xph"><h2 style={{ display: 'flex', gap: 10, alignItems: 'center' }}><span style={{ color: 'var(--g)', display: 'grid' }}><Icon n="cal" /></span>Next due</h2></div>
+            {nextDue ? (
+              <Link href={`/student/assessments/${nextDue.id}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, color: 'inherit', textDecoration: 'none' }}>
+                <span><b style={{ display: 'block' }}>{nextDue.title}</b><span className="ms">{when(nextDue.dueAt)}</span></span>
+                <span className="xpill" style={{ height: 26, fontSize: 12 }}>{daysLeft(nextDue.dueAt)}</span>
+              </Link>
+            ) : <span className="sub">Nothing due. Enjoy the break.</span>}
+          </section>
+          <Calendar items={items} start={nextDue?.dueAt ?? null} />
+          <section className="xpanel">
+            <div className="xph"><h2 style={{ display: 'flex', gap: 10, alignItems: 'center' }}><span style={{ color: 'var(--g)', display: 'grid' }}><Icon n="link" /></span>Quick links</h2></div>
+            <div className="xql">
+              <Link href="/student/help#guidelines">Assessment guidelines <Icon n="ext" s={16} /></Link>
+              <Link href="/student/help#marking">Rubric &amp; evaluation <Icon n="ext" s={16} /></Link>
+              <Link href="/student/help#faqs">FAQs <Icon n="ext" s={16} /></Link>
+            </div>
+          </section>
+        </aside>
+      </div>
     </main>
   );
 }
 
-/** A project still needing the student: what's next, with time left. */
-function TodoCard({ a }: { a: Item }) {
-  const left = a.dueAt ? new Date(a.dueAt).getTime() - Date.now() : null;
-  const urgent = left != null && left < 3 * 864e5;
-  const span = a.opensAt && a.dueAt ? new Date(a.dueAt).getTime() - new Date(a.opensAt).getTime() : 14 * 864e5;
-  const used = left == null ? 0 : Math.max(0, Math.min(1, 1 - left / span));
+/** Submit → AI evaluation → Results, with the current step highlighted. */
+function Steps({ at, team }: { at: number; team: boolean }) {
+  // `at`: 0 team, 1 submit, 2 evaluation, 3 results (from the API's `step`).
+  const cur = Math.max(1, at);
+  const steps: [string, string, number][] = [['Submit', 'pencil', 1], ['AI evaluation', 'sparkle', 2], ['Results', 'bars', 3]];
   return (
-    <Link href={`/student/assessments/${a.id}`} className="card lift tcard" data-testid="assessment-card">
-      <div className="ch"><span className="eye">{a.course}</span><span className={`pill ${urgent ? 'a' : 'b'}`}>{countdown(a.dueAt) || 'Open'}</span></div>
-      <h2>{a.title}</h2>
-      <div className="tbar" aria-hidden><i style={{ width: `${used * 100}%`, background: urgent ? 'var(--a)' : 'var(--b)' }} /></div>
-      <Journey team={a.mode === 'team'} at={a.step} />
-      <span className="ms">{a.mode === 'team' ? (a.team ?? 'Team work') : 'Individual'} · due {due(a.dueAt)}</span>
-      <div className="go" data-testid="next">Next: {a.next} <span>→</span></div>
-    </Link>
+    <ol className="xsteps" aria-label="Progress" data-testid="journey">
+      {team && at === 0 && <li className="c" aria-current="step"><Icon n="people" s={14} />Team</li>}
+      {steps.map(([l, ic, n]) => {
+        const state = n < cur ? 'd' : n === cur && !(team && at === 0) ? 'c' : '';
+        return <li key={l} className={state} aria-current={state === 'c' ? 'step' : undefined}><Icon n={state === 'd' ? 'check' : ic} s={14} />{state === 'd' && n === 1 ? 'Submitted' : l}</li>;
+      })}
+    </ol>
   );
 }
 
-/** A submitted project: where its AI evaluation is (no marks until faculty publish). */
-function WaitCard({ a }: { a: Item }) {
+/** A project still needing the student. The title link covers the card (opens the brief); the button goes straight to the next step. */
+function TodoCard({ a }: { a: StudentItem }) {
+  const left = a.dueAt ? new Date(a.dueAt).getTime() - Date.now() : null;
+  const urgent = left != null && left < 3 * 864e5;
+  const span = a.opensAt && a.dueAt ? new Date(a.dueAt).getTime() - new Date(a.opensAt).getTime() : 14 * 864e5;
+  const used = left == null ? 0 : Math.max(0.04, Math.min(1, 1 - left / span));
+  // Only real actions get the big button; a waiting state is a line of text with a plain "Open brief".
+  const ACTIONS = ['Submit your work', 'Form or join a team', 'You have a team invite', 'Update needed', 'Upload again', 'Replacing: submit again'];
+  const actionable = ACTIONS.includes(a.next);
+  const team = /team/i.test(a.next) && !/submit/i.test(a.next);
+  const cta = a.next === 'Submit your work' ? (a.status === 'in_progress' ? 'Continue' : 'Submit work') : a.next;
+  return (
+    <article className="xpc lift" data-testid="assessment-card" style={{ position: 'relative' }}>
+      <span className="xsq"><Icon n={projectIcon(a.id, a.kind)} s={20} /></span>
+      <div className="mid">
+        <div><span className="eye">{a.course}</span>
+          <h2 className="t"><Link href={`/student/assessments/${a.id}`} className="stretch-title">{a.title}</Link></h2>
+          <Steps at={a.step} team={a.mode === 'team'} /></div>
+        <div className="xprog" aria-hidden><i style={{ width: `${used * 100}%`, background: urgent ? 'var(--a)' : 'var(--g)' }} /></div>
+        <span className="meta">{a.mode === 'team' ? (a.team ?? 'Team work') : 'Individual'}<i>·</i>Due {when(a.dueAt)}</span>
+        {!actionable && <span className="ms" data-testid="next" style={{ marginTop: -4 }}>{a.next}</span>}
+      </div>
+      <div className="right" style={{ position: 'relative', zIndex: 2 }}>
+        <span className={`xpill ${urgent ? 'a' : ''}`}><Icon n="cal" s={15} />{countdown(a.dueAt) || 'Open'}</span>
+        {actionable
+          ? <Link className="btn p" href={team ? `/student/assessments/${a.id}` : `/student/assessments/${a.id}/submit`} data-testid="next">{cta} <Icon n="arrow" s={16} /></Link>
+          : <Link className="btn" href={`/student/assessments/${a.id}`}>Open brief <Icon n="arrow" s={16} /></Link>}
+      </div>
+    </article>
+  );
+}
+
+/** A handed-in project: where its AI evaluation is (no marks until faculty publish). */
+function WaitCard({ a }: { a: StudentItem }) {
   const e = a.evaluation;
   const status = !e ? 'Waiting for your faculty' : e.state === 'running' ? `AI evaluation ${e.pct}% done`
-    : e.state === 'queued' ? `In the evaluation queue${e.position ? ` · #${e.position}` : ''}` : e.state === 'scheduled' ? `AI evaluation starts ${due(e.startsAt ?? a.dueAt)}`
+    : e.state === 'queued' ? `In the evaluation queue${e.position ? ` · #${e.position}` : ''}` : e.state === 'scheduled' ? `Evaluation starts ${when(e.startsAt ?? a.dueAt)}`
     : e.state === 'done' ? 'Evaluated · waiting for faculty to publish' : 'Waiting for AI evaluation';
-  const pct = !e ? 0 : e.state === 'running' ? e.pct : e.state === 'done' ? 100 : 0;
   return (
-    <Link href={`/student/assessments/${a.id}`} className="card lift tcard" data-testid="assessment-card">
-      <div className="ch"><span className="eye">{a.course}</span><span className="pill g">Submitted{a.late ? ' late' : ''}</span></div>
-      <h2>{a.title}</h2>
-      <Journey team={a.mode === 'team'} at={a.step} />
-      <div className="sbar" aria-label="AI evaluation progress"><i style={{ width: `${pct}%`, background: 'var(--b)' }} /></div>
-      <b className="ms" data-testid="next">Submitted{a.late ? ' late' : ''} · receipt {a.receipt} · {a.next === 'Results are out' ? 'Results are out' : status}</b>
-      <div className="go">Open receipt <span>→</span></div>
-    </Link>
+    <article className="xpc lift" data-testid="assessment-card" style={{ position: 'relative' }}>
+      <span className="xsq"><Icon n={projectIcon(a.id, a.kind)} s={20} /></span>
+      <div className="mid">
+        <div><span className="eye">{a.course}</span>
+          <h2 className="t"><Link href={`/student/assessments/${a.id}`} className="stretch-title">{a.title}</Link></h2>
+          <Steps at={a.step} team={false} /></div>
+        <span className="meta" data-testid="next">Submitted{a.late ? ' late' : ''}<i>·</i>Receipt {a.receipt}<i>·</i>{a.next === 'Results are out' ? 'Results are out' : status}</span>
+      </div>
+      <div className="right" style={{ position: 'relative', zIndex: 2 }}>
+        <span className={`xpill ${a.late ? 'a' : ''}`}>Submitted{a.late ? ' late' : ''}</span>
+        <Link className="btn" href={`/student/assessments/${a.id}/submit`}>Open receipt <Icon n="ext" s={16} /></Link>
+      </div>
+    </article>
+  );
+}
+
+/** Results are out: the mark and a way to the reasons. */
+function ResultCard({ g }: { g: StudentGrade }) {
+  return (
+    <article className="xpc lift" data-testid="result-card" style={{ position: 'relative' }}>
+      <span className="xsq"><Icon n={projectIcon(g.id, g.kind)} s={20} /></span>
+      <div className="mid"><div><span className="eye">{g.course}</span>
+        <h2 className="t" style={{ margin: '2px 0 0' }}><Link href={`/student/grades/${g.id}`} className="stretch-title">{g.title}</Link></h2></div></div>
+      <div className="right c" style={{ position: 'relative', zIndex: 2 }}>
+        <GreenRing value={g.final!} max={g.max!} size={76} />
+        <Link className="btn" style={{ borderColor: 'var(--gEdge)', color: 'var(--g)', background: 'var(--gTint)' }} href={`/student/grades/${g.id}`}>See feedback <Icon n="arrow" s={16} /></Link>
+      </div>
+    </article>
+  );
+}
+
+/** Month view; days with a deadline are green and open that project. */
+function Calendar({ items, start }: { items: StudentItem[]; start: string | null }) {
+  const base = start ? new Date(start) : new Date();
+  const [m, setM] = useState({ y: base.getFullYear(), mo: base.getMonth() });
+  useEffect(() => { if (start) { const d = new Date(start); setM({ y: d.getFullYear(), mo: d.getMonth() }); } }, [start]);
+  const first = new Date(m.y, m.mo, 1);
+  const lead = (first.getDay() + 6) % 7; // Monday first
+  const days = new Date(m.y, m.mo + 1, 0).getDate();
+  const dueOn = new Map<number, StudentItem[]>();
+  for (const a of items) {
+    if (!a.dueAt) continue;
+    const d = new Date(a.dueAt);
+    if (d.getFullYear() === m.y && d.getMonth() === m.mo) dueOn.set(d.getDate(), [...(dueOn.get(d.getDate()) ?? []), a]);
+  }
+  const now = new Date();
+  const isToday = (d: number) => now.getFullYear() === m.y && now.getMonth() === m.mo && now.getDate() === d;
+  const move = (k: number) => setM(({ y, mo }) => { const d = new Date(y, mo + k, 1); return { y: d.getFullYear(), mo: d.getMonth() }; });
+  return (
+    <section className="xpanel" aria-label="Deadlines calendar" data-testid="calendar">
+      <div className="xcalh">
+        <button onClick={() => move(-1)} aria-label="Previous month"><Icon n="chevL" /></button>
+        <b>{first.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</b>
+        <button onClick={() => move(1)} aria-label="Next month"><Icon n="chevR" /></button>
+      </div>
+      <div className="xcal">
+        {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => <span key={d} className="dow">{d}</span>)}
+        {Array.from({ length: lead }, (_, i) => <span key={`l${i}`} />)}
+        {Array.from({ length: days }, (_, i) => {
+          const d = i + 1, due = dueOn.get(d);
+          return due
+            ? <Link key={d} href={`/student/assessments/${due[0]!.id}`} className={`d due ${isToday(d) ? 'today' : ''}`} title={due.map((a) => `${a.title} · due ${when(a.dueAt)}`).join('\n')} aria-label={`${d}: ${due.map((a) => a.title).join(', ')} due`}>{d}</Link>
+            : <span key={d} className={`d ${isToday(d) ? 'today' : ''}`}>{d}</span>;
+        })}
+      </div>
+    </section>
   );
 }

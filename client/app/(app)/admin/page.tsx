@@ -10,7 +10,7 @@ import { json, useApi } from '@/lib/hooks';
 type Attention =
   | { kind: 'co_approval' | 'unstaffed' | 'grading_overdue'; courseId: string; title: string; detail: string }
   | { kind: 'invite_expired'; inviteId: string; title: string; detail: string };
-interface Row { id: string; code: string; name: string; sections: string[]; faculty: string | null; enrolled: number; submitted: number; vivaDone: number; graded: number; published: number; cos: { total: number; pending: number }; overdue: boolean }
+interface Row { id: string; code: string; name: string; archived?: boolean; sections: string[]; faculty: string | null; enrolled: number; submitted: number; vivaDone: number; graded: number; published: number; cos: { total: number; pending: number }; overdue: boolean }
 interface Progress { programme: string; term: { name: string; gradingDueOn: string | null } | null; attention: Attention[]; kpis: { courses: number; students: number; submittedPct: number; vivaPct: number; gradedPct: number; overdue: number; cosPending: number; unstaffed: number } | null; rows: Row[] }
 interface People { people: { id: string; name: string; roles: string[]; status: string }[] }
 
@@ -85,7 +85,7 @@ function Dashboard() {
             <tbody>
               {data.rows.map((r) => (
                 <tr key={r.id} className={r.overdue ? 'lt-flag' : ''}>
-                  <td><b>{r.code}</b> {r.name}<div className="ms">{r.sections.join(', ')}</div></td>
+                  <td><b>{r.code}</b> {r.name}{r.archived && <> <span className="pill n">Archived by faculty</span></>}<div className="ms">{r.sections.join(', ')}</div></td>
                   <td>{r.faculty ?? <span className="pill r">Not assigned</span>}</td>
                   <td className="mono">{r.enrolled}</td>
                   {[r.submitted, r.vivaDone, r.graded, r.published].map((n, i) => (

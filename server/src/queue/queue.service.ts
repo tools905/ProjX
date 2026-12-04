@@ -30,7 +30,7 @@ export class QueueService implements OnModuleDestroy {
   async register<T extends object>(name: string, handler: JobHandler<T>, opts: { workers?: number } = {}) {
     this.handlers.set(name, handler);
     await this.start();
-    await this.boss.createQueue(name, { name, retryLimit: 3, retryBackoff: true, expireInSeconds: 900 } as PgBoss.Queue);
+    await this.createQueue(name);
     if (!env.WORKER_IN_PROCESS) return;
     for (let w = 0; w < Math.max(1, opts.workers ?? 1); w++) {
       await this.boss.work<T>(name, { batchSize: 1, pollingIntervalSeconds: 1 }, async ([job]) => {
@@ -43,6 +43,26 @@ export class QueueService implements OnModuleDestroy {
         }
       });
     }
+  }
+
+  /**
+   * Modules register their queues at the same time on boot. Concurrent pg-boss create_queue calls deadlock on a
+   * fresh database (Postgres 40P01) and crash the API, so queues are created one at a time, with a retry on deadlock.
+   */
+  private creating: Promise<unknown> = Promise.resolve();
+  private createQueue(name: string) {
+    const run = async () => {
+      for (let attempt = 1; ; attempt++) {
+        try { return await this.boss.createQueue(name, { name, retryLimit: 3, retryBackoff: true, expireInSeconds: 900 } as PgBoss.Queue); }
+        catch (e) {
+          if ((e as { code?: string }).code !== '40P01' || attempt >= 5) throw e;
+          await new Promise((r) => setTimeout(r, 200 * attempt));
+        }
+      }
+    };
+    const next = this.creating.then(run, run);
+    this.creating = next.catch(() => undefined);
+    return next;
   }
 
   /** Cron schedule (pg-boss keeps one schedule per queue name, so calling this on every boot is safe). */

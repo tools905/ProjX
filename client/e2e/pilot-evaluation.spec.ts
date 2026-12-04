@@ -110,7 +110,7 @@ test('AI evaluation ranks the batch with reasons; copying is penalised; faculty 
   await fac.getByTestId('rank-row').first().getByRole('button', { name: 'Why?' }).click();
   const ev = fac.getByTestId('evaluation');
   await expect(ev.getByTestId('score')).toHaveCount(4);
-  await expect(ev).toContainText('Who did what');
+  await expect(ev).toContainText(/No parts claimed|claimed/); // who did what (student & claimed parts)
   await expect(ev).toContainText('Matching text in other projects');
   await fac.keyboard.press('Escape');
   await fac.getByRole('button', { name: 'Publish results' }).click();

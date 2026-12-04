@@ -287,7 +287,7 @@ function Rubric({ a, live, onSaved, register }: { a: A; live: boolean; onSaved: 
   return (
     <>
       {live && <div className="banner warn"><span>Students can already see this rubric. Changes need a reason and are recorded{a.revisions ? ` (${a.revisions} change${a.revisions > 1 ? 's' : ''} so far)` : ''}.</span></div>}
-      {!a.cos.length && <div className="banner warn" role="alert"><span>This course has no course outcomes yet. <a className="lnk" href={`/faculty/courses/${a.course.id}`}>Add them</a> and ask the programme admin to approve them.</span></div>}
+      {!a.cos.length && <div className="banner warn" role="alert"><span>This course has no course outcomes yet. <a className="lnk" href={`/faculty/settings?tab=outcomes&course=${a.course.id}`}>Set them up in Settings</a>.</span></div>}
       <div className="grid g2" style={{ alignItems: 'end' }}>
         <label className="bdd"><span>Start from a rubric template</span>
           <select aria-label="Start from a rubric template" defaultValue="" onChange={(e) => useTemplate(e.target.value)}>
@@ -304,8 +304,8 @@ function Rubric({ a, live, onSaved, register }: { a: A; live: boolean; onSaved: 
             <div key={i} data-testid="criterion" style={{ borderTop: i ? '1px solid var(--line)' : 0, paddingTop: i ? 12 : 0 }}>
               <div className="grid" style={{ gridTemplateColumns: 'minmax(0,3fr) minmax(0,1fr) minmax(0,1.3fr) 44px', gap: 8, alignItems: 'end' }}>
                 <Field label="Criterion" id={`rn${i}`}><input id={`rn${i}`} className="in" value={r.name} onChange={(e) => set(i, { name: e.target.value })} /></Field>
-                <Field label="Marks" id={`rm${i}`}><input id={`rm${i}`} className="in mono" type="number" step={0.5} min={0.5} max={10} value={r.marks} onChange={(e) => set(i, { marks: Number(e.target.value) })} /></Field>
-                <Field label="Course outcome" id={`rc${i}`}><select id={`rc${i}`} className="in" value={r.courseOutcomeId ?? ''} onChange={(e) => set(i, { courseOutcomeId: e.target.value || null })}>
+                <Field label="Marks" id={`rm${i}`}><input id={`rm${i}`} aria-label={`Marks for ${r.name || `criterion ${i + 1}`}`} className="in mono" type="number" step={0.5} min={0.5} max={10} value={r.marks} onChange={(e) => set(i, { marks: Number(e.target.value) })} /></Field>
+                <Field label="Course outcome" id={`rc${i}`}><select id={`rc${i}`} aria-label={`Course outcome for ${r.name || `criterion ${i + 1}`}`} className="in" value={r.courseOutcomeId ?? ''} onChange={(e) => set(i, { courseOutcomeId: e.target.value || null })}>
                   <option value="">Choose</option>{a.cos.map((o) => <option key={o.id} value={o.id}>{o.code}{o.status !== 'approved' ? ' (not approved)' : ''}</option>)}
                 </select></Field>
                 <button className="ib" aria-label={`Remove criterion ${i + 1}`} disabled={rows.length === 1} onClick={() => { setRows(rows.filter((_, j) => j !== i)); setDirty(true); }}>×</button>

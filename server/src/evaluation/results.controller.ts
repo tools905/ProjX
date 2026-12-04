@@ -15,6 +15,16 @@ import { TruthService } from './truth.service';
 import { ReportsService } from './reports.service';
 import { sendXlsx } from './oversight.controller';
 
+/**
+ * Every grievance on a submission, newest first, across its evaluations. An upheld grievance re-evaluates the
+ * project into a new evaluation, so the ruling would otherwise vanish; scoreId is re-pointed to the criterion
+ * of the same name in `scores` (the evaluation being shown), or null when it no longer exists.
+ */
+async function grievanceHistory(db: Db, submissionId: string, scores: { id: string; name: string }[]) {
+  const rows = await db.grievance.findMany({ where: { evaluation: { submissionId } }, include: { score: { select: { name: true } } }, orderBy: { createdAt: 'desc' } });
+  return rows.map((g) => ({ ...g, scoreId: g.score ? (scores.find((s) => s.name === g.score!.name)?.id ?? null) : null }));
+}
+
 /** Faculty: run the AI evaluation, see the ranked batch with reasons, adjust, publish, rule on grievances. */
 @Controller('v1')
 export class ResultsController {
@@ -52,7 +62,9 @@ export class ResultsController {
     return new Map(subs.map((s) => {
       const t = s.teamId ? teams.get(s.teamId) : null;
       const one = s.userId ? users.get(s.userId) : null;
-      return [s.id, { name: t?.name ?? one?.name ?? 'Unknown', members: t ? t.members.map((m) => m.user.name) : one ? [one.name] : [], roll: one?.rollNo ?? null }];
+      // `people`: who the project belongs to, with roll numbers, for the faculty's project profile (results slider).
+      const people = t ? t.members.map((m) => ({ id: m.user.id, name: m.user.name, roll: m.user.rollNo })) : one ? [{ id: one.id, name: one.name, roll: one.rollNo }] : [];
+      return [s.id, { name: t?.name ?? one?.name ?? 'Unknown', members: t ? t.members.map((m) => m.user.name) : one ? [one.name] : [], roll: one?.rollNo ?? null, people, team: !!t }];
     }));
   }
 
@@ -60,14 +72,19 @@ export class ResultsController {
   @Can('grade.edit')
   async results(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     // The scope check runs alongside the queries; nothing is returned unless it passes.
-    const [a, evals, submitted, owners, t, grievances] = await Promise.all([
+    const [a, evals, subs, owners, t, grievances] = await Promise.all([
       this.work.forFaculty(u, id),
       this.db.evaluation.findMany({ where: { assessmentId: id, current: true }, include: { scores: { orderBy: { position: 'asc' } }, grievances: { where: { state: 'open' } } } }),
-      this.db.submission.count({ where: { assessmentId: id, versions: { some: {} } } }),
+      this.db.submission.findMany({ where: { assessmentId: id, versions: { some: {} } }, select: { id: true, versions: { select: { number: true }, orderBy: { number: 'desc' }, take: 1 } } }),
       this.owners(id),
       this.db.sourceOfTruth.findFirst({ where: { assessmentId: id }, orderBy: { version: 'desc' } }),
       this.db.grievance.findMany({ where: { evaluation: { assessmentId: id } }, include: { score: true, evaluation: true }, orderBy: { createdAt: 'desc' } }),
     ]);
+    const submitted = subs.length;
+    const latest = new Map(subs.map((x) => [x.id, x.versions[0]!.number]));
+    // Marked on an older version (the student replaced their work) or under older rules (a clarification since).
+    const replaced = (e: { version: number; submissionId: string }) => e.version < (latest.get(e.submissionId) ?? e.version);
+    const stale = (e: { truthVersion: number }) => !!t && e.truthVersion < t.version;
     // While a project is evaluated again (e.g. after a grievance), keep showing its last finished result, marked "re-evaluating".
     const busy = evals.filter((e) => e.state === 'queued' || e.state === 'running');
     const previous = busy.length ? await this.db.evaluation.findMany({
@@ -91,7 +108,8 @@ export class ResultsController {
           autoStartAt: !a.autoEvaluatedAt && a.dueAt && a.dueAt > new Date() ? a.dueAt.toISOString() : null };
       })(),
       progress: { submitted, queued: busy.length, done: evals.filter((e) => e.state === 'done').length, failed: evals.filter((e) => e.state === 'failed').length,
-        stale: evals.filter((e) => e.state === 'done' && t && e.truthVersion < t.version).length },
+        stale: evals.filter((e) => e.state === 'done' && stale(e)).length, replaced: evals.filter((e) => e.state === 'done' && replaced(e)).length,
+        redo: evals.filter((e) => e.state === 'done' && (stale(e) || replaced(e))).length },
       criteria: (t ? (t.data as { criteria: { name: string; marks: number }[] }).criteria : []).map((c) => ({ name: c.name, max: c.marks })),
       rows: done.map((e, i) => ({
         evaluationId: e.id, rank: i + 1, ...owners.get(e.submissionId)!, final: e.final, total: e.total, similarityPct: e.similarityPct, penaltyPct: e.penaltyPct, latePenaltyPct: e.latePenaltyPct,
@@ -119,15 +137,17 @@ export class ResultsController {
     const v = await this.db.submissionVersion.findUniqueOrThrow({ where: { submissionId_number: { submissionId: e.submissionId, number: e.version } } });
     const matches = await this.db.similarityMatch.findMany({ where: { assessmentId: e.assessmentId, OR: [{ aId: e.submissionId }, { bId: e.submissionId }] }, orderBy: { pct: 'desc' } });
     const truth = await this.truth.get(e.assessmentId, e.truthVersion);
-    const people = new Map((await this.db.user.findMany({ where: { id: { in: e.grievances.map((g) => g.raisedBy) } } })).map((x) => [x.id, x.name]));
+    const history = await grievanceHistory(this.db, e.submissionId, e.scores);
+    const people = new Map((await this.db.user.findMany({ where: { id: { in: history.map((g) => g.raisedBy) } } })).map((x) => [x.id, x.name]));
     return {
       id: e.id, ...owners.get(e.submissionId)!, state: e.state, final: e.final, total: e.total, summary: e.summary, truthVersion: e.truthVersion,
+      needsReview: e.needsReview, version: e.version,
       late: v.late ? { days: v.lateDays, pct: e.latePenaltyPct } : null, similarityPct: e.similarityPct, penaltyPct: e.penaltyPct, receipt: v.receiptCode, submittedAt: iso(v.submittedAt),
       scores: e.scores.map((s) => ({ id: s.id, name: s.name, max: s.max, score: s.score, scoreA: s.scoreA, scoreB: s.scoreB, red: s.red, reasoning: s.reasoning, evidence: s.evidence,
         adjusted: s.adjusted, adjustReason: s.adjustReason, standard: truth.criteria.find((c) => c.id === s.criterionId)?.guide ?? {} })),
       contributions: e.contributions,
       similar: matches.map((m) => ({ with: owners.get(m.aId === e.submissionId ? m.bId : m.aId)?.name ?? '—', pct: m.pct, passages: (m.passages as { a: string }[]).map((p) => p.a) })),
-      grievances: e.grievances.map((g) => ({ id: g.id, scoreId: g.scoreId, who: people.get(g.raisedBy) ?? '—', text: g.text, state: g.state, ruling: g.ruling, clarification: g.clarification })),
+      grievances: history.map((g) => ({ id: g.id, scoreId: g.scoreId, who: people.get(g.raisedBy) ?? '—', text: g.text, state: g.state, ruling: g.ruling, clarification: g.clarification, createdAt: iso(g.createdAt) })),
     };
   }
 
@@ -206,17 +226,17 @@ export class StudentGradesController {
 
   private async mine(u: AuthUser, assessmentId: string) {
     const { a } = await this.work.forStudent(u, assessmentId);
-    if (!a.resultsPublishedAt) return { a, e: null, submitted: false };
     const team = a.mode === 'team' ? await this.work.teamOf(a.id, u.id) : null;
-    const sub = await this.db.submission.findUnique({ where: { assessmentId_ownerKey: { assessmentId, ownerKey: team?.id ?? u.id } } });
+    const sub = await this.db.submission.findUnique({ where: { assessmentId_ownerKey: { assessmentId, ownerKey: team?.id ?? u.id } }, include: { versions: { orderBy: { number: 'desc' }, take: 1, select: { submittedAt: true } } } });
+    const submittedAt = sub?.versions[0]?.submittedAt.toISOString() ?? null;
+    if (!a.resultsPublishedAt) return { a, e: null, submitted: !!submittedAt, submittedAt };
     let e = sub && await this.db.evaluation.findFirst({ where: { submissionId: sub.id, current: true }, include: { scores: { orderBy: { position: 'asc' } }, grievances: { orderBy: { createdAt: 'desc' } } } });
     // A project first marked after the last publish stays hidden until faculty publish again (no scores before faculty publish).
     if (e) {
       const firstEval = await this.db.evaluation.findFirst({ where: { submissionId: sub!.id }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
       if (firstEval!.createdAt > a.resultsPublishedAt) e = null;
     }
-    const submitted = !!sub && (await this.db.submissionVersion.count({ where: { submissionId: sub.id } })) > 0;
-    return { a, e, submitted };
+    return { a, e, submitted: !!submittedAt, submittedAt };
   }
 
   @Get()
@@ -228,8 +248,8 @@ export class StudentGradesController {
     });
     const out = [];
     for (const a of rows) {
-      const { e } = await this.mine(u, a.id);
-      out.push({ id: a.id, title: a.title, course: `${a.course.code} ${a.course.name}`, published: !!a.resultsPublishedAt,
+      const { e, submittedAt } = await this.mine(u, a.id);
+      out.push({ id: a.id, title: a.title, kind: a.kind, course: `${a.course.code} ${a.course.name}`, published: !!a.resultsPublishedAt, submittedAt,
         final: e?.state === 'done' ? e.final : null, max: e?.scores.reduce((n, s) => n + s.max, 0) ?? null, updating: !!e && e.state !== 'done' });
     }
     return { items: out };
@@ -248,7 +268,7 @@ export class StudentGradesController {
         updating: false, final: e.final, total: e.total, max: e.scores.reduce((n, s) => n + s.max, 0), latePenaltyPct: e.latePenaltyPct, penaltyPct: e.penaltyPct, summary: e.summary,
         scores: e.scores.map((s) => ({ id: s.id, name: s.name, max: s.max, score: s.adjusted ?? s.score, reasoning: s.reasoning, evidence: s.evidence, adjustReason: s.adjusted != null ? s.adjustReason : null })),
       },
-      grievances: e.grievances.map((g) => ({ id: g.id, scoreId: g.scoreId, text: g.text, state: g.state, ruling: g.ruling, mine: g.raisedBy === u.id })),
+      grievances: (await grievanceHistory(this.db, e.submissionId, e.scores)).map((g) => ({ id: g.id, scoreId: g.scoreId, text: g.text, state: g.state, ruling: g.ruling, mine: g.raisedBy === u.id })),
     };
   }
 

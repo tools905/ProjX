@@ -12,11 +12,12 @@ import { ProgrammeController } from './programme.controller';
 import { StudentsController } from './students.controller';
 import { TermController } from './term.controller';
 import { FacultyBatchesController } from './faculty-batches.controller';
+import { FacultyCoursesController } from './faculty-courses.controller';
 
 /** M1 programme setup. */
 @Module({
   imports: [QueueModule],
-  controllers: [ProgrammeController, TermController, PeopleController, StudentsController, ImportsController, CourseOutcomesController, DashboardController, FacultyBatchesController],
+  controllers: [ProgrammeController, TermController, PeopleController, StudentsController, ImportsController, CourseOutcomesController, DashboardController, FacultyBatchesController, FacultyCoursesController],
   providers: [ScopeService, AccountsService, EmailService, ImportsService],
 })
 export class SetupModule {}

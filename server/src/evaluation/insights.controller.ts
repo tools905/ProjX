@@ -1,10 +1,13 @@
-import { Controller, Get, Inject, Param, ParseUUIDPipe, Res } from '@nestjs/common';
+import { Controller, Get, Inject, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
+import { courseFilterSchema } from '@projx/shared';
 import type { Response } from 'express';
 import { Can, CurrentUser } from '../auth/decorators';
 import type { AuthUser } from '../auth/request-context';
 import { DB, type Db } from '../common/db';
+import { ScopeService } from '../common/scope.service';
+import { parse } from '../common/zod';
 import { WorkService } from '../submissions/work.service';
-import { sendXlsx } from './oversight.controller';
+import { day, sendXlsx } from './oversight.controller';
 import { ReportsService } from './reports.service';
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -18,19 +21,27 @@ const PASS = 0.4; // 40% of the marks
  */
 @Controller('v1/faculty')
 export class InsightsController {
-  constructor(@Inject(DB) private db: Db, @Inject(WorkService) private work: WorkService, @Inject(ReportsService) private reports: ReportsService) {}
+  constructor(@Inject(DB) private db: Db, @Inject(WorkService) private work: WorkService, @Inject(ReportsService) private reports: ReportsService,
+    @Inject(ScopeService) private scope: ScopeService) {}
 
-  /** Numbers for every assessment in the faculty member's courses (one round of queries). */
-  private async batches(u: AuthUser) {
+  /** `?courseId=` narrows a view to one of the caller's courses (F-RPT-06). Anything else is refused. */
+  private async courseFilter(u: AuthUser, q: unknown) {
+    const { courseId } = parse(courseFilterSchema, q ?? {});
+    if (courseId) await this.scope.facultyCourse(u, courseId);
+    return courseId;
+  }
+
+  /** Numbers for every assessment in the faculty member's live courses, or one of them (one round of queries). */
+  private async batches(u: AuthUser, courseId?: string) {
     const as = await this.db.assessment.findMany({
-      where: { course: { staff: { some: { userId: u.id } }, term: { status: 'active' } } },
+      where: { course: { staff: { some: { userId: u.id } }, term: { status: 'active' }, archivedAt: null }, ...(courseId ? { courseId } : {}) },
       include: { course: { select: { code: true, name: true } }, sections: { include: { section: { include: { _count: { select: { enrolments: { where: { status: 'active' } } } } } } } } },
       orderBy: { dueAt: 'asc' },
     });
     const ids = as.map((a) => a.id);
     const [subs, evals, griev, firstEval] = await Promise.all([
       this.db.submission.findMany({ where: { assessmentId: { in: ids }, versions: { some: {} } }, select: { id: true, assessmentId: true, versions: { orderBy: { number: 'desc' }, take: 1, select: { late: true } } } }),
-      this.db.evaluation.findMany({ where: { assessmentId: { in: ids }, current: true }, select: { id: true, assessmentId: true, submissionId: true, state: true, final: true, needsReview: true, similarityPct: true, scores: { select: { max: true } } } }),
+      this.db.evaluation.findMany({ where: { assessmentId: { in: ids }, current: true }, select: { id: true, assessmentId: true, submissionId: true, state: true, final: true, needsReview: true, similarityPct: true, scores: { select: { max: true, red: true } } } }),
       this.db.grievance.findMany({ where: { evaluation: { assessmentId: { in: ids } } }, select: { state: true, evaluation: { select: { assessmentId: true } } } }),
       this.db.evaluation.groupBy({ by: ['submissionId'], where: { assessmentId: { in: ids } }, _min: { createdAt: true } }),
     ]);
@@ -50,6 +61,7 @@ export class InsightsController {
         marking: ev.filter((e) => e.state === 'queued' || e.state === 'running').length, marked: done.length, failed: ev.filter((e) => e.state === 'failed').length,
         check: done.filter((e) => e.needsReview).length, copying: done.filter((e) => (e.similarityPct ?? 0) >= a.similarityThreshold).length,
         grievancesOpen: g.filter((x) => x.state === 'open').length, grievances: g.length, unreleased,
+        scores: done.reduce((n, e) => n + e.scores.length, 0), disagree: done.reduce((n, e) => n + e.scores.filter((s) => s.red).length, 0),
         max, avg: avg(finals) == null ? null : r1(avg(finals)!), median: median(finals), pass: max && finals.length ? Math.round((finals.filter((f) => f >= max * PASS).length / finals.length) * 100) : null,
       };
     });
@@ -57,8 +69,8 @@ export class InsightsController {
 
   @Get('overview')
   @Can('grade.edit')
-  async overview(@CurrentUser() u: AuthUser) {
-    const b = await this.batches(u);
+  async overview(@CurrentUser() u: AuthUser, @Query() q: unknown) {
+    const b = await this.batches(u, await this.courseFilter(u, q));
     const live = b.filter((x) => x.status !== 'draft');
     const now = Date.now();
     const actions: { kind: string; text: string; href: string; tone: 'g' | 'a' | 'r' | 'b' }[] = [];
@@ -74,6 +86,9 @@ export class InsightsController {
       totals: {
         open: live.filter((x) => !x.dueAt || new Date(x.dueAt).getTime() > now).length, submitted: live.reduce((n, x) => n + x.submitted, 0), marked: live.reduce((n, x) => n + x.marked, 0),
         toPublish: live.reduce((n, x) => n + x.unreleased, 0), check: live.reduce((n, x) => n + x.check, 0), grievances: live.reduce((n, x) => n + x.grievancesOpen, 0),
+        marking: live.reduce((n, x) => n + x.marking, 0), failed: live.reduce((n, x) => n + x.failed, 0), copying: live.reduce((n, x) => n + x.copying, 0),
+        // How often the two models agreed (within 1 mark) across every criterion mark: BR-24.
+        agree: (() => { const s = live.reduce((n, x) => n + x.scores, 0); return s ? Math.round(((s - live.reduce((n, x) => n + x.disagree, 0)) / s) * 100) : null; })(),
       },
       actions, upcoming: live.filter((x) => x.dueAt && new Date(x.dueAt).getTime() > now).slice(0, 5), batches: b,
     };
@@ -130,8 +145,8 @@ export class InsightsController {
   /** Reports: batch performance, every student across assessments, and the grievance log. */
   @Get('reports')
   @Can('grade.edit')
-  async reportsView(@CurrentUser() u: AuthUser) {
-    const b = (await this.batches(u)).filter((x) => x.status !== 'draft');
+  async reportsView(@CurrentUser() u: AuthUser, @Query() q: unknown) {
+    const b = (await this.batches(u, await this.courseFilter(u, q))).filter((x) => x.status !== 'draft');
     const rankings = await Promise.all(b.map(async (x) => ({ id: x.id, title: x.title, r: await this.reports.ranking(x.id) })));
     const people = new Map<string, { name: string; ids: string; marks: Record<string, number | null> }>();
     for (const { title, r } of rankings) for (const row of r.rows) {
@@ -156,9 +171,10 @@ export class InsightsController {
 
   @Get('reports/export')
   @Can('grade.edit')
-  async export(@CurrentUser() u: AuthUser, @Res() res: Response) {
-    const r = await this.reportsView(u);
-    const b = (await this.batches(u)).filter((x) => x.status !== 'draft');
+  async export(@CurrentUser() u: AuthUser, @Query() q: unknown, @Res() res: Response) {
+    const courseId = await this.courseFilter(u, q);
+    const r = await this.reportsView(u, { courseId });
+    const b = (await this.batches(u, courseId)).filter((x) => x.status !== 'draft');
     const rankings = await Promise.all(b.map(async (x) => this.reports.rankingSheet(x.title, await this.reports.ranking(x.id))));
     const buf = this.reports.workbook([
       { name: 'Batch performance', rows: r.batches.map((x) => ({ Assessment: x.title, Course: x.course, Due: x.dueAt, Students: x.students, Submitted: x.submitted, Late: x.late, Marked: x.marked,
@@ -168,6 +184,6 @@ export class InsightsController {
       ...rankings,
     ]);
     await this.reports.audit(u, 'report.faculty.export', 'faculty', u.id);
-    sendXlsx(res, `projx-faculty-reports-${new Date().toISOString().slice(0, 10)}.xlsx`, buf);
+    sendXlsx(res, `projx-faculty-reports-${day()}.xlsx`, buf);
   }
 }

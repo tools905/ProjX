@@ -15,13 +15,13 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
 export const errText = (e: unknown) => (e instanceof ApiFailure || e instanceof Error ? e.message : 'Something went wrong.');
 
 // ---------- drawer (prototype .hbx) ----------
-export function Drawer({ title, sub, onClose, children, footer }: { title: string; sub?: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode }) {
+export function Drawer({ title, sub, onClose, children, footer, head, wide }: { title: string; sub?: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; head?: React.ReactNode; wide?: boolean }) {
   useEffect(() => { const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose(); document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k); }, [onClose]);
   return (
     <>
       <div className="hbx-veil" onClick={onClose} />
-      <aside className="hbx" role="dialog" aria-modal="true" aria-label={title}>
-        <div className="hbx-head"><div><h2>{title}</h2>{sub && <p className="sub">{sub}</p>}</div><button className="ib" aria-label="Close" onClick={onClose}>✕</button></div>
+      <aside className={`hbx ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
+        <div className="hbx-head"><div><h2>{title}</h2>{sub && <p className="sub">{sub}</p>}</div><div className="hbx-tools">{head}<button className="ib" aria-label="Close" onClick={onClose}>✕</button></div></div>
         <div className="hbx-body">{children}</div>
         {footer && <div className="cardfoot" style={{ padding: '14px 24px', marginTop: 0 }}>{footer}</div>}
       </aside>

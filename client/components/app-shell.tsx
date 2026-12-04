@@ -1,9 +1,11 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 import { ROLE_LABEL, type Role } from '@projx/shared';
+import { withCourse } from '@/lib/faculty';
 import { NAV } from '@/lib/nav';
+import { COURSE_PAGES, CourseSwitcher } from './course-switcher';
 import { Bell } from './bell';
 import { Icon, Logo } from './icons';
 import { useMe } from './me-provider';
@@ -26,6 +28,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const nav = NAV[me.activeRole];
   const active = nav.filter((n) => path === n.href || path.startsWith(n.href + '/')).sort((a, b) => b.href.length - a.href.length)[0];
   const sub = ROLE_LABEL[me.activeRole];
+  const faculty = me.activeRole === 'faculty';
+  const switcher = faculty && COURSE_PAGES.includes(path);
+  const course = useSearchParams().get('course'); // keep the chosen course when moving between faculty pages
 
   return (
     <div className="app">
@@ -34,7 +39,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="org"><i>DU</i><div><b style={{ fontSize: 13 }}>{me.user.institution}</b><small>{sub}</small></div></div>
         <nav className="nav" aria-label="Main">
           {nav.map((n) => (
-            <Link key={n.href} href={n.href} className={active?.href === n.href ? 'on' : ''} aria-current={active?.href === n.href ? 'page' : undefined}>
+            <Link key={n.href} href={faculty && COURSE_PAGES.includes(n.href) ? withCourse(n.href, course) : n.href} className={active?.href === n.href ? 'on' : ''} aria-current={active?.href === n.href ? 'page' : undefined}>
               <Icon n={n.icon} />{n.label}
             </Link>
           ))}
@@ -43,8 +48,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
       <div className="main">
         <div className="bar60">
-          <div className="crumb">{me.user.institution} <i>·</i> B.Tech CSE <i>·</i> {active?.label ?? ''}</div>
+          <div className="crumb">{me.user.institution} <i>·</i> {active?.label ?? ''}</div>
           <div className="tr" ref={wrap}>
+            {switcher && <Suspense fallback={null}><CourseSwitcher /></Suspense>}
             {me.roles.length > 1 ? (
               <label className="bdd inline"><span>Role</span>
                 <select aria-label="Switch role" value={me.activeRole} onChange={(e) => switchRole(e.target.value as Role)}>

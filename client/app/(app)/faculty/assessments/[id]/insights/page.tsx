@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { use, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Bars, HBars, Meter, Stack } from '@/components/charts';
 import { RoleGate } from '@/components/role-gate';
 import { CountUp } from '@/components/swipe';
@@ -29,7 +30,8 @@ export default function InsightsPage({ params }: { params: Promise<{ id: string 
 
 function Insights({ id }: { id: string }) {
   const { data: d, error, loading, reload } = useApi<I>(`/v1/faculty/assessments/${id}/insights`);
-  const [tab, setTab] = useState<'perf' | 'ai'>('perf');
+  const params = useSearchParams();
+  const [tab, setTab] = useState<'perf' | 'ai'>(params.get('tab') === 'ai' ? 'ai' : 'perf'); // ?tab=ai from the dashboard
   const [sel, setSel] = useState<number | null>(null);
   const busy = !!d && d.ai.queued + d.ai.running > 0;
   useEffect(() => { if (!busy) return; const t = setInterval(reload, 5000); return () => clearInterval(t); }, [busy, reload]);

@@ -19,9 +19,9 @@ export class StudentAssessmentsController {
   }
 
   /** Where the student stands and the one thing to do next (journey: brief → team → submit → checks → viva → graded). */
-  private async progress(u: AuthUser, a: { id: string; mode: string; teamsLocked: boolean; resultsPublishedAt: Date | null; dueAt: Date | null }) {
+  private async progress(u: AuthUser, a: { id: string; mode: string; teamsLocked: boolean; resultsPublishedAt: Date | null; dueAt: Date | null; deliverables?: { id: string; required: boolean }[] }) {
     // One round of queries in parallel (the database is far away; sequential calls made pages feel slow).
-    const subInclude = { versions: { orderBy: { number: 'desc' as const }, take: 1 }, _count: { select: { files: true } } };
+    const subInclude = { versions: { orderBy: { number: 'desc' as const }, take: 1 }, _count: { select: { files: true } }, files: { select: { itemId: true } } };
     const [team, invites] = await Promise.all([
       a.mode === 'team' ? this.db.team.findFirst({ where: { assessmentId: a.id, members: { some: { userId: u.id } } }, select: { id: true, name: true } }) : null,
       a.mode === 'team' ? this.db.teamInvite.count({ where: { inviteeId: u.id, status: 'pending', team: { assessmentId: a.id } } }) : 0,
@@ -42,15 +42,20 @@ export class StudentAssessmentsController {
         : evaluation.state === 'scheduled' ? `AI evaluation starts at the deadline · ${when(evaluation.startsAt)}`
         : evaluation.state === 'failed' ? 'AI evaluation will be retried' : 'Waiting for AI evaluation')
       : next;
-    return { status, next: nextText, team: team?.name ?? null, receipt: v?.receiptCode ?? null, late: v?.late ?? false, evaluation,
+    // Draft progress for the Kanban: share of the required items (all items when none is required) that have something in them.
+    const items = (a.deliverables ?? []).some((d) => d.required) ? a.deliverables!.filter((d) => d.required) : (a.deliverables ?? []);
+    const answers = (sub?.answers ?? {}) as Record<string, unknown>;
+    const filled = items.filter((d) => sub?.files.some((f) => f.itemId === d.id) || (answers[d.id] != null && answers[d.id] !== '')).length;
+    const complete = v ? 100 : items.length ? Math.round((filled / items.length) * 100) : 0;
+    return { status, next: nextText, complete, submittedAt: v ? v.submittedAt.toISOString() : null, team: team?.name ?? null, receipt: v?.receiptCode ?? null, late: v?.late ?? false, evaluation,
       step: !v ? (a.mode === 'team' && !team ? 0 : 1) : released ? 3 : evaluation?.state === 'done' ? 3 : 2 };
   }
 
   @Get()
   @Can('grade.viewOwn')
   async list(@CurrentUser() u: AuthUser) {
-    const rows = await this.db.assessment.findMany({ where: this.where(u), include: { course: { select: { code: true, name: true } } }, orderBy: { dueAt: 'asc' } });
-    return { items: await Promise.all(rows.map(async (a) => ({ id: a.id, title: a.title, course: `${a.course.code} ${a.course.name}`, mode: a.mode, opensAt: iso(a.opensAt), dueAt: iso(a.dueAt), ...(await this.progress(u, a)) }))) };
+    const rows = await this.db.assessment.findMany({ where: this.where(u), include: { course: { select: { code: true, name: true } }, deliverables: { where: { removedAt: null }, select: { id: true, required: true } } }, orderBy: { dueAt: 'asc' } });
+    return { items: await Promise.all(rows.map(async (a) => ({ id: a.id, title: a.title, kind: a.kind, course: `${a.course.code} ${a.course.name}`, mode: a.mode, opensAt: iso(a.opensAt), dueAt: iso(a.dueAt), ...(await this.progress(u, a)) }))) };
   }
 
   @Get(':id')

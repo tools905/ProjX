@@ -20,9 +20,10 @@ One user may hold several roles; the active role is chosen in the header and che
 | Create programme, assign Programme Admins | ✓ | – | – | – | – |
 | Define POs/PSOs | R | S | R | – | – |
 | Create term, courses, sections | R | S | R | – | – |
+| Edit (name, credits), archive or delete own course | – | S | S (course owner) | – | – |
 | Assign faculty/TA to course | – | S | – | – | – |
 | Import/edit student roster | – | S | R | R | – |
-| Enter/approve COs and CO-PO matrix | R | S | S (propose) | R | – |
+| Enter/approve COs and CO-PO matrix | R | S | S (saves are live, no approval) | R | – |
 | Set programme policies | – | S | R | – | – |
 | Publish rubric templates | – | S | – | – | – |
 | Create/edit assessment & rubric | – | R | S | S (draft, no publish) | – |

@@ -12,7 +12,8 @@ export async function signIn(page: Page, local: string) {
   await page.goto('/login');
   await page.getByLabel('University email').fill(email);
   await page.getByRole('button', { name: 'Send code' }).click();
-  await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
+  // Demo accounts go straight to "Enter the demo code"; everyone else gets "Check your email".
+  await expect(page.getByRole('heading', { name: /^(Check your email|Enter the demo code)$/ })).toBeVisible();
   // Demo accounts sign in with the fixed demo code shown on the page (DEMO_OTP); others get a code from Supabase's admin API.
   const demo = await (await fetch(`${API}/v1/auth/demo`)).json() as { enabled: boolean; code: string | null; domains: string[] };
   const code = demo.enabled && demo.domains.includes(D.slice(1)) ? demo.code! : await otpFor(local);

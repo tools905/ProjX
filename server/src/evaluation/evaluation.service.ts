@@ -19,6 +19,8 @@ const MAX_PROMPT_CHARS = 120_000;
 const round = (n: number) => Math.round(n * 100) / 100;
 const half = (n: number) => Math.round(n * 2) / 2;
 const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+/** Project text without the "=== source" header lines the transcript builder adds before each part. */
+const ownText = (s: string) => s.replace(/^=== .*$/gm, '');
 
 const JUDGE_SCHEMA: Schema = {
   type: 'object', required: ['score', 'reasoning', 'evidence'],
@@ -184,7 +186,7 @@ export class EvaluationService implements OnModuleInit {
         `PROJECT TEXT\n${project}\n\n=== END OF PROJECT TEXT\n\n${truth.understanding.guidelines ? `FACULTY GUIDELINES DOCUMENT (${truth.understanding.guidelinesFile ?? 'guidelines'}): the faculty's own brief and expectations. Use it as context for the standard below; it does not replace the criterion.\n${truth.understanding.guidelines}\n\n=== END OF GUIDELINES\n\n` : ''}FACULTY STANDARD\n${JSON.stringify(standard, null, 1)}\n\n${clar.length ? `FACULTY CLARIFICATIONS\n- ${clar.join('\n- ')}\n\n` : ''}Judge the project against this criterion only.${ask}`,
         withSummary ? { ...JUDGE_SCHEMA, properties: { ...JUDGE_SCHEMA.properties, summary: { type: 'string' } } } : JUDGE_SCHEMA);
     }
-    const hay = squash(project);
+    const hay = squash(ownText(project)); // quotes must come from the student's work, not the "=== file" headers we add
     const evidence = (j.evidence ?? []).filter((x) => x.quote && squash(x.quote).length > 8 && hay.includes(squash(x.quote)));
     return { score: Math.max(0, Math.min(c.marks, Number(j.score) || 0)), reasoning: String(j.reasoning ?? ''), evidence, summary: j.summary ? String(j.summary) : undefined };
   }
@@ -192,7 +194,7 @@ export class EvaluationService implements OnModuleInit {
   /** Deterministic stand-in when no AI key is set: coverage of the faculty's own words for this criterion. */
   private offlineJudge(slot: ModelSlot, c: TruthCriterion, project: string): Judgement {
     const words = [...new Set(squash([c.name, c.description, c.guide.excellent, c.guide.mustHave].filter(Boolean).join(' ')).split(' ').filter((w) => w.length > 4))];
-    const sentences = project.split(/(?<=[.!?\n])\s+/).filter((s) => s.trim().length > 20);
+    const sentences = ownText(project).split(/(?<=[.!?\n])\s+/).filter((s) => s.trim().length > 20);
     const hit = words.filter((w) => squash(project).includes(w));
     const cov = words.length ? hit.length / words.length : 0;
     const score = project.replace(/\[[^\]]+\]/g, '').trim().length < 40 ? 0 : half(c.marks * (slot === 'a' ? 0.3 + 0.7 * cov : 0.25 + 0.75 * cov));

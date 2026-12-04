@@ -31,7 +31,7 @@ export class DashboardController {
       const enrolled = c.sections.reduce((s, x) => s + x._count.enrolments, 0);
       const cosPending = c.outcomes.filter((o) => o.status === 'proposed').length;
       return {
-        id: c.id, code: c.code, name: c.name, sections: c.sections.map((s) => s.name),
+        id: c.id, code: c.code, name: c.name, archived: !!c.archivedAt, sections: c.sections.map((s) => s.name),
         faculty: c.staff.find((s) => s.isOwner)?.user.name ?? c.staff[0]?.user.name ?? null,
         enrolled, submitted: 0, vivaDone: 0, graded: 0, published: 0, // filled by M3–M7
         cos: { total: c.outcomes.length, pending: cosPending },
@@ -59,7 +59,7 @@ export class DashboardController {
   @Can('assessment.manage')
   async myCourses(@CurrentUser() u: AuthUser) {
     const courses = await this.db.course.findMany({
-      where: { staff: { some: { userId: u.id } }, term: { status: 'active' } }, orderBy: { code: 'asc' },
+      where: { staff: { some: { userId: u.id } }, term: { status: 'active' }, archivedAt: null }, orderBy: { code: 'asc' },
       include: {
         term: { include: { programme: { select: { name: true } } } },
         sections: { include: { _count: { select: { enrolments: { where: { status: 'active' } } } } } },
@@ -70,7 +70,7 @@ export class DashboardController {
     });
     return {
       items: courses.map((c) => ({
-        id: c.id, code: c.code, name: c.name, programme: c.term.programme.name, term: c.term.name, isOwner: c.staff[0]?.isOwner ?? false,
+        id: c.id, code: c.code, name: c.name, credits: c.credits, programme: c.term.programme.name, term: c.term.name, isOwner: c.staff[0]?.isOwner ?? false,
         sections: c.sections.map((s) => ({ name: s.name, batch: s.batch, students: s._count.enrolments })),
         students: c.sections.reduce((s, x) => s + x._count.enrolments, 0),
         cos: { total: c.outcomes.length, approved: c.outcomes.filter((o) => o.status === 'approved').length, pending: c.outcomes.filter((o) => o.status === 'proposed').length },

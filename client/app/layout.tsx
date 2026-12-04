@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import './prototype.css';
+import './redesign.css';
 
 export const metadata: Metadata = { title: 'ProjX', description: 'Assessment Studio' };
 

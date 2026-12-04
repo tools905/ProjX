@@ -10,7 +10,8 @@ import { parse } from '../common/zod';
 import { ReportsService } from './reports.service';
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const day = () => new Date(Date.now() + 330 * 6e4).toISOString().slice(0, 10);
+/** Today's date in India (IST), for export file names. */
+export const day = () => new Date(Date.now() + 330 * 6e4).toISOString().slice(0, 10);
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
 export function sendXlsx(res: Response, name: string, buf: Buffer) {
   res.setHeader('Content-Type', XLSX_TYPE);

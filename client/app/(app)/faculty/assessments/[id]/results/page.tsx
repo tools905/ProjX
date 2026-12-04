@@ -1,29 +1,42 @@
 'use client';
 import Link from 'next/link';
-import { use, useEffect, useState } from 'react';
+import { use, useEffect, useMemo, useState } from 'react';
 import { RoleGate } from '@/components/role-gate';
 import { Drawer, ErrorCard, Loading, Modal, errText, useConfirm, useToast } from '@/components/ui';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { json, useApi } from '@/lib/hooks';
 
-interface Row { evaluationId: string; rank: number; name: string; members: string[]; roll: string | null; final: number; total: number; similarityPct: number | null; penaltyPct: number; latePenaltyPct: number; needsReview: boolean; grievances: number; reevaluating: boolean; scores: { name: string; score: number; max: number; red: boolean; adjusted: boolean }[] }
+interface Person { id: string; name: string; roll: string | null }
+interface Row { evaluationId: string; rank: number; name: string; members: string[]; people?: Person[]; roll: string | null; final: number; total: number; similarityPct: number | null; penaltyPct: number; latePenaltyPct: number; needsReview: boolean; grievances: number; reevaluating: boolean; scores: { name: string; score: number; max: number; red: boolean; adjusted: boolean }[] }
 interface Gr { id: string; evaluationId: string; who: string; project: string; criterion: string; text: string; state: 'open' | 'upheld' | 'rejected'; ruling: string | null; createdAt: string }
 interface Results {
   id: string; title: string; mode: string; course: string; publishedAt: string | null; truthVersion: number | null; ai: 'offline' | 'gemini'; threshold: number; penalty: number;
-  progress: { submitted: number; queued: number; done: number; failed: number; stale: number };
+  progress: { submitted: number; queued: number; done: number; failed: number; stale: number; replaced?: number; redo?: number };
   queue: { running: number; queued: number; runningAll: number; queuedAll: number; cap: number; autoStartAt: string | null };
   criteria: { name: string; max: number }[]; rows: Row[]; failed: { evaluationId: string; name: string; error: string }[]; grievances: Gr[];
 }
+type Score = { id: string; name: string; max: number; score: number; scoreA: number; scoreB: number; red: boolean; reasoning: string; evidence: { quote: string; source: string }[]; adjusted: number | null; adjustReason: string | null; standard: Record<string, string> };
+type DGr = { id: string; scoreId: string | null; who: string; text: string; state: string; ruling: string | null; clarification: string | null; createdAt?: string };
 interface Detail {
-  id: string; name: string; members: string[]; final: number; total: number; summary: string | null; truthVersion: number; late: { days: number; pct: number } | null; similarityPct: number | null; penaltyPct: number; receipt: string; submittedAt: string;
-  scores: { id: string; name: string; max: number; score: number; scoreA: number; scoreB: number; red: boolean; reasoning: string; evidence: { quote: string; source: string }[]; adjusted: number | null; adjustReason: string | null; standard: Record<string, string> }[];
+  id: string; name: string; members: string[]; people?: Person[]; team?: boolean; roll: string | null; final: number; total: number; summary: string | null; truthVersion: number; needsReview?: boolean; version?: number;
+  late: { days: number; pct: number } | null; similarityPct: number | null; penaltyPct: number; receipt: string; submittedAt: string;
+  scores: Score[];
   contributions: { userId: string | null; name: string; parts: string[]; commits: number | null }[];
   similar: { with: string; pct: number; passages: string[] }[];
-  grievances: { id: string; scoreId: string | null; who: string; text: string; state: string; ruling: string | null; clarification: string | null }[];
+  grievances: DGr[];
 }
 
-/** Results for one assessment: ranked by the AI's marks against the faculty's source of truth, with reasons. */
+type Filter = 'all' | 'check' | 'grievance' | 'late' | 'copying' | 'reeval';
+type SortKey = 'rank' | 'final' | 'name' | number; // number = criterion index
+const pctOf = (v: number, max: number) => (max ? Math.max(0, Math.min(100, (v / max) * 100)) : 0);
+const tone = (p: number) => (p >= 70 ? 'g' : p >= 40 ? 'a' : 'r');
+const TONE: Record<string, string> = { g: 'var(--g)', a: 'var(--a)', r: 'var(--r)' };
+/** The first sentence of the AI's reasoning, for the one-line view. */
+const oneLine = (s: string | null | undefined) => { const t = (s ?? '').trim(); const m = t.match(/^.+?[.!?](\s|$)/); const f = (m ? m[0] : t).trim(); return f.length > 170 ? `${f.slice(0, 167)}…` : f; };
+const initials = (n: string) => n.replace(/^(Dr|Prof)\.\s+/, '').split(/\s+/).map((p) => p[0]).filter(Boolean).slice(0, 2).join('').toUpperCase();
+
+/** Results for one assessment: a sortable heatmap ranking; clicking a project opens its profile (marks, reasons, team) in a slider. */
 export default function ResultsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   return <RoleGate role="faculty"><Page id={id} /></RoleGate>;
@@ -35,14 +48,43 @@ function Page({ id }: { id: string }) {
   const { data: r, error, loading, reload } = useApi<Results>(`/v1/assessments/${id}/results`);
   const [open, setOpen] = useState<string | null>(null);
   const [rule, setRule] = useState<Gr | null>(null);
+  const [q, setQ] = useState('');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'rank', desc: false });
   const running = !!r && r.progress.queued > 0;
   const comparing = !!r && !running && r.rows.some((x) => x.similarityPct == null); // copying check runs after the last project
   useEffect(() => { if (!running && !comparing) return; const t = setInterval(reload, 2500); return () => clearInterval(t); }, [running, comparing, reload]);
+
+  const copying = (x: Row) => x.penaltyPct > 0 || (r ? (x.similarityPct ?? 0) >= r.threshold : false);
+  const FILTERS: [Filter, string, (x: Row) => boolean][] = [
+    ['all', 'All', () => true], ['check', 'Check', (x) => x.needsReview], ['grievance', 'Grievance', (x) => x.grievances > 0],
+    ['late', 'Late', (x) => x.latePenaltyPct > 0], ['copying', 'Copying', copying], ['reeval', 'Re-evaluating', (x) => x.reevaluating],
+  ];
+  const view = useMemo(() => {
+    if (!r) return [];
+    const test = FILTERS.find(([k]) => k === filter)![2];
+    const needle = q.trim().toLowerCase();
+    const rows = r.rows.filter((x) => test(x) && (!needle || [x.name, x.roll ?? '', ...x.members, ...(x.people ?? []).map((p) => p.roll ?? '')].join(' ').toLowerCase().includes(needle)));
+    const val = (x: Row): number | string => sort.key === 'rank' ? x.rank : sort.key === 'final' ? x.final : sort.key === 'name' ? x.name.toLowerCase() : (x.scores[sort.key]?.score ?? 0);
+    return [...rows].sort((a, b) => { const A = val(a), B = val(b); const c = A < B ? -1 : A > B ? 1 : 0; return sort.desc ? -c : c; });
+  }, [r, q, filter, sort]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (loading && !r) return <main className="wrap"><Loading /></main>;
   if (error || !r) return <main className="wrap"><ErrorCard error={error} retry={reload} /></main>;
   const p = r.progress;
-  const needEval = p.submitted > p.done || p.stale > 0;
+  const needEval = p.submitted > p.done || p.stale > 0 || (p.replaced ?? 0) > 0;
+  const evalLabel = !p.done ? 'Run AI evaluation'
+    : p.replaced && p.stale ? `Re-evaluate ${p.redo} (resubmitted or clarified)`
+    : p.replaced ? `Evaluate ${p.replaced} resubmitted`
+    : p.stale ? `Re-evaluate ${p.stale} with clarifications` : 'Evaluate new submissions';
   const openG = r.grievances.filter((g) => g.state === 'open');
+  const maxTotal = r.criteria.reduce((n, c) => n + c.max, 0);
+  // Prev/next in the slider follows what the table shows; a project opened from elsewhere falls back to the full ranking.
+  const order = open && view.some((x) => x.evaluationId === open) ? view.map((x) => x.evaluationId) : r.rows.map((x) => x.evaluationId);
+  const sortBy = (key: SortKey) => setSort((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: key !== 'rank' && key !== 'name' }));
+  const ariaSort = (key: SortKey) => (sort.key === key ? (sort.desc ? 'descending' : 'ascending') : 'none');
+  const arrow = (key: SortKey) => (sort.key === key ? (sort.desc ? ' ↓' : ' ↑') : '');
+
   async function evaluate() {
     try { const x = await api<{ queued: number }>(`/v1/assessments/${id}/evaluate`, json('POST')); toast(x.queued ? `Evaluating ${x.queued} project${x.queued > 1 ? 's' : ''}` : 'Everything is already evaluated'); reload(); } catch (e) { toast(errText(e)); }
   }
@@ -59,7 +101,7 @@ function Page({ id }: { id: string }) {
           <Link className="btn" href={`/faculty/assessments/${id}/students`}>Students</Link>
           <button className="btn" disabled={!r.rows.length} onClick={() => downloadFile(`/v1/assessments/${id}/results/export`, 'projx-ranking.xlsx').then(() => toast('Ranking downloaded')).catch((e) => toast(errText(e)))}>Download Excel</button>
           {/* The one thing to do now is the primary button: evaluate when there is unmarked work, publish when marked and not yet published. */}
-          <button className={`btn ${needEval ? 'p' : ''}`} disabled={running || !p.submitted} onClick={evaluate}>{p.done ? (p.stale ? `Re-evaluate ${p.stale} with clarifications` : 'Evaluate new submissions') : 'Run AI evaluation'}</button>
+          <button className={`btn ${needEval ? 'p' : ''}`} disabled={running || !p.submitted} onClick={evaluate}>{evalLabel}</button>
           <button className={`btn ${!needEval && !r.publishedAt ? 'p' : ''}`} disabled={running || comparing || !p.done} onClick={publish}>{r.publishedAt ? 'Publish again' : 'Publish results'}</button>
         </div>
       </div>
@@ -67,8 +109,8 @@ function Page({ id }: { id: string }) {
       <div className="grid g4" data-testid="eval-progress">
         <div className="card stat"><b>{p.submitted}</b><span>Submitted</span></div>
         <div className="card stat"><b>{p.done}</b><span>Evaluated{running ? ` · ${p.queued} in progress` : comparing ? ' · checking for copying' : ''}</span></div>
-        <div className="card stat"><b className={r.rows.some((x) => x.needsReview) ? 't-r' : ''}>{r.rows.filter((x) => x.needsReview).length}</b><span>To check (models disagree, no evidence, or copying)</span></div>
-        <div className="card stat"><b className={openG.length ? 't-r' : ''}>{openG.length}</b><span>Open grievances</span></div>
+        <button className="card stat statbtn" onClick={() => setFilter('check')} aria-label="Show projects marked Check"><b className={r.rows.some((x) => x.needsReview) ? 't-r' : ''}>{r.rows.filter((x) => x.needsReview).length}</b><span>To check (models disagree, no evidence, or copying)</span></button>
+        <button className="card stat statbtn" onClick={() => setFilter('grievance')} aria-label="Show projects with grievances"><b className={openG.length ? 't-r' : ''}>{openG.length}</b><span>Open grievances</span></button>
       </div>
       <div className="banner" role="status" data-testid="eval-queue"><span>
         {r.queue.autoStartAt && !p.done && !running
@@ -82,7 +124,7 @@ function Page({ id }: { id: string }) {
           <h2>Grievances to decide</h2>
           {openG.map((g) => (
             <div key={g.id} className="lrow" data-testid="grievance" style={{ padding: '8px 0', alignItems: 'flex-start' }}>
-              <span style={{ flex: 1 }}><b>{g.project}</b> · {g.criterion} · {g.who}<div className="ms">“{g.text}”</div></span>
+              <span style={{ flex: 1 }}><b>{g.project}</b> · {g.criterion}{g.who !== g.project ? ` · raised by ${g.who}` : ''}<div className="ms">“{g.text}”</div></span>
               <button className="abtn" onClick={() => setOpen(g.evaluationId)}>See evaluation</button>
               <button className="abtn" onClick={() => setRule(g)}>Decide</button>
             </div>
@@ -93,106 +135,290 @@ function Page({ id }: { id: string }) {
       {r.failed.length > 0 && <div className="banner warn"><span>{r.failed.length} project{r.failed.length > 1 ? 's' : ''} could not be evaluated ({r.failed.map((f) => f.name).join(', ')}). Run the evaluation again to retry.</span></div>}
       {!r.rows.length && !running && <div className="card"><b>No results yet</b><p className="sub">{p.submitted ? 'Run the AI evaluation. Each project is marked on its own against what you wrote under “How you’ll judge it”.' : 'Nothing has been submitted yet.'}</p></div>}
       {r.rows.length > 0 && (
-        <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
-          <table className="tbl t2" data-testid="ranking">
-            <thead><tr><th>#</th><th>{r.mode === 'team' ? 'Team' : 'Student'}</th><th>Final</th>{r.criteria.map((c) => <th key={c.name} title={c.name}>{c.name.length > 14 ? `${c.name.slice(0, 13)}…` : c.name}<div className="ms">/ {c.max}</div></th>)}<th>Copying</th><th /></tr></thead>
-            <tbody>
-              {r.rows.map((x) => (
-                <tr key={x.evaluationId} data-testid="rank-row" className={x.needsReview ? 'lb-r' : ''}>
-                  <td className="mono">{x.rank}</td>
-                  <td><button className="lnk qname" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={() => setOpen(x.evaluationId)}>{x.name}</button>
-                    <div className="ms">{r.mode === 'team' ? x.members.join(', ') : x.roll}</div>
-                    {x.needsReview && <span className="pill r">Check</span>} {x.grievances > 0 && <span className="pill a">Grievance</span>} {x.reevaluating && <span className="pill b">Re-evaluating</span>}</td>
-                  <td><b className="mono">{x.final}</b>{(x.penaltyPct || x.latePenaltyPct) ? <div className="ms">{x.total} before penalties</div> : null}</td>
-                  {x.scores.map((s, i) => <td key={i} className={`mono ${s.red ? 't-r' : ''}`} title={s.red ? 'The two models disagree by more than 1 mark' : s.adjusted ? 'Adjusted by you' : ''}>{s.score}{s.adjusted ? '*' : ''}</td>)}
-                  <td className={`ms ${x.penaltyPct ? 't-r' : ''}`}>{x.similarityPct == null ? '…' : `${x.similarityPct}%`}{x.penaltyPct ? ` (−${x.penaltyPct}%)` : ''}</td>
-                  <td><button className="abtn" onClick={() => setOpen(x.evaluationId)}>Why?</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <div className="rtool">
+            <input className="in" type="search" placeholder={`Search ${r.mode === 'team' ? 'team, member' : 'student'} or roll number`} value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search the ranking" />
+            <div className="chips" role="group" aria-label="Filter the ranking" data-testid="rank-filter">
+              {FILTERS.map(([k, l, t]) => { const n = r.rows.filter(t).length; return (k === 'all' || n > 0 || filter === k) && (
+                <button key={k} className={`chip ${filter === k ? 'on' : ''}`} aria-pressed={filter === k} onClick={() => setFilter(filter === k ? 'all' : k)}>{l} ({n})</button>
+              ); })}
+            </div>
+            <span className="legend heatlegend"><span><i style={{ background: 'var(--gTint)', borderColor: 'var(--gEdge)' }} />70%+</span><span><i style={{ background: 'var(--aTint)', borderColor: 'var(--aEdge)' }} />40–69%</span><span><i style={{ background: 'var(--rTint)', borderColor: 'var(--rEdge)' }} />below 40%</span><span><i className="dis" />models disagree</span><span>* changed by you</span></span>
+          </div>
+          <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
+            <table className="tbl t2 rank" data-testid="ranking">
+              <thead><tr>
+                <th aria-sort={ariaSort('rank')}><button className="thb" onClick={() => sortBy('rank')}>#{arrow('rank')}</button></th>
+                <th aria-sort={ariaSort('name')}><button className="thb" onClick={() => sortBy('name')}>{r.mode === 'team' ? 'Team' : 'Student'}{arrow('name')}</button></th>
+                <th aria-sort={ariaSort('final')}><button className="thb" onClick={() => sortBy('final')}>Final{arrow('final')}</button><div className="ms">/ {maxTotal}</div></th>
+                {r.criteria.map((c, i) => <th key={c.name} className="cth" aria-sort={ariaSort(i)}><button className="thb" onClick={() => sortBy(i)}>{c.name}{arrow(i)}</button><div className="ms">/ {c.max}</div></th>)}
+                <th>Copying</th><th />
+              </tr></thead>
+              <tbody>
+                {view.map((x) => (
+                  <tr key={x.evaluationId} data-testid="rank-row" className={`rrow ${x.needsReview ? 'lb-r' : ''} ${open === x.evaluationId ? 'on' : ''}`} onClick={() => setOpen(x.evaluationId)}>
+                    <td className="mono">{x.rank}</td>
+                    <td>
+                      <button className="lnk qname" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={(e) => { e.stopPropagation(); setOpen(x.evaluationId); }}>{x.name}</button>
+                      <div className="mchips">{r.mode === 'team' ? (x.people ?? x.members.map((n) => ({ id: n, name: n, roll: null }))).map((m) => <span key={m.id} className="mchip" title={m.roll ?? ''}>{m.name}</span>) : <span className="ms">{x.roll}</span>}</div>
+                      <div className="pills">{x.needsReview && <span className="pill r">Check</span>}{x.grievances > 0 && <span className="pill a">Grievance</span>}{x.latePenaltyPct > 0 && <span className="pill n">Late −{x.latePenaltyPct}%</span>}{x.reevaluating && <span className="pill b">Re-evaluating</span>}</div>
+                    </td>
+                    <td><b className="mono">{x.final}</b>
+                      <span className="sbar fbar"><i style={{ width: `${pctOf(x.final, maxTotal)}%`, background: TONE[tone(pctOf(x.final, maxTotal))] }} /></span>
+                      {(x.penaltyPct || x.latePenaltyPct) ? <div className="ms">{x.total} before penalties</div> : null}</td>
+                    {x.scores.map((s, i) => (
+                      <td key={i} className={`mono heat h-${tone(pctOf(s.score, s.max))} ${s.red ? 'dis' : ''}`} title={`${s.name}: ${s.score}/${s.max}${s.red ? ' · the two models disagree by more than 1 mark' : ''}${s.adjusted ? ' · changed by you' : ''}`}>{s.score}{s.adjusted ? '*' : ''}</td>
+                    ))}
+                    <td className={`ms ${x.penaltyPct ? 't-r' : ''}`}>{x.similarityPct == null ? '…' : `${x.similarityPct}%`}{x.penaltyPct ? ` (−${x.penaltyPct}%)` : ''}</td>
+                    <td><button className="abtn" onClick={(e) => { e.stopPropagation(); setOpen(x.evaluationId); }}>Why?</button></td>
+                  </tr>
+                ))}
+                {!view.length && <tr><td colSpan={r.criteria.length + 5}><span className="sub">Nothing matches. <button className="lnk" onClick={() => { setQ(''); setFilter('all'); }}>Clear search and filters</button></span></td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
-      {open && <Evaluation id={open} onClose={() => setOpen(null)} onChanged={reload} />}
+      {open && <Profile key={open} id={open} order={order} go={setOpen} row={r.rows.find((x) => x.evaluationId === open) ?? null} of={r.rows.length} threshold={r.threshold} onClose={() => setOpen(null)} onChanged={reload} />}
       {rule && <Rule g={rule} onClose={() => setRule(null)} onDone={(re) => { setRule(null); toast(re ? 'Upheld. The clarification is added and the project is being evaluated again.' : 'Answered. The student was emailed.'); reload(); }} />}
       {node}
     </main>
   );
 }
 
-function Evaluation({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
+/** One project's profile in the slider: final mark, why it needs a look, who is in it, and every criterion as a bar with a one-line reason. */
+function Profile({ id, order, go, row, of, threshold, onClose, onChanged }: { id: string; order: string[]; go: (id: string) => void; row: Row | null; of: number; threshold: number; onClose: () => void; onChanged: () => void }) {
   const toast = useToast();
-  const { data: d, setData } = useApi<Detail>(`/v1/evaluations/${id}`);
-  const [edit, setEdit] = useState<Detail['scores'][number] | null>(null);
+  const { data: d, setData, reload } = useApi<Detail>(`/v1/evaluations/${id}`);
+  const [openC, setOpenC] = useState<Set<string> | null>(null);
+  const at = order.indexOf(id);
+  const prev = at > 0 ? order[at - 1] : null, next = at >= 0 && at < order.length - 1 ? order[at + 1] : null;
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable]')) return;
+      if (e.key === 'ArrowLeft' && prev) go(prev); else if (e.key === 'ArrowRight' && next) go(next);
+    };
+    document.addEventListener('keydown', k); return () => document.removeEventListener('keydown', k);
+  }, [prev, next, go]);
+  // Criteria that need a look open by themselves: models disagree, no quote, or an open grievance on them.
+  useEffect(() => {
+    if (!d || openC) return;
+    setOpenC(new Set(d.scores.filter((s) => s.red || !s.evidence.length || d.grievances.some((g) => g.scoreId === s.id && g.state === 'open')).map((s) => s.id)));
+  }, [d, openC]);
+  const toggle = (sid: string) => setOpenC((o) => { const n = new Set(o ?? []); if (n.has(sid)) n.delete(sid); else n.add(sid); return n; });
+
+  const max = d ? d.scores.reduce((n, s) => n + s.max, 0) : 0;
+  const reasons = d ? [
+    d.scores.filter((s) => s.red).length && `Models disagree on ${d.scores.filter((s) => s.red).length} criteri${d.scores.filter((s) => s.red).length === 1 ? 'on' : 'a'}`,
+    d.scores.filter((s) => !s.evidence.length).length && `No supporting quote on ${d.scores.filter((s) => !s.evidence.length).length}`,
+    (d.similarityPct ?? 0) >= threshold && `${d.similarityPct}% matching text`,
+  ].filter(Boolean) as string[] : [];
+  const people: Person[] = d ? (d.people ?? d.members.map((n) => ({ id: n, name: n, roll: null }))) : [];
+  const totalCommits = d ? d.contributions.reduce((n, c) => n + (c.commits ?? 0), 0) : 0;
+  const contribOf = (p: Person) => d?.contributions.find((c) => c.userId === p.id) ?? d?.contributions.find((c) => c.name === p.name);
+  const overall = d ? d.grievances.filter((g) => !g.scoreId || !d.scores.some((s) => s.id === g.scoreId)) : [];
+  const changed = (x: Detail) => { setData(x); onChanged(); };
+
+  const nav = (
+    <div className="pnav">
+      <button className="abtn" disabled={!prev} onClick={() => prev && go(prev)} aria-label="Previous project">‹ Prev</button>
+      <span className="ms mono">{at + 1} / {order.length}</span>
+      <button className="abtn" disabled={!next} onClick={() => next && go(next)} aria-label="Next project">Next ›</button>
+    </div>
+  );
   return (
-    <Drawer title={d ? d.name : 'Evaluation'} sub={d ? `${d.final} final · receipt ${d.receipt} · source of truth v${d.truthVersion}` : undefined} onClose={onClose}>
+    <Drawer wide title={d ? d.name : row?.name ?? 'Project'} sub={row ? `Rank ${row.rank} of ${of}${d ? ` · submitted ${new Date(d.submittedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}` : undefined} head={nav} onClose={onClose}>
       {!d ? <Loading /> : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }} data-testid="evaluation">
-          {d.summary && <p style={{ margin: 0 }}>{d.summary}</p>}
-          {(d.late || d.penaltyPct) ? <p className="ms" style={{ margin: 0 }}>{d.total} before penalties{d.late ? ` · ${d.late.days} day late (−${d.late.pct}%)` : ''}{d.penaltyPct ? ` · copying ${d.similarityPct}% (−${d.penaltyPct}%)` : ''}</p> : null}
-          <section><h3 style={{ marginTop: 0 }}>Who did what</h3>
-            {d.contributions.map((c, i) => <div key={i} className="lrow" style={{ padding: '4px 0' }}><span style={{ flex: 1 }}>{c.name}<div className="ms">{c.parts.length ? `Claims: ${c.parts.join(', ')}` : 'No parts claimed'}</div></span><span className="ms">{c.commits == null ? 'No repo' : `${c.commits} commit${c.commits === 1 ? '' : 's'}`}</span></div>)}
+        <div className="dcol" style={{ gap: 18 }} data-testid="evaluation">
+          {/* Hero: the mark, and the reasons to look closer. */}
+          <section className="phero">
+            <div className="pmark">
+              <b className="mono" style={{ color: TONE[tone(pctOf(d.final, max))] }}>{d.final}</b><span className="ms">/ {max}</span>
+            </div>
+            <div className="dcol" style={{ gap: 8, flex: 1, minWidth: 0 }}>
+              <div className="pbar2" role="img" aria-label={`Final ${d.final} of ${max}${d.total !== d.final ? `, ${d.total} before penalties` : ''}`}>
+                {d.total !== d.final && <i className="pre" style={{ width: `${pctOf(d.total, max)}%` }} />}
+                <i style={{ width: `${pctOf(d.final, max)}%`, background: TONE[tone(pctOf(d.final, max))] }} />
+              </div>
+              <div className="pills">
+                {d.needsReview || reasons.length ? <span className="pill r">Check</span> : <span className="pill g">Clear</span>}
+                {reasons.map((x) => <span key={x} className="pill n">{x}</span>)}
+                {d.late && <span className="pill a">{d.late.days} day{d.late.days === 1 ? '' : 's'} late · −{d.late.pct}%</span>}
+                {d.penaltyPct > 0 && <span className="pill r">Copying −{d.penaltyPct}%</span>}
+                {d.grievances.some((g) => g.state === 'open') && <span className="pill a">Open grievance</span>}
+              </div>
+              {d.total !== d.final && <span className="ms">{d.total} before penalties</span>}
+            </div>
           </section>
-          {d.scores.map((s) => (
-            <section key={s.id} className="card" data-testid="score">
-              <div className="ch"><b>{s.name}</b><span className="mono"><b>{s.adjusted ?? s.score}</b> / {s.max}</span></div>
-              <p style={{ margin: '6px 0' }}>{s.reasoning}</p>
-              {s.evidence.map((e, i) => <div key={i} className="ms">“{e.quote}” — {e.source}</div>)}
-              {!s.evidence.length && <div className="ms t-r">No quote from the project supports this mark.</div>}
-              <div className="ms" style={{ marginTop: 6 }}>Model A {s.scoreA} · Model B {s.scoreB}{s.red ? ' · they disagree by more than 1 mark' : ''}</div>
-              {s.adjusted != null && <div className="ms">You changed this from {s.score}: {s.adjustReason}</div>}
-              <details className="ms" style={{ marginTop: 6 }}><summary>Your standard for this criterion</summary>{Object.entries(s.standard).filter(([, v]) => v).map(([k, v]) => <div key={k}><b>{k}:</b> {v}</div>)}</details>
-              <button className="abtn" style={{ marginTop: 6 }} onClick={() => setEdit(s)}>Change mark</button>
+          {d.summary && <details className="psum"><summary><b>AI summary:</b> {oneLine(d.summary)}</summary><p>{d.summary}</p></details>}
+
+          {/* Who: team or student profile for this project. */}
+          <section className="dcol" style={{ gap: 10 }} data-testid="profile">
+            <div className="ch"><h3 style={{ margin: 0 }}>{d.team || people.length > 1 ? `Team · ${people.length} member${people.length === 1 ? '' : 's'}` : 'Student'}</h3>
+              <span className="ms">Version {d.version ?? 1} · receipt <span className="mono">{d.receipt}</span> · source of truth v{d.truthVersion}</span></div>
+            <div className="mgrid">
+              {people.map((p) => {
+                const c = contribOf(p);
+                return (
+                  <div key={p.id} className="mcard" data-testid="member">
+                    <div className="ch" style={{ justifyContent: 'flex-start', gap: 10 }}><span className="pav">{initials(p.name)}</span><span><b>{p.name}</b>{p.roll && <div className="ms mono">{p.roll}</div>}</span></div>
+                    {c && c.parts.length > 0 ? <div className="mchips">{c.parts.map((x) => <span key={x} className="mchip">{x}</span>)}</div> : <span className="ms">No parts claimed</span>}
+                    {c?.commits != null && (
+                      <div title={`${c.commits} of ${totalCommits} commits`}>
+                        <div className="ch"><span className="ms">Commits</span><span className="ms mono">{c.commits}{totalCommits ? ` · ${Math.round((c.commits / totalCommits) * 100)}%` : ''}</span></div>
+                        <span className="sbar"><i style={{ width: `${totalCommits ? (c.commits / totalCommits) * 100 : 0}%`, background: 'var(--b)' }} /></span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Marks by criterion: bar + Model A/B on the same scale + one-line reason; details on demand. */}
+          <section className="dcol" style={{ gap: 8 }}>
+            <div className="ch"><h3 style={{ margin: 0 }}>Marks by criterion</h3>
+              <span className="legend"><span><i style={{ background: 'var(--g)' }} />Final mark</span><span><i className="dotk a" />Model A</span><span><i className="dotk b" />Model B</span>
+                <button className="abtn" onClick={() => setOpenC(openC && openC.size === d.scores.length ? new Set() : new Set(d.scores.map((s) => s.id)))}>{openC && openC.size === d.scores.length ? 'Collapse all' : 'Expand all'}</button></span></div>
+            {d.scores.map((s) => (
+              <Criterion key={s.id} s={s} evalId={id} open={!!openC?.has(s.id)} toggle={() => toggle(s.id)} grievances={d.grievances.filter((g) => g.scoreId === s.id)}
+                onChanged={changed} onRuled={(re) => { toast(re ? 'Upheld. The clarification is added and the project is being evaluated again.' : 'Answered. The student was emailed.'); reload(); onChanged(); }} />
+            ))}
+          </section>
+
+          {d.similar.length > 0 && (
+            <section className="dcol" style={{ gap: 8 }}><h3 style={{ margin: 0 }}>Matching text in other projects</h3>
+              {d.similar.map((m, i) => (
+                <details key={i} className="simrow">
+                  <summary><span className="sname">{m.with}</span><span className="sbar sim"><i style={{ width: `${m.pct}%`, background: m.pct >= threshold ? 'var(--r)' : 'var(--a)' }} /></span><b className="mono">{m.pct}%</b></summary>
+                  {m.passages.slice(0, 3).map((x, j) => <blockquote key={j} className="quote">…{x}…</blockquote>)}
+                </details>
+              ))}
             </section>
-          ))}
-          {d.similar.length > 0 && <section><h3>Matching text in other projects</h3>{d.similar.map((m, i) => <div key={i} style={{ marginBottom: 8 }}><b>{m.with}</b> · {m.pct}% matching{m.passages.slice(0, 2).map((x, j) => <div key={j} className="ms">“…{x}…”</div>)}</div>)}</section>}
-          {d.grievances.length > 0 && <section><h3>Grievances</h3>{d.grievances.map((g) => <div key={g.id} className="ms" style={{ marginBottom: 6 }}><b>{g.who}</b> ({g.state}): “{g.text}”{g.ruling && <div>Ruling: {g.ruling}</div>}</div>)}</section>}
+          )}
+          {overall.length > 0 && (
+            <section className="dcol" style={{ gap: 8 }}><h3 style={{ margin: 0 }}>Grievances on the whole project</h3>
+              {overall.map((g) => <GrievanceItem key={g.id} g={g} onRuled={(re) => { toast(re ? 'Upheld. The project is being evaluated again.' : 'Answered. The student was emailed.'); reload(); onChanged(); }} />)}
+            </section>
+          )}
         </div>
       )}
-      {edit && d && <Adjust s={edit} onClose={() => setEdit(null)} onSave={async (score, reason) => {
-        try { setData(await api<Detail>(`/v1/evaluations/${id}/scores/${edit.id}`, json('POST', { score, reason }))); setEdit(null); toast('Mark changed'); onChanged(); } catch (e) { toast(errText(e)); }
-      }} />}
     </Drawer>
   );
 }
 
-function Adjust({ s, onClose, onSave }: { s: Detail['scores'][number]; onClose: () => void; onSave: (score: number | null, reason: string) => void }) {
-  const [score, setScore] = useState(String(s.adjusted ?? s.score));
-  const [reason, setReason] = useState('');
+function Criterion({ s, evalId, open, toggle, grievances, onChanged, onRuled }: { s: Score; evalId: string; open: boolean; toggle: () => void; grievances: DGr[]; onChanged: (d: Detail) => void; onRuled: (reevaluated: boolean) => void }) {
+  const [edit, setEdit] = useState(false);
+  const mark = s.adjusted ?? s.score;
+  const p = pctOf(mark, s.max);
+  const openG = grievances.filter((g) => g.state === 'open').length;
   return (
-    <Modal title={`Change the mark for “${s.name}”`} onClose={onClose}>
-      <label className="lbl" htmlFor="adj-score">Mark (out of {s.max})</label>
-      <input id="adj-score" className="in mono" type="number" step={0.5} min={0} max={s.max} value={score} onChange={(e) => setScore(e.target.value)} />
-      <label className="lbl" htmlFor="adj-reason" style={{ marginTop: 10 }}>Why? (the student sees this)</label>
-      <textarea id="adj-reason" className="in" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} />
-      <div className="acts" style={{ marginTop: 14 }}>{s.adjusted != null && <button className="btn" onClick={() => onSave(null, reason || 'Back to the AI mark')}>Use the AI mark</button>}<button className="btn" onClick={onClose}>Cancel</button><button className="btn p" disabled={reason.trim().length < 5 || score === ''} onClick={() => onSave(Number(score), reason.trim())}>Save</button></div>
-    </Modal>
+    <section className={`crit ${open ? 'open' : ''} ${s.red ? 'dis' : ''}`} data-testid="score">
+      <button className="crow" onClick={toggle} aria-expanded={open}>
+        <span className="cname"><b>{s.name}</b><span className="ms">{oneLine(s.reasoning) || 'No reason given.'}</span></span>
+        <span className="ctrack" aria-hidden>
+          <i className="cfill" style={{ width: `${p}%`, background: TONE[tone(p)] }} />
+          <i className="cdot a" style={{ left: `${pctOf(s.scoreA, s.max)}%` }} title={`Model A ${s.scoreA}`} />
+          <i className="cdot b" style={{ left: `${pctOf(s.scoreB, s.max)}%` }} title={`Model B ${s.scoreB}`} />
+        </span>
+        <span className="cval"><b className="mono">{mark}</b><span className="ms">/ {s.max}</span></span>
+        <span className="cflags">
+          {s.red && <span className="pill r" title="The two models differ by more than 1 mark">A {s.scoreA} · B {s.scoreB}</span>}
+          {!s.red && <span className="ms mono" title="Model A and Model B">A {s.scoreA} · B {s.scoreB}</span>}
+          {!s.evidence.length && <span className="pill a">No quote</span>}
+          {s.adjusted != null && <span className="pill b">Changed</span>}
+          {openG > 0 && <span className="pill a">Grievance</span>}
+        </span>
+        <span className="chev" aria-hidden>▾</span>
+      </button>
+      {open && (
+        <div className="cbody">
+          <p style={{ margin: 0 }}>{s.reasoning}</p>
+          {s.evidence.length ? s.evidence.map((e, i) => <blockquote key={i} className="quote">“{e.quote}”<cite>{e.source}</cite></blockquote>)
+            : <div className="ms t-r">No quote from the project supports this mark.</div>}
+          <div className="ms">Model A gave {s.scoreA}, Model B gave {s.scoreB}{s.red ? `: they differ by ${Math.abs(s.scoreA - s.scoreB)} marks, so this needs your eye.` : '. The mark is their average.'}</div>
+          {s.adjusted != null && <div className="ms">You changed this from {s.score}: {s.adjustReason}</div>}
+          <details className="ms"><summary>Your standard for this criterion</summary>{Object.entries(s.standard).filter(([, v]) => v).map(([k, v]) => <div key={k}><b>{k}:</b> {v}</div>)}</details>
+          {grievances.map((g) => <GrievanceItem key={g.id} g={g} onRuled={onRuled} />)}
+          {edit ? <AdjustForm s={s} evalId={evalId} onCancel={() => setEdit(false)} onSaved={(d) => { setEdit(false); onChanged(d); }} />
+            : <div><button className="abtn" onClick={() => setEdit(true)}>Change mark</button></div>}
+        </div>
+      )}
+    </section>
   );
 }
 
-function Rule({ g, onClose, onDone }: { g: Gr; onClose: () => void; onDone: (reevaluated: boolean) => void }) {
+/** Change a criterion mark right where its reasons are. The reason is shown to the student; audited on the server. */
+function AdjustForm({ s, evalId, onCancel, onSaved }: { s: Score; evalId: string; onCancel: () => void; onSaved: (d: Detail) => void }) {
+  const toast = useToast();
+  const [score, setScore] = useState(String(s.adjusted ?? s.score));
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function save(v: number | null, why: string) {
+    setBusy(true);
+    try { const d = await api<Detail>(`/v1/evaluations/${evalId}/scores/${s.id}`, json('POST', { score: v, reason: why })); toast('Mark changed'); onSaved(d); } catch (e) { toast(errText(e)); } finally { setBusy(false); }
+  }
+  return (
+    <div className="iform" data-testid="adjust-form">
+      <div className="ch" style={{ gap: 10, alignItems: 'flex-end' }}>
+        <div><label className="lbl" htmlFor={`adj-${s.id}`}>Mark (out of {s.max})</label>
+          <input id={`adj-${s.id}`} className="in mono" style={{ width: 110 }} type="number" step={0.5} min={0} max={s.max} value={score} onChange={(e) => setScore(e.target.value)} /></div>
+        <div style={{ flex: 1 }}><label className="lbl" htmlFor={`why-${s.id}`}>Why? (the student sees this)</label>
+          <input id={`why-${s.id}`} className="in" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
+      </div>
+      <div className="acts">{s.adjusted != null && <button className="btn" disabled={busy} onClick={() => save(null, reason.trim() || 'Back to the AI mark')}>Use the AI mark</button>}
+        <button className="btn" onClick={onCancel}>Cancel</button><button className="btn p" disabled={busy || reason.trim().length < 5 || score === ''} onClick={() => save(Number(score), reason.trim())}>Save</button></div>
+    </div>
+  );
+}
+
+/** A grievance shown next to what it is about, decided inline. */
+function GrievanceItem({ g, onRuled }: { g: DGr; onRuled: (reevaluated: boolean) => void }) {
+  const [deciding, setDeciding] = useState(false);
+  return (
+    <div className={`gitem ${g.state}`} data-testid="profile-grievance">
+      <div className="ch"><span><b>{g.who}</b> <span className="ms">{g.createdAt ? `· ${new Date(g.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : ''}</span></span>
+        <span className={`pill ${g.state === 'open' ? 'a' : g.state === 'upheld' ? 'g' : 'n'}`}>{g.state}</span></div>
+      <p style={{ margin: '4px 0 0' }}>“{g.text}”</p>
+      {g.ruling && <div className="ms">Your answer: {g.ruling}</div>}
+      {g.clarification && <div className="ms">Clarification added: {g.clarification}</div>}
+      {g.state === 'open' && (deciding ? <RuleForm gid={g.id} onCancel={() => setDeciding(false)} onDone={(re) => { setDeciding(false); onRuled(re); }} />
+        : <button className="abtn" style={{ marginTop: 6 }} onClick={() => setDeciding(true)}>Decide here</button>)}
+    </div>
+  );
+}
+
+function RuleForm({ gid, onCancel, onDone }: { gid: string; onCancel: () => void; onDone: (reevaluated: boolean) => void }) {
   const toast = useToast();
   const [uphold, setUphold] = useState(true);
   const [ruling, setRuling] = useState('');
   const [clar, setClar] = useState('');
+  const [busy, setBusy] = useState(false);
   async function send() {
-    try { const r = await api<{ reevaluated: boolean }>(`/v1/grievances/${g.id}/rule`, json('POST', { uphold, ruling, clarification: uphold ? clar : undefined })); onDone(r.reevaluated); } catch (e) { toast(errText(e)); }
+    setBusy(true);
+    try { const r = await api<{ reevaluated: boolean }>(`/v1/grievances/${gid}/rule`, json('POST', { uphold, ruling, clarification: uphold ? clar : undefined })); onDone(r.reevaluated); } catch (e) { toast(errText(e)); } finally { setBusy(false); }
   }
   return (
-    <Modal title="Decide this grievance" onClose={onClose}>
-      <p className="sub" style={{ marginTop: 0 }}><b>{g.who}</b> on {g.criterion} ({g.project}): “{g.text}”</p>
+    <div className="iform">
       <div className="seg" role="radiogroup" aria-label="Decision">
         <button role="radio" aria-checked={uphold} className={uphold ? 'on' : ''} onClick={() => setUphold(true)}>Uphold</button>
         <button role="radio" aria-checked={!uphold} className={!uphold ? 'on' : ''} onClick={() => setUphold(false)}>Don’t uphold</button>
       </div>
-      <label className="lbl" htmlFor="rl-ruling" style={{ marginTop: 10 }}>Your answer to the student</label>
-      <textarea id="rl-ruling" className="in" rows={2} value={ruling} onChange={(e) => setRuling(e.target.value)} />
-      {uphold && <>
-        <label className="lbl" htmlFor="rl-clar" style={{ marginTop: 10 }}>Clarification for the AI</label>
-        <textarea id="rl-clar" className="in" rows={2} placeholder="e.g. Citations listed in an appendix count as citing sources." value={clar} onChange={(e) => setClar(e.target.value)} />
-        <p className="ms" style={{ margin: '4px 0 0' }}>Added to your source of truth. This project is evaluated again with it, and so is every project you re-evaluate later.</p>
-      </>}
-      <div className="acts" style={{ marginTop: 14 }}><button className="btn" onClick={onClose}>Cancel</button><button className="btn p" disabled={ruling.trim().length < 5 || (uphold && clar.trim().length < 5)} onClick={send}>Send decision</button></div>
+      <label className="lbl" htmlFor={`rl-${gid}`}>Your answer to the student</label>
+      <textarea id={`rl-${gid}`} className="in" rows={2} value={ruling} onChange={(e) => setRuling(e.target.value)} />
+      {uphold && <><label className="lbl" htmlFor={`cl-${gid}`}>Clarification for the AI</label>
+        <textarea id={`cl-${gid}`} className="in" rows={2} placeholder="e.g. Citations listed in an appendix count as citing sources." value={clar} onChange={(e) => setClar(e.target.value)} />
+        <p className="ms" style={{ margin: 0 }}>Added to your source of truth; this project is evaluated again with it.</p></>}
+      <div className="acts"><button className="btn" onClick={onCancel}>Cancel</button><button className="btn p" disabled={busy || ruling.trim().length < 5 || (uphold && clar.trim().length < 5)} onClick={send}>Send decision</button></div>
+    </div>
+  );
+}
+
+function Rule({ g, onClose, onDone }: { g: Gr; onClose: () => void; onDone: (reevaluated: boolean) => void }) {
+  return (
+    <Modal title="Decide this grievance" onClose={onClose}>
+      <p className="sub" style={{ marginTop: 0 }}><b>{g.who}</b> on {g.criterion} ({g.project}): “{g.text}”</p>
+      <RuleForm gid={g.id} onCancel={onClose} onDone={onDone} />
     </Modal>
   );
 }
