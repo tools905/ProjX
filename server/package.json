@@ -5,7 +5,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "dev": "tsx watch --tsconfig tsconfig.json src/main.ts",
-    "start": "node dist/main.js",
+    "start": "(prisma migrate deploy || echo \"WARN: prisma migrate deploy failed\") && node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:generate": "prisma generate",
     "db:migrate": "dotenv -e .env.local -- prisma migrate dev",
