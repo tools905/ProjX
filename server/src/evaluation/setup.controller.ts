@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpStatus, Inject, Param, ParseUUIDPipe, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpStatus, Inject, Logger, Param, ParseUUIDPipe, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Prisma } from '@prisma/client';
 import { DEFAULT_DELIVERABLES, FILE_TYPES, judgingPutSchema, type FileType } from '@projx/shared';
@@ -42,6 +42,7 @@ const keepGuidelines = (u: unknown) => { const x = (u ?? {}) as Understanding; r
 @Controller('v1/assessments/:id')
 export class SetupController {
   private briefCache = new Map<string, BriefSuggest>();
+  private log = new Logger(SetupController.name);
   constructor(@Inject(DB) private db: Db, @Inject(AssessmentsService) private svc: AssessmentsService, @Inject(AiService) private ai: AiService) {}
 
   /** Saves the interview. Locked after publish: from then on only grievance rulings add to the source of truth. */
@@ -75,13 +76,36 @@ export class SetupController {
     let p = parseTemplate(text);
     let via: 'template' | 'ai' | 'text' = 'template';
     if (!p && !this.ai.offline) {
-      via = 'ai';
-      type Raw = Omit<Prefill, 'criteria'> & { summary?: string; goals?: string; criteria?: { name: string; marks: number; description: string; excellent?: string; weak?: string; mustHave?: string }[] };
-      const r = await this.ai.json<Raw>('prefill', 'a',
-        'You read a faculty member’s assessment brief and fill a form. Copy only what the document says; leave a field null when it is not in the document. Never invent dates, marks or criteria.',
-        `DOCUMENT\n${text.slice(0, 60_000)}`, PREFILL_SCHEMA);
-      p = { ...r, criteria: r.criteria?.map((c) => ({ name: c.name, marks: c.marks, description: c.description ?? '', guide: Object.fromEntries(Object.entries({ excellent: c.excellent, weak: c.weak, mustHave: c.mustHave }).filter(([, x]) => x)) as Record<string, string> })),
-        understanding: Object.fromEntries(Object.entries({ summary: r.summary, goals: r.goals }).filter(([, x]) => x)) as Record<string, string> };
+      type Raw = Omit<Prefill, 'criteria' | 'deliverables' | 'mode'> & { mode?: string | null; summary?: string | null; goals?: string | null;
+        deliverables?: { kind?: string; label?: string; required?: boolean }[] | null;
+        criteria?: { name?: string; marks?: number; description?: string; excellent?: string | null; weak?: string | null; mustHave?: string | null }[] | null };
+      try {
+        const r = await this.ai.json<Raw>('prefill', 'a',
+          'You read a faculty member’s assessment brief and fill a form. Copy only what the document says; leave a field null when it is not in the document. Never invent dates, marks or criteria.',
+          `DOCUMENT\n${text.slice(0, 60_000)}`, PREFILL_SCHEMA);
+        // The model's JSON is not trusted: anything malformed is dropped, so a bad field never breaks the save.
+        const str = (x: unknown) => (typeof x === 'string' && x.trim() ? x.trim() : undefined);
+        const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined);
+        const mode = str(r.mode)?.toLowerCase();
+        const kinds = ['file', 'repo', 'url', 'text'] as const;
+        p = {
+          title: str(r.title), brief: str(r.brief), opensAt: str(r.opensAt), dueAt: str(r.dueAt), teamLockAt: str(r.teamLockAt),
+          mode: mode === 'team' || mode === 'individual' ? mode : undefined, teamMin: num(r.teamMin), teamMax: num(r.teamMax), weightPct: num(r.weightPct),
+          deliverables: (r.deliverables ?? []).flatMap((d) => {
+            const kind = kinds.find((k) => k === str(d?.kind)?.toLowerCase()); const label = str(d?.label);
+            return kind && label ? [{ kind, label, required: d.required !== false }] : [];
+          }),
+          criteria: (r.criteria ?? []).flatMap((c) => {
+            const name = str(c?.name); const marks = num(c?.marks);
+            if (!name || !marks || marks <= 0) return []; // no marks in the document means no rubric to copy
+            return [{ name, marks, description: str(c.description) ?? '', guide: Object.fromEntries(Object.entries({ excellent: str(c.excellent), weak: str(c.weak), mustHave: str(c.mustHave) }).filter(([, x]) => x)) as Record<string, string> }];
+          }),
+          understanding: Object.fromEntries(Object.entries({ summary: str(r.summary), goals: str(r.goals) }).filter(([, x]) => x)) as Record<string, string>,
+        };
+        via = 'ai';
+      } catch (e) {
+        this.log.warn(`prefill AI failed, using the text instead: ${(e as Error).message}`);
+      }
     }
     if (!p) { via = 'text'; p = { brief: text.slice(0, 5000) }; }
     const out = await this.apply(a.id, p);
