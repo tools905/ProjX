@@ -15,3 +15,7 @@ client/demo/*.mp4
 
 # Playwright MCP screenshots and snapshots (local user testing)
 .playwright-mcp/
+
+# Real student submissions and marking sheets stay out of the repo (CLAUDE.md #6)
+*.zip
+Capstone_Assessment_Sheet_*.xlsx
