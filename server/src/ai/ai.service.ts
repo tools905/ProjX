@@ -22,6 +22,8 @@ class Lane {
 export class AiService {
   private log = new Logger('AI');
   private lanes = new Map<string, Lane>();
+  /** Last failure per purpose, so a caller that gives up can say why. */
+  lastError = new Map<string, string>();
   constructor(@Inject(DB) private db: Db) {}
 
   get offline() { return !env.GEMINI_API_KEY; }
@@ -70,6 +72,7 @@ export class AiService {
         return out.data;
       } catch (e) {
         const err = e as Error & { status?: number };
+        this.lastError.set(purpose, `${model} attempt ${attempt}: ${err.message.slice(0, 200)}`);
         await this.record(purpose, model, Date.now() - t0, false, err.message.slice(0, 300));
         if (quick) throw err;
         // "User location is not supported" is intermittent (it depends on which outgoing address the server used): retry at once.

@@ -83,11 +83,12 @@ export class SetupController {
         criteria?: { name?: string; marks?: number; description?: string; excellent?: string | null; weak?: string | null; mustHave?: string | null }[] | null };
       try {
         // A faculty member is watching a spinner: give the AI at most PREFILL_BUDGET_MS, then fall back to the text.
+        this.ai.lastError.delete('prefill');
         const r = await Promise.race([
           this.ai.json<Raw>('prefill', 'a',
             'You read a faculty member’s assessment brief and fill a form. Copy only what the document says; leave a field null when it is not in the document. Never invent dates, marks or criteria.',
             `DOCUMENT\n${text.slice(0, 60_000)}`, PREFILL_SCHEMA),
-          new Promise<never>((_, rej) => setTimeout(() => rej(new Error('The AI took too long to read the document.')), PREFILL_BUDGET_MS)),
+          new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`The AI took too long to read the document.${this.ai.lastError.get('prefill') ? ` Last error: ${this.ai.lastError.get('prefill')}` : ''}`)), PREFILL_BUDGET_MS)),
         ]);
         // The model's JSON is not trusted: anything malformed is dropped, so a bad field never breaks the save.
         const str = (x: unknown) => (typeof x === 'string' && x.trim() ? x.trim() : undefined);
