@@ -3,6 +3,7 @@ import mammoth from 'mammoth';
 import pdf from 'pdf-parse';
 import * as XLSX from 'xlsx';
 import { env } from '../env';
+import { repoZip } from './github-public';
 
 const CODE = /\.(py|js|ts|tsx|jsx|java|c|cpp|h|cs|go|rb|kt|swift|sql|md|txt|json|html|css|ipynb|yaml|yml)$/i;
 const MAX_FILE_CHARS = 40_000;
@@ -36,7 +37,8 @@ export async function fileText(name: string, buf: Buffer): Promise<string> {
         // Documents inside a zip (a report PDF, a slide deck) are read like uploads; code files as text.
         const doc = /\.(pdf|docx|pptx|xlsx)$/i.test(f.name);
         if (!doc && !CODE.test(f.name)) continue;
-        const t = doc ? await fileText(f.name, Buffer.from(await f.async('uint8array'))) : await f.async('string');
+        const raw = doc ? await fileText(f.name, Buffer.from(await f.async('uint8array'))) : await f.async('string');
+        const t = /\.json$/i.test(f.name) ? n8nOutline(raw) ?? raw : raw;
         if (!t.trim()) continue;
         total += t.length;
         out.push(`--- ${f.name}\n${t.slice(0, doc ? 20_000 : 8000)}`);
@@ -69,6 +71,23 @@ export async function repoText(fullName: string, commit: string): Promise<string
       if (r.ok) out.push(`--- ${f.path}\n${(await r.text()).slice(0, 8000)}`);
     }
     return clip(out.join('\n'));
+  } catch { return repoTextZip(fullName, commit); }
+}
+
+/** Same as repoText, from codeload's zip: used when the API is rate-limited (no token on a shared host). */
+async function repoTextZip(fullName: string, commit: string): Promise<string> {
+  try {
+    const zip = await repoZip(fullName, commit);
+    if (!zip) return '';
+    const files = Object.values(zip.files).map((f) => ({ f, path: f.name.replace(/^[^/]+\//, '') }))
+      .filter(({ f, path }) => !f.dir && CODE.test(path) && !/node_modules|dist\/|build\/|vendor\/|\.min\.|lock\.json$/.test(path));
+    const readme = files.filter((x) => /(^|\/)readme\.md$/i.test(x.path));
+    const sized = await Promise.all(files.filter((x) => !readme.includes(x)).map(async (x) => ({ ...x, text: await x.f.async('string') })));
+    const code = sized.filter((x) => x.text.length < 60_000).sort((a, b) => b.text.length - a.text.length).slice(0, 12);
+    const out: string[] = [];
+    for (const x of readme) out.push(`--- ${x.path}\n${(await x.f.async('string')).slice(0, 8000)}`);
+    for (const x of code) out.push(`--- ${x.path}\n${x.text.slice(0, 8000)}`);
+    return clip(out.join('\n'));
   } catch { return ''; }
 }
 
@@ -83,5 +102,17 @@ export async function gitContribution(fullName: string, commit: string): Promise
       out[key].commits++;
     }
     return out;
+  } catch { return null; }
+}
+
+/** An n8n workflow export, cut down to what it does: nodes, their key settings and how they connect. null = not n8n. */
+export function n8nOutline(json: string): string | null {
+  try {
+    const w = JSON.parse(json) as { name?: string; nodes?: { name: string; type: string; parameters?: Record<string, unknown> }[]; connections?: Record<string, { main?: { node: string }[][] }> };
+    if (!Array.isArray(w.nodes) || !w.connections) return null;
+    const short = (v: unknown) => { const s = typeof v === 'string' ? v : JSON.stringify(v); return s.length > 300 ? `${s.slice(0, 300)}…` : s; };
+    const nodes = w.nodes.map((n) => `- ${n.name} (${n.type.replace(/^n8n-nodes-base\./, '')})${Object.entries(n.parameters ?? {}).filter(([k]) => !/^(options|position)$/.test(k)).slice(0, 6).map(([k, v]) => `\n    ${k}: ${short(v)}`).join('')}`);
+    const flow = Object.entries(w.connections).flatMap(([from, c]) => (c.main ?? []).flat().map((t) => `${from} → ${t.node}`));
+    return `n8n workflow: ${w.name ?? '(unnamed)'}\nNodes:\n${nodes.join('\n')}\nFlow:\n${flow.join('\n')}`;
   } catch { return null; }
 }

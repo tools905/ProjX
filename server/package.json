@@ -23,6 +23,7 @@
     "@projx/shared": "workspace:*",
     "@supabase/supabase-js": "^2.47.10",
     "dotenv": "^16.4.7",
+    "e2b": "^2.67.1",
     "helmet": "^8.0.0",
     "jose": "^5.9.6",
     "jszip": "3.10.1",

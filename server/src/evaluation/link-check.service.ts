@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { LinkCheck } from '@projx/shared';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import { lsRemote } from '../ai/github-public';
 import { env } from '../env';
 
 const MAX_LINKS = 6;
@@ -61,7 +62,13 @@ export class LinkCheckService {
       const r = await fetch(`https://api.github.com/repos/${owner}/${repo.replace(/\.git$/, '')}`, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) }).catch(() => null);
       if (!r) return this.result(url, 'not_run', 'GitHub could not be reached.', Date.now() - t0);
       if (r.status === 404) return this.result(url, 'failed', 'Repository not found or private (404).', Date.now() - t0);
-      if (!r.ok) return this.result(url, 'not_run', `GitHub answered ${r.status}.`, Date.now() - t0);
+      if (!r.ok) {
+        // API rate-limited (no token on a shared host): git's own endpoint still says whether the repo is public.
+        const ref = await lsRemote(`${owner}/${repo.replace(/\.git$/, '')}`).catch(() => undefined);
+        if (ref === undefined) return this.result(url, 'not_run', `GitHub answered ${r.status}.`, Date.now() - t0);
+        if (!ref) return this.result(url, 'failed', 'Repository not found, private or empty.', Date.now() - t0);
+        return this.result(url, 'passed', `Public repository found (branch ${ref.branch}, commit ${ref.commit.slice(0, 7)}). Its code was read; it was not run.`, Date.now() - t0);
+      }
       const j = (await r.json()) as { default_branch?: string; size?: number; pushed_at?: string };
       if (!j.size) return this.result(url, 'failed', 'Repository is empty.', Date.now() - t0);
       return this.result(url, 'passed', `Public repository found (branch ${j.default_branch}, last push ${j.pushed_at?.slice(0, 10)}). Its code was read; it was not run.`, Date.now() - t0);

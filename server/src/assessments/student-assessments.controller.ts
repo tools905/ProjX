@@ -34,12 +34,10 @@ export class StudentAssessmentsController {
       : released ? 'Results are out' : sub?.needsUpdate ? 'Update needed' : sub?.processing === 'failed' ? 'Upload again' : v ? (sub!.status === 'draft' ? 'Replacing: submit again' : 'Submitted') : 'Submit your work';
     // AI evaluation progress (no marks): scheduled at the deadline → queued → evaluating % → done.
     const evaluation = v && sub ? await this.subs.evaluationProgress(a.id, sub.id, released, a.dueAt) : null;
-    const when = (d: string | null) => (d ? new Date(d).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '');
     const nextText = next === 'Submitted' && evaluation && !released
       ? (evaluation.state === 'done' ? 'AI evaluation done · waiting for faculty to publish'
         : evaluation.state === 'running' ? `AI evaluating · ${evaluation.pct}%`
         : evaluation.state === 'queued' ? `In the AI queue · #${evaluation.position}`
-        : evaluation.state === 'scheduled' ? `AI evaluation starts at the deadline · ${when(evaluation.startsAt)}`
         : evaluation.state === 'failed' ? 'AI evaluation will be retried' : 'Waiting for AI evaluation')
       : next;
     // Draft progress for the Kanban: share of the required items (all items when none is required) that have something in them.

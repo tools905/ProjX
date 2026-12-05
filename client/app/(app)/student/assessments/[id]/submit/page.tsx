@@ -179,6 +179,7 @@ function Files({ it, v, base, setData, disabled }: { it: Item; v: View; base: st
 function RepoBox({ it, value, onSave, disabled }: { it: Item; value?: Repo; onSave: (url: string) => Promise<unknown>; disabled: boolean }) {
   const [url, setUrl] = useState(value?.url ?? '');
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   useEffect(() => setUrl(value?.url ?? ''), [value?.url]);
   if (value) return (
     <div className="lrow" data-testid="repo" style={{ padding: '6px 0' }}>
@@ -187,10 +188,14 @@ function RepoBox({ it, value, onSave, disabled }: { it: Item; value?: Repo; onSa
     </div>
   );
   return (
-    <form style={{ display: 'flex', gap: 8 }} onSubmit={async (e) => { e.preventDefault(); setBusy(true); await onSave(url); setBusy(false); }}>
-      <input className="in" aria-label={it.label} placeholder="https://github.com/your-team/project" value={url} onChange={(e) => setUrl(e.target.value)} disabled={disabled} />
-      <button className="btn" disabled={disabled || busy || !url.trim()}>{busy ? 'Checking…' : 'Check and add'}</button>
-    </form>
+    <>
+      <form style={{ display: 'flex', gap: 8 }} onSubmit={async (e) => { e.preventDefault(); setBusy(true); setFailed(false); const ok = await onSave(url); setFailed(!ok); setBusy(false); }}>
+        <input className="in" aria-label={it.label} placeholder="https://github.com/your-team/project" value={url} onChange={(e) => { setUrl(e.target.value); setFailed(false); }} disabled={disabled} />
+        <button className="btn" disabled={disabled || busy || !url.trim()}>{busy ? 'Checking…' : 'Check and add'}</button>
+      </form>
+      {/* The reason is in the toast; this line stays so a student never thinks the repo was added when it wasn't. */}
+      {failed && <p className="ms" role="alert" data-testid="repo-error" style={{ color: 'var(--red, #c0392b)', margin: '6px 0 0' }}>Not added yet. Check the link is public and try again.</p>}
+    </>
   );
 }
 
@@ -266,7 +271,6 @@ function Receipt({ v, base, setData }: { v: View; base: string; setData: (d: Vie
     ['AI evaluation', ev?.state === 'done' ? 'd' : v.processing === 'waiting_checks' ? 'c' : '',
       ev?.state === 'done' ? 'Done. Every criterion is marked, with a reason and quotes from your work.'
         : ev?.state === 'running' ? `Evaluating: ${ev.done} of ${ev.total} criteria (${ev.pct}%)`
-        : ev?.state === 'scheduled' ? `Starts automatically at the deadline (${when(ev.startsAt)}). You can still replace your work until then.`
         : ev?.state === 'queued' ? `In the queue: #${ev.position}. ${ev.running} of ${ev.cap} evaluations are running now.`
         : ev?.state === 'failed' ? 'Something went wrong. It will be tried again.'
         : 'Queued. AI marks your work against your faculty’s standard, one criterion at a time.'],

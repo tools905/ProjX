@@ -161,7 +161,7 @@ function TodoCard({ a }: { a: StudentItem }) {
 function WaitCard({ a }: { a: StudentItem }) {
   const e = a.evaluation;
   const status = !e ? 'Waiting for your faculty' : e.state === 'running' ? `AI evaluation ${e.pct}% done`
-    : e.state === 'queued' ? `In the evaluation queue${e.position ? ` · #${e.position}` : ''}` : e.state === 'scheduled' ? `Evaluation starts ${when(e.startsAt ?? a.dueAt)}`
+    : e.state === 'queued' ? `In the evaluation queue${e.position ? ` · #${e.position}` : ''}` : e.state === 'scheduled' ? 'Being evaluated'
     : e.state === 'done' ? 'Evaluated · waiting for faculty to publish' : 'Waiting for AI evaluation';
   return (
     <article className="xpc lift" data-testid="assessment-card" style={{ position: 'relative' }}>

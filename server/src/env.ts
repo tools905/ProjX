@@ -27,6 +27,8 @@ const schema = z.object({
   GITHUB_TOKEN: z.string().optional(),
   /** Tests only: let the link checker call local or private addresses (never on a server). */
   LINK_CHECK_ALLOW_PRIVATE: z.string().default('false').transform((v) => v === 'true'),
+  /** E2B sandbox for running submitted GitHub repos (link runner). Unset = repos are reported as "could not run". */
+  E2B_API_KEY: z.string().optional(),
   /** Gemini. Free key = seeded demo data only (CLAUDE.md #6). Without it the AI runs in offline mode (deterministic stand-in). */
   GEMINI_API_KEY: z.string().optional(),
   /** Which AI to call: 'groq' or 'gemini'. Unset: Groq when GROQ_API_KEY is set, else Gemini. */

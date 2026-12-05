@@ -65,7 +65,7 @@ function Insights({ id }: { id: string }) {
       </div>
 
       {!p.marked && tab === 'perf' && (
-        <div className="card"><b>No marks yet</b><p className="sub">{past ? 'AI marking starts automatically after the deadline. Charts appear as projects are marked.' : `AI marking starts at the deadline. ${p.submitted} submitted so far.`}</p></div>
+        <div className="card"><b>No marks yet</b><p className="sub">{`Each project is marked as soon as it is submitted. ${p.submitted} submitted so far.`}</p></div>
       )}
 
       {tab === 'perf' && p.marked > 0 && (
@@ -107,7 +107,7 @@ function Insights({ id }: { id: string }) {
             <div className="ch"><h2>Marking progress</h2>{busy && <span className="ms"><span className="livedot" /> Updating live</span>}</div>
             <Stack label="AI marking" total={Math.max(1, ai.done + ai.running + ai.queued + ai.failed + Math.max(0, p.submitted - ai.done - ai.running - ai.queued - ai.failed))}
               parts={[{ value: ai.done, color: 'var(--g)', label: 'marked' }, { value: ai.running, color: 'var(--b)', label: 'marking now' }, { value: ai.queued, color: 'var(--a)', label: 'waiting' },
-                { value: ai.failed, color: 'var(--r)', label: 'failed' }, { value: Math.max(0, p.submitted - ai.done - ai.running - ai.queued - ai.failed), color: 'var(--line2)', label: past ? 'not started' : 'starts at the deadline' }]} />
+                { value: ai.failed, color: 'var(--r)', label: 'failed' }, { value: Math.max(0, p.submitted - ai.done - ai.running - ai.queued - ai.failed), color: 'var(--line2)', label: 'not started' }]} />
             {ai.avgSeconds != null && <span className="ms">About {ai.avgSeconds < 90 ? `${ai.avgSeconds} seconds` : `${Math.round(ai.avgSeconds / 60)} minutes`} per project, from queue to result.</span>}
           </section>
           {ai.done > 0 && (

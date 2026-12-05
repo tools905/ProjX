@@ -122,7 +122,7 @@ function Page({ id }: { id: string }) {
       </div>
       <div className="banner" role="status" data-testid="eval-queue"><span>
         {r.queue.autoStartAt && !p.done && !running
-          ? <>AI evaluation starts automatically at the deadline ({new Date(r.queue.autoStartAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}) for every submitted project. You can also run it now.</>
+          ? <>Each project is evaluated as soon as it is submitted. Anything not marked yet is also swept up at the deadline ({new Date(r.queue.autoStartAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}). You can also run it now.</>
           : <>Evaluating now: <b>{r.queue.running}</b> · in queue: <b>{r.queue.queued}</b> · done: <b>{p.done}</b> of {p.submitted}. At most {r.queue.cap} projects are evaluated at the same time{r.queue.runningAll > r.queue.running || r.queue.queuedAll > r.queue.queued ? ` (across all assessments: ${r.queue.runningAll} running, ${r.queue.queuedAll} waiting)` : ''}.</>}
       </span></div>
       {running && <progress max={p.submitted} value={p.done} style={{ width: '100%' }} aria-label="Evaluation progress" />}

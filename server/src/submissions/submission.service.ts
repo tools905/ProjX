@@ -1,3 +1,4 @@
+import { lsRemote } from '../ai/github-public';
 import { HttpStatus, Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { DeliverableItem, Prisma } from '@prisma/client';
 import { CLAIM_WINDOW_H, FILE_TYPE_EXT, lateness, parseGithub, type FileType } from '@projx/shared';
@@ -123,11 +124,20 @@ export class SubmissionService implements OnModuleInit {
       if (!r.ok) throw new ApiException('INTERNAL', 'GitHub is busy. Try again in a minute.', HttpStatus.BAD_GATEWAY);
       return r.json() as Promise<Record<string, unknown>>;
     };
-    const repo = await get(`/repos/${p.owner}/${p.repo}`);
-    if (repo.private) throw new ApiException('VALIDATION', 'This repository is private. Make it public, or ask your faculty.', HttpStatus.BAD_REQUEST);
-    const branch = String(repo.default_branch);
-    const commit = await get(`/repos/${p.owner}/${p.repo}/commits/${encodeURIComponent(branch)}`);
-    return { url: String(repo.html_url), fullName: String(repo.full_name), branch, commit: String(commit.sha), checkedAt: new Date().toISOString() };
+    try {
+      const repo = await get(`/repos/${p.owner}/${p.repo}`);
+      if (repo.private) throw new ApiException('VALIDATION', 'This repository is private. Make it public, or ask your faculty.', HttpStatus.BAD_REQUEST);
+      const branch = String(repo.default_branch);
+      const commit = await get(`/repos/${p.owner}/${p.repo}/commits/${encodeURIComponent(branch)}`);
+      return { url: String(repo.html_url), fullName: String(repo.full_name), branch, commit: String(commit.sha), checkedAt: new Date().toISOString() };
+    } catch (err) {
+      // The API is rate-limited per IP; git's own endpoint is not, so a busy API never blocks a student (5 Dec 2026).
+      if (!(err instanceof ApiException) || err.getStatus() !== HttpStatus.BAD_GATEWAY) throw err;
+      const full = `${p.owner}/${p.repo}`;
+      const ref = await lsRemote(full, timeoutMs).catch(() => { throw new ApiException('INTERNAL', 'GitHub did not answer. Try again in a minute.', HttpStatus.BAD_GATEWAY); });
+      if (!ref) throw new ApiException('VALIDATION', 'We can’t see this repository. Check the link, and make sure it is public and not empty.', HttpStatus.BAD_REQUEST);
+      return { url: `https://github.com/${full}`, fullName: full, branch: ref.branch, commit: ref.commit, checkedAt: new Date().toISOString() };
+    }
   }
 
   /** Final submit: freezes a version, emails the receipt to everyone on it, queues processing. */
@@ -166,6 +176,8 @@ export class SubmissionService implements OnModuleInit {
       this.db.declaration.deleteMany({ where: { submissionId: s.id } }),
     ]);
     await this.q.send('submission.process', { submissionId: s.id, number, ownerId: u.id });
+    // Run submitted GitHub/n8n links in a sandbox (F-EVAL link runner). Async: never holds up the receipt.
+    if (out.some((x) => x.kind === 'repo' || x.kind === 'url')) await this.q.send('link.run', { submissionId: s.id, number, ownerId: u.id });
 
     const lines = [
       `Receipt ${receiptCode}`, `Received ${ist(now)}${late.late ? `, ${late.lateDays} day${late.lateDays > 1 ? 's' : ''} late (${late.penaltyPct}% penalty)` : ', on time'}.`,
@@ -227,7 +239,7 @@ export class SubmissionService implements OnModuleInit {
   /** Student view of the submission. Never includes integrity results or scores (BR-02). */
   /**
    * Where this submission's AI evaluation is, without any marks (marks stay hidden until faculty publish, BR-02):
-   * scheduled (starts at the deadline) → queued (position in line) → running (criteria done) → done.
+   * waiting (just submitted) → queued (position in line) → running (criteria done) → done.
    */
   /** Has this project's result been released? Only if it was first marked before the latest publish (later ones wait for "Publish again"). */
   async released(submissionId: string, publishedAt: Date | null) {
@@ -244,8 +256,9 @@ export class SubmissionService implements OnModuleInit {
     ]);
     const base = { total, running, cap: env.EVAL_MAX_PARALLEL, published: resultsPublished, startsAt: null as string | null, position: null as number | null };
     if (!e) {
-      const scheduled = !!dueAt && new Date() < dueAt;
-      return { ...base, state: scheduled ? 'scheduled' as const : 'waiting' as const, done: 0, pct: 0, startsAt: scheduled ? dueAt!.toISOString() : null };
+      // Evaluation starts on submit (4 Dec 2026), not at the deadline: no evaluation row yet just means it is about to queue.
+      void dueAt;
+      return { ...base, state: 'waiting' as const, done: 0, pct: 0 };
     }
     if (e.state === 'queued') {
       const ahead = await this.db.evaluation.count({ where: { current: true, state: 'queued', createdAt: { lt: e.createdAt } } });

@@ -12,12 +12,13 @@ import { InsightsController } from './insights.controller';
 import { ReportsService } from './reports.service';
 import { ScopeService } from '../common/scope.service';
 import { AssessmentsModule } from '../assessments/assessments.module';
+import { LinkRunService } from '../linkrun/link-run.service';
 
 /** Pilot: source of truth, AI evaluation, ranking, grievances. */
 @Module({
   imports: [SubmissionsModule, AssessmentsModule],
   controllers: [ResultsController, StudentGradesController, SetupController, OversightController, InsightsController],
-  providers: [AiService, TruthService, EvaluationService, LinkCheckService, EmailService, ReportsService, ScopeService],
-  exports: [AiService, TruthService, EvaluationService],
+  providers: [AiService, TruthService, EvaluationService, LinkCheckService, LinkRunService, EmailService, ReportsService, ScopeService],
+  exports: [AiService, TruthService, EvaluationService, LinkRunService],
 })
 export class EvaluationModule {}

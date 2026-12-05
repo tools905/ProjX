@@ -10,6 +10,7 @@ import { QueueService } from '../queue/queue.service';
 import { WorkService } from '../submissions/work.service';
 import { TruthService, type Truth, type TruthCriterion } from './truth.service';
 import { LinkCheckService } from './link-check.service';
+import { LinkRunService } from '../linkrun/link-run.service';
 import type { LinkCheck } from '@projx/shared';
 
 interface VFile { itemId: string; label: string; name: string; path: string }
@@ -18,6 +19,35 @@ interface VPart { name: string; ownerId: string | null; ownerName: string | null
 interface Judgement { score: number; reasoning: string; evidence: { quote: string; source: string }[] }
 
 const MAX_PROMPT_CHARS = 120_000;
+
+/**
+ * Cuts the project text to `max` characters fairly (5 Dec 2026): every file (a "=== " part or a "--- " file inside a
+ * zip or repo) gets an equal share, and short files keep all of theirs. Before this, the first 10,000 characters
+ * went in whole, so a long README crowded out prompt.md and the n8n workflows and the AI never saw them.
+ */
+export function fairClip(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const lines = text.split('\n');
+  const parts: { head: string; body: string[] }[] = [{ head: '', body: [] }];
+  for (const l of lines) (/^(===|---) /.test(l) ? parts.push({ head: l, body: [] }) : parts[parts.length - 1]!.body.push(l));
+  const blocks = parts.filter((p) => p.head || p.body.join('').trim()).map((p) => ({ head: p.head, body: p.body.join('\n') }));
+  let budget = max - blocks.reduce((n, b) => n + b.head.length + 2, 0);
+  const share = new Map<number, number>();
+  let open = blocks.map((_, i) => i);
+  // Water-filling: blocks smaller than an equal share keep everything; the rest split what is left equally.
+  while (open.length) {
+    const each = Math.max(0, Math.floor(budget / open.length));
+    const small = open.filter((i) => blocks[i]!.body.length <= each);
+    if (!small.length) { open.forEach((i) => share.set(i, each)); break; }
+    small.forEach((i) => { share.set(i, blocks[i]!.body.length); budget -= blocks[i]!.body.length; });
+    open = open.filter((i) => !small.includes(i));
+  }
+  return blocks.map((b, i) => {
+    const n = share.get(i) ?? 0;
+    const body = b.body.length > n ? `${b.body.slice(0, n)}\n[…shortened]` : b.body;
+    return b.head ? `${b.head}\n${body}` : body;
+  }).join('\n');
+}
 const round = (n: number) => Math.round(n * 100) / 100;
 const half = (n: number) => Math.round(n * 2) / 2;
 const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
@@ -85,7 +115,7 @@ export class EvaluationService implements OnModuleInit {
   private log = new Logger('Evaluation');
   constructor(@Inject(DB) private db: Db, @Inject(AiService) private ai: AiService, @Inject(TruthService) private truth: TruthService,
     @Inject(QueueService) private q: QueueService, @Inject(WorkService) private work: WorkService, @Inject(EmailService) private email: EmailService,
-    @Inject(LinkCheckService) private links: LinkCheckService) {}
+    @Inject(LinkCheckService) private links: LinkCheckService, @Inject(LinkRunService) private runner: LinkRunService) {}
 
   async onModuleInit() {
     await this.q.register<{ evaluationId: string }>('eval.project', (d) => this.runProject(d.evaluationId), { workers: env.EVAL_MAX_PARALLEL });
@@ -172,6 +202,23 @@ export class EvaluationService implements OnModuleInit {
       // Test the submitted links (GitHub, n8n, apps) before marking; the AI is told what happened (5 Dec 2026).
       const answerUrls = (v.answers as unknown as VAnswer[]).flatMap((a) => (a.kind === 'url' && typeof a.value === 'string' ? [a.value] : a.kind === 'repo' && typeof a.value === 'object' ? [a.value.url] : []));
       const linkChecks: LinkCheck[] = await this.links.checkAll(this.links.pick(answerUrls, (text.parts as { text: string }[]).map((x) => x.text)));
+      // Vatsal's runner (F-EVAL link runner): clones and runs pinned repos in a sandbox, calls n8n webhooks.
+      // Its result replaces the reachability check for the same link. Idempotent: rows already made are reused.
+      try {
+        await this.runner.run(sub.id, e.version);
+        for (const r of await this.runner.results(sub.id, e.version)) {
+          const run: LinkCheck = {
+            url: r.url, kind: r.kind, status: r.status === 'could_not_run' ? 'not_run' : r.status, ms: r.durationMs, checkedAt: new Date().toISOString(),
+            detail: `${r.status === 'passed' ? 'Ran' : r.status === 'failed' ? 'Ran and failed' : 'Could not run'} at step “${r.step}”${r.error ? `: ${r.error}` : ''}.${r.summary ? ` ${r.summary.summary} Features: ${r.summary.features.map((f) => `${f.name} ${f.evidence.replace('_', ' ')}`).join('; ')}.` : ''}`.slice(0, 900),
+            ...(r.output ? { output: r.output.slice(-800) } : {}),
+          };
+          const same = (u: string) => u.replace(/\.git$|\/$/g, '').toLowerCase() === r.url.replace(/\.git$|\/$/g, '').toLowerCase();
+          const i = linkChecks.findIndex((l) => same(l.url));
+          // A run that could not start (no E2B key) says less than the reachability check: keep that one.
+          if (i >= 0 && !(run.status === 'not_run' && linkChecks[i]!.status === 'passed')) linkChecks[i] = run;
+          else if (i < 0) linkChecks.push(run);
+        }
+      } catch (err) { this.log.warn(`link runner skipped for ${sub.id}: ${(err as Error).message}`); }
       await this.db.evaluation.update({ where: { id: e.id }, data: { linkChecks: linkChecks as unknown as Prisma.InputJsonValue } });
       const project = anon.clean([
         // The note sits on a "=== " line, so it is never accepted as a quote from the student's work.
@@ -242,7 +289,7 @@ export class EvaluationService implements OnModuleInit {
     } };
     const r = await this.ai.json<{ criteria?: (Judgement & { name?: string })[]; summary?: string }>('evaluate:all', slot,
       SYSTEM.replace('ONE student project against ONE rubric criterion', 'ONE student project against each rubric criterion in turn, judging each one separately'),
-      `PROJECT TEXT\n${clip(project, 10_000)}\n\n=== END OF PROJECT TEXT\n\n${documents(truth, 2000)}FACULTY STANDARD\n${JSON.stringify(standard)}\n\nReturn "criteria": one entry per criterion, in the same order and with the same names, each with score (0 to its maxMarks), reasoning and evidence quotes.${withSummary ? ' Also fill "summary": in 3 sentences, what this project does and how well it meets the brief. Quote nothing there.' : ''}`,
+      `PROJECT TEXT\n${fairClip(project, 10_000)}\n\n=== END OF PROJECT TEXT\n\n${documents(truth, 2000)}FACULTY STANDARD\n${JSON.stringify(standard)}\n\nReturn "criteria": one entry per criterion, in the same order and with the same names, each with score (0 to its maxMarks), reasoning and evidence quotes.${withSummary ? ' Also fill "summary": in 3 sentences, what this project does and how well it meets the brief. Quote nothing there.' : ''}`,
       schema, false, 2500);
     const hay = squash(ownText(project));
     return truth.criteria.map((c, i) => {

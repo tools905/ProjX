@@ -343,7 +343,7 @@ export class StudentGradesController {
     const { a, e, submitted } = await this.mine(u, id);
     if (!a.resultsPublishedAt) return { id, title: a.title, published: false };
     // Submitted after this batch's results went out: not marked yet (marking starts at the deadline), so say that rather than "no result".
-    if (!e) return { id, title: a.title, published: true, result: null, pending: submitted ? { startsAt: a.dueAt && a.dueAt > new Date() ? a.dueAt.toISOString() : null } : null };
+    if (!e) return { id, title: a.title, published: true, result: null, pending: submitted ? { startsAt: null } : null };
     const truth = (await this.db.sourceOfTruth.findUnique({ where: { assessmentId_version: { assessmentId: id, version: e.truthVersion } } }))?.data as unknown as Truth | undefined;
     const crit = (cid: string) => truth?.criteria.find((c) => c.id === cid);
     return {
