@@ -3,6 +3,7 @@ import { AiService } from '../ai/ai.service';
 import { EmailService } from '../common/email.service';
 import { SubmissionsModule } from '../submissions/submissions.module';
 import { EvaluationService } from './evaluation.service';
+import { LinkCheckService } from './link-check.service';
 import { ResultsController, StudentGradesController } from './results.controller';
 import { TruthService } from './truth.service';
 import { SetupController } from './setup.controller';
@@ -16,7 +17,7 @@ import { AssessmentsModule } from '../assessments/assessments.module';
 @Module({
   imports: [SubmissionsModule, AssessmentsModule],
   controllers: [ResultsController, StudentGradesController, SetupController, OversightController, InsightsController],
-  providers: [AiService, TruthService, EvaluationService, EmailService, ReportsService, ScopeService],
+  providers: [AiService, TruthService, EvaluationService, LinkCheckService, EmailService, ReportsService, ScopeService],
   exports: [AiService, TruthService, EvaluationService],
 })
 export class EvaluationModule {}

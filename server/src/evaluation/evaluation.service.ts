@@ -9,6 +9,8 @@ import { EmailService } from '../common/email.service';
 import { QueueService } from '../queue/queue.service';
 import { WorkService } from '../submissions/work.service';
 import { TruthService, type Truth, type TruthCriterion } from './truth.service';
+import { LinkCheckService } from './link-check.service';
+import type { LinkCheck } from '@projx/shared';
 
 interface VFile { itemId: string; label: string; name: string; path: string }
 interface VAnswer { label: string; kind: string; value: string | { fullName: string; commit: string; url: string } }
@@ -45,6 +47,7 @@ const SYSTEM = [
   'Students describing their own work ("the report explains each choice clearly", "our code is well tested") is not evidence. Quote the work itself that shows it.',
   'Quote passages that show THIS criterion. For criteria about writing, structure or clarity, quote passages that show how the work is written, not its technical results; do not reuse quotes chosen for other criteria unless they truly show this one.',
   'If FACULTY CLARIFICATIONS are given, they override your reading of the standard.',
+  'LINK CHECK lines show what happened when ProjX tested the links the project submitted (GitHub repositories, n8n workflows, apps). If a link failed or was not tested, do not assume it works: say so in the reasoning of each criterion that depends on it (e.g. "Link check: the n8n webhook returned 404, so the working demo could not be verified") and do not give credit for what could not be verified.',
   'Return JSON only.',
 ].join('\n');
 
@@ -81,7 +84,8 @@ const projectStandard = (t: Truth, briefMax = 5000) => {
 export class EvaluationService implements OnModuleInit {
   private log = new Logger('Evaluation');
   constructor(@Inject(DB) private db: Db, @Inject(AiService) private ai: AiService, @Inject(TruthService) private truth: TruthService,
-    @Inject(QueueService) private q: QueueService, @Inject(WorkService) private work: WorkService, @Inject(EmailService) private email: EmailService) {}
+    @Inject(QueueService) private q: QueueService, @Inject(WorkService) private work: WorkService, @Inject(EmailService) private email: EmailService,
+    @Inject(LinkCheckService) private links: LinkCheckService) {}
 
   async onModuleInit() {
     await this.q.register<{ evaluationId: string }>('eval.project', (d) => this.runProject(d.evaluationId), { workers: env.EVAL_MAX_PARALLEL });
@@ -165,11 +169,17 @@ export class EvaluationService implements OnModuleInit {
       const anon = this.anonymiser(people);
       const text = await this.text(sub.id, e.version);
       const parts = v.parts as unknown as VPart[];
+      // Test the submitted links (GitHub, n8n, apps) before marking; the AI is told what happened (5 Dec 2026).
+      const answerUrls = (v.answers as unknown as VAnswer[]).flatMap((a) => (a.kind === 'url' && typeof a.value === 'string' ? [a.value] : a.kind === 'repo' && typeof a.value === 'object' ? [a.value.url] : []));
+      const linkChecks: LinkCheck[] = await this.links.checkAll(this.links.pick(answerUrls, (text.parts as { text: string }[]).map((x) => x.text)));
+      await this.db.evaluation.update({ where: { id: e.id }, data: { linkChecks: linkChecks as unknown as Prisma.InputJsonValue } });
       const project = anon.clean([
         // The note sits on a "=== " line, so it is never accepted as a quote from the student's work.
         ...(e.note ? [`=== FACULTY NOTE FOR THIS RE-EVALUATION (this project only; it explains what the earlier marking missed or got wrong): ${e.note.replace(/\s+/g, ' ')}`] : []),
         ...(parts.length ? [`TEAM PARTS (who claims what): ${parts.map((p) => `${p.name} → ${anon.label(p.ownerId)}`).join('; ')}`] : []),
         ...(text.parts as { source: string; text: string }[]).map((p) => `=== ${p.source}\n${p.text}`),
+        // Every line starts with "=== " so link results are never accepted as quotes from the student's work.
+        ...(linkChecks.length ? [linkChecks.map((l) => `=== LINK CHECK ${l.kind} ${l.url}: ${l.status.toUpperCase()} · ${l.detail}`).join('\n')] : []),
       ].join('\n\n')).slice(0, MAX_PROMPT_CHARS);
 
       await this.db.criterionScore.deleteMany({ where: { evaluationId: e.id } }); // retry-safe
@@ -186,6 +196,13 @@ export class EvaluationService implements OnModuleInit {
         })()
         : await Promise.all(truth.criteria.map((c, i) =>
           Promise.all((['a', 'b'] as ModelSlot[]).map((m) => this.judge(m, truth, c, project, m === 'a' && i === 0)))));
+      // Offline stand-in: the AI would mention a failed link itself; here it is added to the criteria about the working outcome.
+      const bad = linkChecks.filter((l) => l.status !== 'passed');
+      if (this.ai.offline && bad.length) {
+        const note = ` Link check: ${bad.map((l) => `${l.url} ${l.status === 'failed' ? 'failed' : 'was not tested'} (${l.detail})`).join('; ')}.`;
+        const hit = truth.criteria.map((c, i) => (/outcome|quality|tool|work|demo|applic|implement|build/i.test(c.name) ? i : -1)).filter((i) => i >= 0);
+        for (const i of hit.length ? hit : [truth.criteria.length - 1]) judged[i]?.forEach((j) => { j.reasoning += note; });
+      }
       let needsReview = false;
       for (const [i, c] of truth.criteria.entries()) {
         const [a, b] = judged[i]!;

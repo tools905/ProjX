@@ -182,7 +182,7 @@ export class ResultsController {
         adjusted: s.adjusted, adjustReason: s.adjustReason, standard: truth.criteria.find((c) => c.id === s.criterionId)?.guide ?? {},
         weightPct: truth.criteria.find((c) => c.id === s.criterionId)?.weightPct ?? null, outcome: truth.criteria.find((c) => c.id === s.criterionId)?.outcome?.code ?? null })),
       attainment: attainment(truth, e.scores.map((s) => ({ criterionId: s.criterionId, score: s.adjusted ?? s.score, max: s.max }))),
-      contributions: e.contributions, submission, proposal, copyingRule: { threshold: asmt.similarityThreshold, penaltyPct: asmt.similarityPenaltyPct },
+      contributions: e.contributions, submission, proposal, linkChecks: e.linkChecks, copyingRule: { threshold: asmt.similarityThreshold, penaltyPct: asmt.similarityPenaltyPct },
       similar: matches.map((m) => ({ with: owners.get(m.aId === e.submissionId ? m.bId : m.aId)?.name ?? '—', pct: m.pct, passages: (m.passages as { a: string }[]).map((p) => p.a) })),
       grievances: history.map((g) => ({ id: g.id, scoreId: g.scoreId, who: people.get(g.raisedBy) ?? '—', text: g.text, state: g.state, ruling: g.ruling, clarification: g.clarification, createdAt: iso(g.createdAt) })),
     };
@@ -349,7 +349,7 @@ export class StudentGradesController {
     return {
       id, title: a.title, published: true, course: `${a.course.code} ${a.course.name}`,
       result: e.state !== 'done' ? { updating: true } : {
-        updating: false, final: e.final, total: e.total, max: e.scores.reduce((n, s) => n + s.max, 0), latePenaltyPct: e.latePenaltyPct, penaltyPct: e.penaltyPct, summary: e.summary,
+        updating: false, final: e.final, total: e.total, max: e.scores.reduce((n, s) => n + s.max, 0), latePenaltyPct: e.latePenaltyPct, penaltyPct: e.penaltyPct, summary: e.summary, linkChecks: e.linkChecks,
         scores: e.scores.map((s) => ({ id: s.id, name: s.name, max: s.max, score: s.adjusted ?? s.score, reasoning: s.reasoning, evidence: s.evidence, adjustReason: s.adjusted != null ? s.adjustReason : null,
           weightPct: crit(s.criterionId)?.weightPct ?? null, outcome: crit(s.criterionId)?.outcome ? { code: crit(s.criterionId)!.outcome!.code, statement: crit(s.criterionId)!.outcome!.statement } : null })),
         attainment: truth ? attainment(truth, e.scores.map((s) => ({ criterionId: s.criterionId, score: s.adjusted ?? s.score, max: s.max }))) : null,

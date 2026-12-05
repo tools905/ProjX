@@ -67,3 +67,22 @@ export function lateness(at: Date, dueAt: Date, policy: { allowed: boolean; grac
   const blocked = !policy || !policy.allowed || lateDays > policy.graceDays;
   return { late: true, lateDays, penaltyPct: Math.min(100, lateDays * (policy?.penaltyPctPerDay ?? 0)), blocked };
 }
+
+/**
+ * Result of testing one submitted link (GitHub repository, n8n workflow/webhook, any URL). This is the contract
+ * between the link engine (Person A: runs repos and workflows in a sandbox) and marking (the AI reads these and
+ * says so in its rubric comments when a link failed). 5 Dec 2026.
+ */
+export interface LinkCheck {
+  url: string;
+  kind: 'github' | 'n8n' | 'link';
+  /** passed: it ran / responded as expected · failed: it ran and broke, or returned an error · not_run: could not be tested */
+  status: 'passed' | 'failed' | 'not_run';
+  /** one line a faculty member can read, e.g. "Webhook answered 200 in 340 ms" or "Repository not found (404)" */
+  detail: string;
+  /** what the run printed or returned, trimmed (optional) */
+  output?: string;
+  ms: number;
+  checkedAt: string;
+}
+export const LINK_STATUS_LABEL = { passed: 'Worked', failed: 'Failed', not_run: 'Not tested' } as const;

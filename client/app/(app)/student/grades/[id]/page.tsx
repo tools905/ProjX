@@ -6,6 +6,7 @@ import { Bar, ScoreRing, Swipe } from '@/components/swipe';
 import { ErrorCard, Loading, Modal, errText, useToast } from '@/components/ui';
 import { api } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
+import { LINK_STATUS_LABEL, type LinkCheck } from '@projx/shared';
 
 interface Score { id: string; name: string; max: number; score: number; reasoning: string; evidence: { quote: string; source: string }[]; adjustReason: string | null;
   weightPct?: number | null; outcome?: { code: string; statement: string } | null }
@@ -13,7 +14,7 @@ interface Attain { cos: { code: string; statement: string; pct: number }[]; pos:
 interface G { id: string; scoreId: string | null; text: string; state: 'open' | 'upheld' | 'rejected'; ruling: string | null; mine: boolean }
 interface R {
   id: string; title: string; published: boolean; course?: string; pending?: { startsAt: string | null } | null;
-  result?: null | { updating: boolean; final?: number; total?: number; max?: number; latePenaltyPct?: number; penaltyPct?: number; summary?: string | null; scores?: Score[]; attainment?: Attain | null };
+  result?: null | { updating: boolean; final?: number; total?: number; max?: number; latePenaltyPct?: number; penaltyPct?: number; summary?: string | null; scores?: Score[]; attainment?: Attain | null; linkChecks?: LinkCheck[] };
   grievances?: G[];
 }
 
@@ -62,6 +63,13 @@ function Result({ id }: { id: string }) {
               <div><span className="lbl">Programme outcomes</span>{res.attainment.pos.map((p) => <div key={p.code} style={{ marginBottom: 8 }}><div className="ch"><span title={p.title}><b>{p.code}</b> <span className="ms">{p.title}</span></span><b className="mono">{p.pct}%</b></div><Bar value={p.pct} max={100} /></div>)}</div>
             </div>}
           </section>
+          {(res.linkChecks?.length ?? 0) > 0 && (
+            <section className="card" data-testid="link-checks">
+              <h2 style={{ marginTop: 0 }}>Links we tested</h2>
+              {res.linkChecks!.map((l, i) => <div key={i} className="lrow" style={{ padding: '6px 0' }}><span className={`pill ${l.status === 'passed' ? 'g' : l.status === 'failed' ? 'r' : 'n'}`}>{LINK_STATUS_LABEL[l.status]}</span>
+                <span style={{ flex: 1, minWidth: 0, wordBreak: 'break-all' }}>{l.url}<div className="ms">{l.detail}</div></span></div>)}
+            </section>
+          )}
           <section className="rise" style={{ animationDelay: '120ms' }}>
             <Swipe label="Marks by criterion" tabs={res.scores!.map((s) => s.name)} full>
               {res.scores!.map((s) => <Criterion key={s.id} s={s} open={open(s.id)} done={r.grievances?.filter((x) => x.scoreId === s.id && x.state !== 'open') ?? []} onAsk={() => setAsk(s)} />)}

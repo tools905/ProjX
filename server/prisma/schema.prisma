@@ -865,6 +865,8 @@ model Evaluation {
   note           String?
   /// a re-evaluation waiting for faculty to keep the new marks or the old ones (never current while true)
   proposal       Boolean          @default(false)
+  /// [LinkCheck] results of testing the submitted links (packages/shared LinkCheck)
+  linkChecks     Json             @default("[]") @map("link_checks")
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz
   finishedAt     DateTime?        @map("finished_at") @db.Timestamptz
   scores         CriterionScore[]

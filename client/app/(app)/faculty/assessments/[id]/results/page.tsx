@@ -5,6 +5,7 @@ import { RoleGate } from '@/components/role-gate';
 import { Drawer, ErrorCard, Loading, Modal, errText, useConfirm, useToast } from '@/components/ui';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
+import { LINK_STATUS_LABEL, type LinkCheck } from '@projx/shared';
 import { json, useApi } from '@/lib/hooks';
 
 interface Person { id: string; name: string; roll: string | null }
@@ -27,6 +28,7 @@ interface Detail {
   grievances: DGr[];
   submission?: { files: { label: string; name: string; size: number; url: string | null }[]; answers: { label: string; kind: string; value: string }[]; read: { source: string; chars: number; text: string }[] };
   copyingRule?: { threshold: number; penaltyPct: number };
+  linkChecks?: LinkCheck[];
   proposal?: { id: string; state: string; note: string | null; final: number | null; total: number | null; error: string | null; scores: { name: string; score: number; max: number; reasoning: string }[] } | null;
   attainment?: { cos: { code: string; statement: string; pct: number }[]; pos: { code: string; title: string; pct: number }[] };
 }
@@ -299,6 +301,20 @@ function Profile({ id, order, go, row, of, threshold, onClose, onChanged }: { id
               {d.submission.read.length > 0 && <details><summary className="ms">Text the AI read ({d.submission.read.reduce((n, x) => n + x.chars, 0).toLocaleString('en-IN')} characters from {d.submission.read.length} part{d.submission.read.length === 1 ? '' : 's'})</summary>
                 {d.submission.read.map((x, i) => <details key={i} style={{ marginTop: 6 }}><summary className="ms"><b>{x.source}</b> · {x.chars.toLocaleString('en-IN')} characters</summary>
                   <pre className="ms" style={{ whiteSpace: 'pre-wrap', maxHeight: 280, overflow: 'auto', background: 'var(--s2)', padding: 10, borderRadius: 8 }}>{x.text}</pre></details>)}</details>}
+            </section>
+          )}
+
+          {/* Links the project submitted, tested before marking (GitHub, n8n, apps). */}
+          {(d.linkChecks?.length ?? 0) > 0 && (
+            <section className="dcol" style={{ gap: 6 }} data-testid="link-checks">
+              <h3 style={{ margin: 0 }}>Links tested</h3>
+              {d.linkChecks!.map((l, i) => (
+                <div key={i} className="lrow" style={{ padding: '6px 0', alignItems: 'flex-start' }}>
+                  <span className={`pill ${l.status === 'passed' ? 'g' : l.status === 'failed' ? 'r' : 'n'}`}>{LINK_STATUS_LABEL[l.status]}</span>
+                  <span style={{ flex: 1, minWidth: 0 }}><a className="lnk" href={l.url} target="_blank" rel="noreferrer" style={{ wordBreak: 'break-all' }}>{l.url}</a><div className="ms">{l.kind === 'github' ? 'GitHub' : l.kind === 'n8n' ? 'n8n' : 'Link'} · {l.detail}</div>
+                    {l.output && <details className="ms"><summary>What it returned</summary><pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{l.output}</pre></details>}</span>
+                </div>
+              ))}
             </section>
           )}
 
