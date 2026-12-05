@@ -8,3 +8,4 @@ export * from './assessment';
 export * from './submission';
 export * from './pilot';
 export * from './link-run';
+export * from './text';

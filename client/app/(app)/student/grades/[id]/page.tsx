@@ -6,7 +6,7 @@ import { Bar, ScoreRing, Swipe } from '@/components/swipe';
 import { ErrorCard, Loading, Modal, errText, useToast } from '@/components/ui';
 import { api } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
-import { LINK_STATUS_LABEL, type LinkCheck } from '@projx/shared';
+import { LINK_STATUS_LABEL, type LinkCheck, readable } from '@projx/shared';
 
 interface Score { id: string; name: string; max: number; score: number; reasoning: string; evidence: { quote: string; source: string }[]; adjustReason: string | null;
   weightPct?: number | null; outcome?: { code: string; statement: string } | null }
@@ -48,8 +48,8 @@ function Result({ id }: { id: string }) {
             <ScoreRing value={res.final!} max={res.max!} testId="final" />
             <div style={{ flex: '1 1 260px', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <span className="eye">Your result</span>
-              {res.summary && <p style={{ margin: 0 }}>{res.summary}</p>}
-              {(res.latePenaltyPct || res.penaltyPct) ? <p className="ms" style={{ margin: 0 }}>{res.total} before {[res.latePenaltyPct ? `${res.latePenaltyPct}% late penalty` : '', res.penaltyPct ? `${res.penaltyPct}% similarity penalty` : ''].filter(Boolean).join(' and ')}.</p> : null}
+              {res.summary && <p style={{ margin: 0 }}>{readable(res.summary)}</p>}
+              {(res.latePenaltyPct || res.penaltyPct) ? <p className="ms" style={{ margin: 0 }}>{res.total} before {[res.latePenaltyPct ? `${res.latePenaltyPct}% late penalty` : '', res.penaltyPct ? `a ${res.penaltyPct}% copying penalty (much of your text matches another project; ask your faculty if this is wrong)` : ''].filter(Boolean).join(' and ')}.</p> : null}
               <span className="ms">Swipe through each criterion below to see why.</span>
             </div>
           </section>
@@ -92,10 +92,10 @@ function Criterion({ s, open, done, onAsk }: { s: Score; open?: G; done: G[]; on
       <div className="ch"><h2>{s.name}</h2><b className="mono" style={{ fontSize: 22 }}>{s.score}<span className="ms"> / {s.max}</span></b></div>
       {(s.weightPct != null || s.outcome) && <p className="ms" style={{ margin: 0 }}>{s.weightPct != null ? `${s.weightPct}% of the total` : ''}{s.weightPct != null && s.outcome ? ' · ' : ''}{s.outcome ? `${s.outcome.code}: ${s.outcome.statement}` : ''}</p>}
       <Bar value={s.score} max={s.max} />
-      <p style={{ margin: 0 }}>{s.reasoning}</p>
+      <p style={{ margin: 0 }}>{readable(s.reasoning)}</p>
       {s.evidence.length > 0 && <>
         <button className="abtn" style={{ alignSelf: 'flex-start' }} aria-expanded={show} onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'} evidence from your work ({s.evidence.length})</button>
-        <div className={`reveal ${show ? 'open' : ''}`}><div>{s.evidence.map((e, i) => <div key={i} className="quote">“{e.quote}” <span className="ms">— {e.source}</span></div>)}</div></div>
+        <div className={`reveal ${show ? 'open' : ''}`}><div>{s.evidence.map((e, i) => <div key={i} className="quote">“{readable(e.quote)}” <span className="ms">— {e.source}</span></div>)}</div></div>
       </>}
       {s.adjustReason && <p className="ms" style={{ margin: 0 }}>Adjusted by your faculty: {s.adjustReason}</p>}
       {done.map((x, i) => <p key={i} className="ms" style={{ margin: 0 }}>Grievance {x.state}: {x.ruling}</p>)}

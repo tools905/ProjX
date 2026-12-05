@@ -5,7 +5,7 @@ import { RoleGate } from '@/components/role-gate';
 import { Drawer, ErrorCard, Loading, Modal, errText, useConfirm, useToast } from '@/components/ui';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
-import { LINK_STATUS_LABEL, type LinkCheck } from '@projx/shared';
+import { LINK_STATUS_LABEL, pct, readable, type LinkCheck } from '@projx/shared';
 import { json, useApi } from '@/lib/hooks';
 
 interface Person { id: string; name: string; roll: string | null }
@@ -39,7 +39,7 @@ const pctOf = (v: number, max: number) => (max ? Math.max(0, Math.min(100, (v / 
 const tone = (p: number) => (p >= 70 ? 'g' : p >= 40 ? 'a' : 'r');
 const TONE: Record<string, string> = { g: 'var(--g)', a: 'var(--a)', r: 'var(--r)' };
 /** The first sentence of the AI's reasoning, for the one-line view. */
-const oneLine = (s: string | null | undefined) => { const t = (s ?? '').trim(); const m = t.match(/^.+?[.!?](\s|$)/); const f = (m ? m[0] : t).trim(); return f.length > 170 ? `${f.slice(0, 167)}…` : f; };
+const oneLine = (s: string | null | undefined) => { const t = readable(s ?? ''); const m = t.match(/^.+?[.!?](\s|$)/); const f = (m ? m[0] : t).trim(); return f.length > 170 ? `${f.slice(0, 167)}…` : f; };
 const initials = (n: string) => n.replace(/^(Dr|Prof)\.\s+/, '').split(/\s+/).map((p) => p[0]).filter(Boolean).slice(0, 2).join('').toUpperCase();
 
 /** Results for one assessment: a sortable heatmap ranking; clicking a project opens its profile (marks, reasons, team) in a slider. */
@@ -160,7 +160,7 @@ function Page({ id }: { id: string }) {
                 <th aria-sort={ariaSort('name')}><button className="thb" onClick={() => sortBy('name')}>{r.mode === 'team' ? 'Team' : 'Student'}{arrow('name')}</button></th>
                 <th aria-sort={ariaSort('final')}><button className="thb" onClick={() => sortBy('final')}>Final{arrow('final')}</button><div className="ms">/ {maxTotal}</div></th>
                 {r.criteria.map((c, i) => <th key={c.name} className="cth" aria-sort={ariaSort(i)}><button className="thb" onClick={() => sortBy(i)}>{c.name}{arrow(i)}</button><div className="ms">/ {c.max}</div></th>)}
-                <th>Copying</th><th />
+                <th title="How much of the text matches another project, and any copying penalty">Copying</th><th />
               </tr></thead>
               <tbody>
                 {view.map((x) => (
@@ -179,7 +179,7 @@ function Page({ id }: { id: string }) {
                         title={`${s.name}: ${s.score}/${s.max}${s.red ? ' · the two models disagree by more than 1 mark' : ''}${s.adjusted ? ' · changed by you' : ''} · click to change`}
                         onClick={(e) => { e.stopPropagation(); setCell({ row: x, i }); }}>{s.score}{s.adjusted ? '*' : ''}</td>
                     ))}
-                    <td className={`ms ${x.penaltyPct ? 't-r' : ''}`}>{x.similarityPct == null ? '…' : `${x.similarityPct}%`}{x.penaltyPct ? ` (−${x.penaltyPct}%)` : ''}</td>
+                    <td className={`ms ${x.penaltyPct ? 't-r' : ''}`} title={x.penaltyPct ? `${pct(x.similarityPct)} of this project's text matches another project, so ${x.penaltyPct}% of its marks came off. Open it to clear the penalty.` : 'Share of this project\'s text that matches another project'}>{x.similarityPct == null ? '…' : `${pct(x.similarityPct)} match`}{x.penaltyPct ? <div>−{x.penaltyPct}% marks</div> : null}</td>
                     <td><button className="abtn" onClick={(e) => { e.stopPropagation(); setOpen(x.evaluationId); }}>Why?</button></td>
                   </tr>
                 ))}
@@ -224,7 +224,7 @@ function Profile({ id, order, go, row, of, threshold, onClose, onChanged }: { id
   const reasons = d ? [
     d.scores.filter((s) => s.red).length && `Models disagree on ${d.scores.filter((s) => s.red).length} criteri${d.scores.filter((s) => s.red).length === 1 ? 'on' : 'a'}`,
     d.scores.filter((s) => !s.evidence.length).length && `No supporting quote on ${d.scores.filter((s) => !s.evidence.length).length}`,
-    (d.similarityPct ?? 0) >= threshold && `${d.similarityPct}% matching text`,
+    (d.similarityPct ?? 0) >= threshold && `${pct(d.similarityPct)} of the text matches another project`,
   ].filter(Boolean) as string[] : [];
   const people: Person[] = d ? (d.people ?? d.members.map((n) => ({ id: n, name: n, roll: null }))) : [];
   const totalCommits = d ? d.contributions.reduce((n, c) => n + (c.commits ?? 0), 0) : 0;
@@ -257,14 +257,14 @@ function Profile({ id, order, go, row, of, threshold, onClose, onChanged }: { id
                 {d.needsReview || reasons.length ? <span className="pill r">Check</span> : <span className="pill g">Clear</span>}
                 {reasons.map((x) => <span key={x} className="pill n">{x}</span>)}
                 {d.late && <span className="pill a">{d.late.days} day{d.late.days === 1 ? '' : 's'} late · −{d.late.pct}%</span>}
-                {d.penaltyPct > 0 && <span className="pill r">Copying −{d.penaltyPct}%</span>}
+                {d.penaltyPct > 0 && <span className="pill r" title={`More than ${threshold}% of the text matches another project, so ${d.penaltyPct}% of the marks came off automatically.`}>Copying penalty: −{d.penaltyPct}% of marks</span>}
                 {d.grievances.some((g) => g.state === 'open') && <span className="pill a">Open grievance</span>}
               </div>
               {d.total !== d.final && <span className="ms">{d.total} before penalties</span>}
             </div>
           </section>
           <Reevaluate d={d} evalId={id} onChanged={(x) => { onChanged(); if (x.id !== id) go(x.id); else setData(x); }} />
-          {d.summary && <details className="psum"><summary><b>AI summary:</b> {oneLine(d.summary)}</summary><p>{d.summary}</p></details>}
+          {d.summary && <details className="psum"><summary><b>AI summary:</b> {oneLine(d.summary)}</summary><p>{readable(d.summary)}</p></details>}
 
           {/* Who: team or student profile for this project. */}
           <section className="dcol" style={{ gap: 10 }} data-testid="profile">
@@ -339,7 +339,7 @@ function Profile({ id, order, go, row, of, threshold, onClose, onChanged }: { id
             <section className="dcol" style={{ gap: 8 }}><h3 style={{ margin: 0 }}>Matching text in other projects</h3>
               {d.similar.map((m, i) => (
                 <details key={i} className="simrow">
-                  <summary><span className="sname">{m.with}</span><span className="sbar sim"><i style={{ width: `${m.pct}%`, background: m.pct >= threshold ? 'var(--r)' : 'var(--a)' }} /></span><b className="mono">{m.pct}%</b></summary>
+                  <summary><span className="sname">{m.with}</span><span className="sbar sim"><i style={{ width: `${m.pct}%`, background: m.pct >= threshold ? 'var(--r)' : 'var(--a)' }} /></span><b className="mono">{pct(m.pct)}</b></summary>
                   {m.passages.slice(0, 3).map((x, j) => <blockquote key={j} className="quote">…{x}…</blockquote>)}
                 </details>
               ))}
@@ -382,8 +382,8 @@ function Criterion({ s, evalId, open, toggle, grievances, onChanged, onRuled }: 
       </button>
       {open && (
         <div className="cbody">
-          <p style={{ margin: 0 }}>{s.reasoning}</p>
-          {s.evidence.length ? s.evidence.map((e, i) => <blockquote key={i} className="quote">“{e.quote}”<cite>{e.source}</cite></blockquote>)
+          <p style={{ margin: 0 }}>{readable(s.reasoning)}</p>
+          {s.evidence.length ? s.evidence.map((e, i) => <blockquote key={i} className="quote">“{readable(e.quote)}”<cite>{e.source}</cite></blockquote>)
             : <div className="ms t-r">No quote from the project supports this mark.</div>}
           <div className="ms">Model A gave {s.scoreA}, Model B gave {s.scoreB}{s.red ? `: they differ by ${Math.abs(s.scoreA - s.scoreB)} marks, so this needs your eye.` : '. The mark is their average.'}</div>
           {s.adjusted != null && <div className="ms">You changed this from {s.score}: {s.adjustReason}</div>}
