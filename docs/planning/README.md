@@ -12,5 +12,6 @@ How the ProjX Phase 1 MVP (Assessment Studio) is delivered: milestones M0–M8, 
 | [06-release-plan.md](06-release-plan.md) | Environments, pilot, go-live checklist, EAS store release |
 | [07-open-questions.md](07-open-questions.md) | Items still to confirm with the client |
 | [08-client-requested-features.md](08-client-requested-features.md) | The three client-requested features (text-only, multi-language, privacy): plan, milestones, tests |
+| [09-work-split.md](09-work-split.md) | Who does what before Sunday's submissions: bugs, learning loop, re-evaluation, GitHub/n8n link engine |
 
 **Day 0 = design approval.** All dates move with it.
