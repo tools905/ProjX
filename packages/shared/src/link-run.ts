@@ -137,3 +137,26 @@ export function combineRuns(runs: ProjectRun[], skipped: string[] = []): Omit<Pr
   const errors = runs.filter((r) => r.error).map((r) => `${r.dir}: ${r.error}`);
   return { status: worst.status, step: worst.step, output, error: errors.length ? errors.join('; ') : null };
 }
+
+/** Links students paste by mistake: they can never answer a call, so they are explained instead of called. */
+export function n8nLinkProblem(url: string): string | null {
+  let path: string;
+  try { path = new URL(url.trim()).pathname; } catch { return null; }
+  if (/^\/webhook-test\//i.test(path)) return 'This is an n8n test URL, which only works while the editor is listening. Submit the production webhook URL (/webhook/…) of an active workflow.';
+  if (/^\/workflow\/[\w-]+/i.test(path)) return 'This is a link to the n8n editor, not a webhook. Submit the production webhook URL (/webhook/…) of an active workflow.';
+  return null;
+}
+
+/** Reads n8n's 404: the webhook only takes GET, or nothing is registered at this address. Null for any other answer. */
+export function n8nNotRegistered(status: number, body: string): 'use_get' | 'not_active' | null {
+  if (status !== 404) return null;
+  if (/not registered for POST requests.*GET request/i.test(body)) return 'use_get';
+  return /requested webhook .* is not registered/i.test(body) ? 'not_active' : null;
+}
+
+/** A GET webhook gets the sample as query parameters. */
+export function withQuery(url: URL, sample: unknown): URL {
+  const out = new URL(url);
+  for (const [k, v] of Object.entries((sample ?? { test: true }) as Record<string, unknown>)) out.searchParams.set(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+  return out;
+}

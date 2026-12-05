@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns/promises';
 import { CommandExitError, Sandbox, TimeoutError } from 'e2b';
-import { combineRuns, installOnly, isBlockedAddress, MAX_PROJECTS, planRun, PROJECT_MARKERS, projectDirs, pythonEntry, tail, type LinkRunResult, type ProjectRun, type RunPlan } from '@projx/shared';
+import { combineRuns, installOnly, isBlockedAddress, MAX_PROJECTS, n8nLinkProblem, n8nNotRegistered, withQuery, planRun, PROJECT_MARKERS, projectDirs, pythonEntry, tail, type LinkRunResult, type ProjectRun, type RunPlan } from '@projx/shared';
 import { env } from '../env';
 
 /**
@@ -141,7 +141,7 @@ export async function runGithub(url: string, fullName: string, commit: string): 
   }
 }
 
-/** Calls an n8n webhook with a sample JSON body. Only public https hosts; redirects are not followed (SSRF guard). */
+/** Calls an n8n webhook with a sample JSON body (or as a GET with query parameters, if the webhook only takes GET). Only public https hosts; redirects are not followed (SSRF guard). */
 export async function runN8n(url: string, sample: unknown): Promise<Omit<LinkRunResult, 'summary'>> {
   const t0 = Date.now();
   const res = (status: LinkRunResult['status'], output: string, error: string | null) => ({ kind: 'n8n' as const, url, status, step: 'request', output: tail(output), error, durationMs: Date.now() - t0 });
@@ -149,14 +149,23 @@ export async function runN8n(url: string, sample: unknown): Promise<Omit<LinkRun
   try { u = new URL(url.trim()); } catch { return res('could_not_run', '', 'Not a valid link.'); }
   if (u.protocol !== 'https:') return res('could_not_run', '', 'Only https links are called.');
   if (u.username || u.password) return res('could_not_run', '', 'Links with credentials are not called.');
+  const mistake = n8nLinkProblem(url);
+  if (mistake) return res('could_not_run', '', mistake);
   let addrs: { address: string }[];
   try { addrs = await lookup(u.hostname, { all: true }); } catch { return res('could_not_run', '', `Host ${u.hostname} not found.`); }
   if (!addrs.length || addrs.some((a) => isBlockedAddress(a.address))) return res('could_not_run', '', 'Address not allowed (private or local network).');
+  const call = async (target: URL, init: RequestInit) => {
+    const r = await fetch(target, { ...init, redirect: 'manual', signal: AbortSignal.timeout(30_000) });
+    return { status: r.status, ok: r.ok, body: (await r.text()).slice(0, 20_000) };
+  };
+  const agent = { 'User-Agent': 'projx-link-runner' };
   try {
-    const r = await fetch(u, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json', 'User-Agent': 'projx-link-runner' }, body: JSON.stringify(sample ?? { test: true }), signal: AbortSignal.timeout(30_000) });
-    const body = (await r.text()).slice(0, 20_000);
+    let r = await call(u, { method: 'POST', headers: { ...agent, 'Content-Type': 'application/json' }, body: JSON.stringify(sample ?? { test: true }) });
+    // Same host as checked above; only the method and query change.
+    if (n8nNotRegistered(r.status, r.body) === 'use_get') r = await call(withQuery(u, sample), { method: 'GET', headers: agent });
     if (r.status >= 300 && r.status < 400) return res('failed', '', `Redirected (HTTP ${r.status}); redirects are not followed.`);
-    return r.ok ? res('passed', body, null) : res('failed', body, `HTTP ${r.status}`);
+    if (n8nNotRegistered(r.status, r.body) === 'not_active') return res('could_not_run', r.body, 'No active webhook at this address. Activate the workflow in n8n and submit its production webhook URL.');
+    return r.ok ? res('passed', r.body, null) : res('failed', r.body, `HTTP ${r.status}`);
   } catch (e) {
     const timeout = (e as Error).name === 'TimeoutError';
     return res(timeout ? 'failed' : 'could_not_run', '', timeout ? 'No answer within 30 s.' : `Request failed: ${(e as Error).message}`);

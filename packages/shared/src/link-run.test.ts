@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { combineRuns, installOnly, isBlockedAddress, isN8nUrl, linkRunResultSchema, OUTPUT_TAIL, planRun, projectDirs, tail } from './link-run';
+import { n8nLinkProblem, n8nNotRegistered, withQuery, combineRuns, installOnly, isBlockedAddress, isN8nUrl, linkRunResultSchema, OUTPUT_TAIL, planRun, projectDirs, tail } from './link-run';
 
 describe('isBlockedAddress (SSRF guard)', () => {
   it.each(['127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', '::', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', 'localhost'])('blocks %s', (ip) => {
@@ -112,5 +112,24 @@ describe('watch-mode test scripts run once', () => {
   });
   it('keeps ordinary scripts as npm test', () => {
     expect(test('jest --watchman=false')).toBe('npm test');
+  });
+});
+
+describe('n8n link mistakes and GET webhooks', () => {
+  it('explains test URLs and editor links without calling them', () => {
+    expect(n8nLinkProblem('https://x.app.n8n.cloud/webhook-test/abc')).toMatch(/test URL/);
+    expect(n8nLinkProblem('https://x.app.n8n.cloud/workflow/pZ12ab')).toMatch(/editor/);
+    expect(n8nLinkProblem('https://x.app.n8n.cloud/webhook/abc')).toBeNull();
+    expect(n8nLinkProblem('https://x.app.n8n.cloud/webhook/workflow/abc')).toBeNull();
+  });
+  it('tells a GET-only webhook from an inactive one (messages as n8n 2.35.7 sends them)', () => {
+    expect(n8nNotRegistered(404, '{"code":404,"message":"This webhook is not registered for POST requests. Did you mean to make a GET request?"}')).toBe('use_get');
+    expect(n8nNotRegistered(404, '{"code":404,"message":"The requested webhook \\"POST projx-off\\" is not registered.","hint":"The workflow must be active"}')).toBe('not_active');
+    expect(n8nNotRegistered(404, '<pre>Cannot POST /x</pre>')).toBeNull();
+    expect(n8nNotRegistered(500, '{"message":"Error in workflow"}')).toBeNull();
+  });
+  it('puts the sample in the query string for GET', () => {
+    expect(withQuery(new URL('https://h.com/webhook/a?k=1'), { student: 'a b', n: 2, o: { x: 1 } }).search).toBe('?k=1&student=a+b&n=2&o=%7B%22x%22%3A1%7D');
+    expect(withQuery(new URL('https://h.com/webhook/a'), null).search).toBe('?test=true');
   });
 });

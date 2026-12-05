@@ -96,8 +96,21 @@ n8n 2.35.7 in a throwaway E2B sandbox (public URL, owner claimed first, 4 dummy 
 | Test URL (/webhook-test/) | failed, HTTP 404 |
 | Editor link (/workflow/id) | failed, HTTP 404 |
 
+After adding the GET retry and wrong-link messages (same n8n setup, rerun):
+
+| Link | Expected | Observed | Pass/Fail |
+|---|---|---|---|
+| Active POST webhook | passed | passed, faculty sample echoed | Pass |
+| GET-only webhook | retried as GET with the sample as query | passed, query echoed | Pass |
+| Code node throws | failed | failed, HTTP 500 | Pass |
+| Not activated | could_not_run with advice | could_not_run "No active webhook at this address…" | Pass |
+| Test URL | could_not_run, not called | could_not_run "n8n test URL…", 0 ms | Pass |
+| Editor link | could_not_run, not called | could_not_run "link to the n8n editor…", 0 ms | Pass |
+
+httpbin regression: 200 passed, 500 and a plain 404 still failed.
+
 ## Result summary
 5 Dec 2026, local run with real E2B sandboxes. Failing, server-start, crash, large-output and timeout cases used fixture files written into a real sandbox in place of the clone.
 - **Also seen:** server start stays up → passed; crash on start → failed "start exited with code 1". All migrations apply to a fresh Postgres 16. `pnpm lint typecheck test` green.
 - **Not verified:** a real student's n8n workflow, a real student repo, submit → receipt through the UI (regression check), the deployed Render build. The migration is NOT applied to the hosted database.
-- **Known limits:** at most 3 subfolder projects, up to two levels down, sharing 11 minutes; apps needing their own API keys or a database will fail to start or test; the default sandbox has 473 MB of memory; GET webhooks are not called; a sandbox error is stored as could_not_run and not retried; n8n DNS is checked before the request but not pinned (DNS rebinding).
+- **Known limits:** at most 3 subfolder projects, up to two levels down, sharing 11 minutes; apps needing their own API keys or a database will fail to start or test; the default sandbox has 473 MB of memory;  a sandbox error is stored as could_not_run and not retried; n8n DNS is checked before the request but not pinned (DNS rebinding).
