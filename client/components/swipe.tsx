@@ -96,10 +96,14 @@ export function CountUp({ to, decimals = 0, ms = 700 }: { to: number; decimals?:
   const [v, setV] = useState(0);
   useEffect(() => {
     if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setV(to); return; }
+    // Animation frames pause in background tabs: a hidden tab shows the value at once, and a timer always lands it,
+    // so a student never sees 0 for a real mark (found 5 Dec 2026).
+    if (typeof document !== 'undefined' && document.hidden) { setV(to); return; }
     let raf = 0; const t0 = performance.now();
     const tick = (t: number) => { const p = Math.min(1, (t - t0) / ms); setV(to * (1 - (1 - p) ** 3)); if (p < 1) raf = requestAnimationFrame(tick); };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    const done = setTimeout(() => { cancelAnimationFrame(raf); setV(to); }, ms + 150);
+    return () => { cancelAnimationFrame(raf); clearTimeout(done); };
   }, [to, ms]);
   return <>{v.toFixed(decimals)}</>;
 }
@@ -110,7 +114,7 @@ const dec = (n: number) => (Number.isInteger(n) ? 0 : 1);
 /** Animated score ring. */
 export function ScoreRing({ value, max, size = 132, testId }: { value: number; max: number; size?: number; testId?: string }) {
   const [on, setOn] = useState(false);
-  useEffect(() => { const t = requestAnimationFrame(() => setOn(true)); return () => cancelAnimationFrame(t); }, []);
+  useEffect(() => { const t = setTimeout(() => setOn(true), 16); return () => clearTimeout(t); }, []);
   const r = 52, c = 2 * Math.PI * r, pct = max ? Math.max(0, Math.min(1, value / max)) : 0;
   return (
     <div className="ring" style={{ width: size, height: size }}>
@@ -130,7 +134,7 @@ export function ScoreRing({ value, max, size = 132, testId }: { value: number; m
 /** Animated horizontal bar for one mark. */
 export function Bar({ value, max }: { value: number; max: number }) {
   const [on, setOn] = useState(false);
-  useEffect(() => { const t = requestAnimationFrame(() => setOn(true)); return () => cancelAnimationFrame(t); }, []);
+  useEffect(() => { const t = setTimeout(() => setOn(true), 16); return () => clearTimeout(t); }, []);
   const pct = max ? Math.max(0, Math.min(1, value / max)) : 0;
   return <div className="sbar" role="img" aria-label={`${value} out of ${max}`}><i style={{ width: on ? `${pct * 100}%` : 0, background: tone(pct) }} /></div>;
 }

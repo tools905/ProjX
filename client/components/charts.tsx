@@ -7,7 +7,7 @@ export interface BarDatum { label: string; value: number; hint?: string; color?:
 
 function useOn() {
   const [on, setOn] = useState(false);
-  useEffect(() => { const t = requestAnimationFrame(() => setOn(true)); return () => cancelAnimationFrame(t); }, []);
+  useEffect(() => { const t = setTimeout(() => setOn(true), 16); return () => clearTimeout(t); }, []);
   return on;
 }
 
