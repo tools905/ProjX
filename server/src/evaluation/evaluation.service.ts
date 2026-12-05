@@ -30,15 +30,20 @@ export function fairClip(text: string, max: number): string {
   const lines = text.split('\n');
   const parts: { head: string; body: string[] }[] = [{ head: '', body: [] }];
   for (const l of lines) (/^(===|---) /.test(l) ? parts.push({ head: l, body: [] }) : parts[parts.length - 1]!.body.push(l));
-  const blocks = parts.filter((p) => p.head || p.body.join('').trim()).map((p) => ({ head: p.head, body: p.body.join('\n') }));
+  // The same file often comes twice (README in the zip and in the repo): keep the first copy only.
+  const seen = new Set<string>();
+  const blocks = parts.filter((p) => p.head || p.body.join('').trim()).map((p) => ({ head: p.head, body: p.body.join('\n') }))
+    .filter((b) => { if (!b.head.startsWith('--- ')) return true; const k = `${b.head.split('/').pop()}|${b.body.length}|${b.body.slice(0, 200)}`; if (seen.has(k)) return false; seen.add(k); return true; });
+  // Write-ups (README, prompt history, reports) say what was built; they get three shares to a code file's one.
+  const weight = (b: { head: string }) => (/\.(md|txt|pdf|docx|pptx)\b|^=== (?!.*\.zip)/i.test(b.head) ? 3 : 1);
   let budget = max - blocks.reduce((n, b) => n + b.head.length + 2, 0);
   const share = new Map<number, number>();
   let open = blocks.map((_, i) => i);
   // Water-filling: blocks smaller than an equal share keep everything; the rest split what is left equally.
   while (open.length) {
-    const each = Math.max(0, Math.floor(budget / open.length));
-    const small = open.filter((i) => blocks[i]!.body.length <= each);
-    if (!small.length) { open.forEach((i) => share.set(i, each)); break; }
+    const unit = Math.max(0, budget / open.reduce((n, i) => n + weight(blocks[i]!), 0));
+    const small = open.filter((i) => blocks[i]!.body.length <= unit * weight(blocks[i]!));
+    if (!small.length) { open.forEach((i) => share.set(i, Math.floor(unit * weight(blocks[i]!)))); break; }
     small.forEach((i) => { share.set(i, blocks[i]!.body.length); budget -= blocks[i]!.body.length; });
     open = open.filter((i) => !small.includes(i));
   }
@@ -77,7 +82,8 @@ const SYSTEM = [
   'Students describing their own work ("the report explains each choice clearly", "our code is well tested") is not evidence. Quote the work itself that shows it.',
   'Quote passages that show THIS criterion. For criteria about writing, structure or clarity, quote passages that show how the work is written, not its technical results; do not reuse quotes chosen for other criteria unless they truly show this one.',
   'If FACULTY CLARIFICATIONS are given, they override your reading of the standard.',
-  'LINK CHECK lines show what happened when ProjX tested the links the project submitted (GitHub repositories, n8n workflows, apps). If a link failed or was not tested, do not assume it works: say so in the reasoning of each criterion that depends on it (e.g. "Link check: the n8n webhook returned 404, so the working demo could not be verified") and do not give credit for what could not be verified.',
+  'The project\'s code, documents and workflow files ARE evidence: mark what they show, even when nothing could be run.',
+  'LINK CHECK lines show what happened when ProjX tried to run the links the project submitted (GitHub repositories, n8n workflows, apps). Use them only to adjust: a link that ran and showed a feature broken (an error, a failed test, a 404 webhook) lowers the marks for that feature, and say so in the reasoning (e.g. "Link check: the n8n webhook returned 404"). A run that could not start or did not exercise a feature (NOT_RUN, "not shown", a mobile app that needs a phone) is neither for nor against: mark that feature from the code and documents, and mention in one short clause that it was not seen running.',
   'Return JSON only.',
 ].join('\n');
 
@@ -208,7 +214,9 @@ export class EvaluationService implements OnModuleInit {
         await this.runner.run(sub.id, e.version);
         for (const r of await this.runner.results(sub.id, e.version)) {
           const run: LinkCheck = {
-            url: r.url, kind: r.kind, status: r.status === 'could_not_run' ? 'not_run' : r.status, ms: r.durationMs, checkedAt: new Date().toISOString(),
+            url: r.url, kind: r.kind, ms: r.durationMs, checkedAt: new Date().toISOString(),
+            // Died while installing or building with nothing exercised (e.g. an Expo app in a server sandbox): nothing was seen broken.
+            status: r.status === 'could_not_run' || (r.status === 'failed' && /^(clone|install|build)$/.test(r.step) && !r.summary?.features.some((f) => f.evidence === 'failed')) ? 'not_run' : r.status,
             detail: `${r.status === 'passed' ? 'Ran' : r.status === 'failed' ? 'Ran and failed' : 'Could not run'} at step “${r.step}”${r.error ? `: ${r.error}` : ''}.${r.summary ? ` ${r.summary.summary} Features: ${r.summary.features.map((f) => `${f.name} ${f.evidence.replace('_', ' ')}`).join('; ')}.` : ''}`.slice(0, 900),
             ...(r.output ? { output: r.output.slice(-800) } : {}),
           };
@@ -289,7 +297,7 @@ export class EvaluationService implements OnModuleInit {
     } };
     const r = await this.ai.json<{ criteria?: (Judgement & { name?: string })[]; summary?: string }>('evaluate:all', slot,
       SYSTEM.replace('ONE student project against ONE rubric criterion', 'ONE student project against each rubric criterion in turn, judging each one separately'),
-      `PROJECT TEXT\n${fairClip(project, 10_000)}\n\n=== END OF PROJECT TEXT\n\n${documents(truth, 2000)}FACULTY STANDARD\n${JSON.stringify(standard)}\n\nReturn "criteria": one entry per criterion, in the same order and with the same names, each with score (0 to its maxMarks), reasoning and evidence quotes.${withSummary ? ' Also fill "summary": in 3 sentences, what this project does and how well it meets the brief. Quote nothing there.' : ''}`,
+      `PROJECT TEXT\n${fairClip(project, 12_000)}\n\n=== END OF PROJECT TEXT\n\n${documents(truth, 2000)}FACULTY STANDARD\n${JSON.stringify(standard)}\n\nReturn "criteria": one entry per criterion, in the same order and with the same names, each with score (0 to its maxMarks), reasoning and evidence quotes.${withSummary ? ' Also fill "summary": in 3 sentences, what this project does and how well it meets the brief. Quote nothing there.' : ''}`,
       schema, false, 2500);
     const hay = squash(ownText(project));
     return truth.criteria.map((c, i) => {
