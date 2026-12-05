@@ -48,7 +48,6 @@ export function CoEditor({ courseId, onDone }: { courseId: string; onDone?: () =
   }
 
   const pending = data.cos.filter((c) => c.status === 'proposed');
-  const unmapped = cos.filter((c) => !Object.keys(c.links).length).map((c) => c.code);
   const rowSum = (c: Co) => Object.values(c.links).reduce((n, v) => n + v, 0);
   const off = cos.filter((c) => Object.keys(c.links).length && rowSum(c) !== 100);
   return (
@@ -59,15 +58,26 @@ export function CoEditor({ courseId, onDone }: { courseId: string; onDone?: () =
         </span></div>
       )}
       {err && <div className="banner warn" role="alert"><span>{err}</span></div>}
-      <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
-        <CoGrid pos={data.pos} cos={cos} edit={edit} setCell={setCell} removeCo={removeCo} />
-        <div className="cardfoot" style={{ padding: '12px 16px', marginTop: 0 }}>
-          <button className="btn" onClick={add}>+ Add outcome</button>
-          <span className="mlegend">Type the weightage (%) of each outcome that goes to each PO. Each row adds up to 100%.</span>
-        </div>
+      {/* Simplified 5 Dec 2026: a plain list of outcomes; PO weightages are optional (CO/PO tracking is provisional). */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="co-list">
+        {cos.map((co, r) => (
+          <div key={r} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <b className="mono" style={{ minWidth: 40 }}>{co.code}</b>
+            <input aria-label={`${co.code} statement`} className="in" placeholder="Students will be able to…" value={co.statement} onChange={(e) => edit(r, { statement: e.target.value })} style={{ flex: 1 }} />
+            <button className="abtn icon del" aria-label={`Remove ${co.code}`} onClick={() => removeCo(r)}>✕</button>
+          </div>
+        ))}
+        {!cos.length && <span className="sub">No course outcomes yet. Add the first one.</span>}
+        <div><button className="btn" onClick={add}>+ Add outcome</button></div>
       </div>
+      {data.pos.length > 0 && cos.length > 0 && (
+        <details className="card" style={{ padding: 0 }} data-testid="po-mapping" open={cos.some((c) => Object.keys(c.links).length > 0)}>
+          <summary style={{ cursor: 'pointer', padding: '12px 16px' }}><b>Map to programme outcomes</b> <span className="ms">(optional) · the weightage (%) of each outcome that goes to each PO; a row adds up to 100%</span></summary>
+          <div style={{ overflowX: 'auto' }}><CoGrid pos={data.pos} cos={cos} edit={edit} setCell={setCell} removeCo={removeCo} compact /></div>
+        </details>
+      )}
       {off.length > 0 && <p className="sub t-r" role="alert" style={{ margin: 0 }}>{off.map((c) => `${c.code} adds up to ${rowSum(c)}%`).join(', ')}. Each outcome’s PO weightages must add up to 100%.</p>}
-      {unmapped.length > 0 && <p className="sub t-a" style={{ margin: 0 }}>{unmapped.join(', ')} {unmapped.length > 1 ? 'map' : 'maps'} to no PO yet. Each outcome needs at least one.</p>}
+
       <div className="acts">
         {data.canApprove && !dirty && <button className="btn p" onClick={approve} disabled={busy}>Confirm {pending.length} outcome{pending.length > 1 ? 's' : ''}</button>}
         <button className={`btn ${dirty ? 'p' : ''}`} onClick={save} disabled={busy || !dirty || off.length > 0 || cos.some((c) => c.statement.trim().length < 5)}>
@@ -78,7 +88,7 @@ export function CoEditor({ courseId, onDone }: { courseId: string; onDone?: () =
   );
 }
 
-function CoGrid({ pos, cos, edit, setCell, removeCo }: { pos: Po[]; cos: Co[]; edit: (i: number, p: Partial<Co>) => void; setCell: (i: number, po: string, v: number) => void; removeCo: (i: number) => void }) {
+function CoGrid({ pos, cos, edit, setCell, removeCo, compact }: { pos: Po[]; cos: Co[]; edit: (i: number, p: Partial<Co>) => void; setCell: (i: number, po: string, v: number) => void; removeCo: (i: number) => void; compact?: boolean }) {
   const grid = useRef<HTMLTableElement>(null);
   const focusCell = (r: number, c: number) => grid.current?.querySelector<HTMLInputElement>(`[data-cell="${r}-${c}"]`)?.focus();
   const onKey = (e: React.KeyboardEvent, r: number, c: number) => {
@@ -99,13 +109,13 @@ function CoGrid({ pos, cos, edit, setCell, removeCo }: { pos: Po[]; cos: Co[]; e
         {cos.map((co, r) => (
           <tr key={r}>
             <td>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              {compact ? <span><b className="mono">{co.code}</b> <span className="ms">{co.statement}</span></span> : <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <b className="mono" style={{ minWidth: 34 }}>{co.code}</b>
                 <input aria-label={`${co.code} statement`} placeholder="Students will be able to…" value={co.statement} onChange={(e) => edit(r, { statement: e.target.value })} style={{ flex: 1, height: 36 }} />
                 <select aria-label={`${co.code} Bloom level`} value={co.bloomLevel ?? ''} onChange={(e) => edit(r, { bloomLevel: e.target.value || null })} style={{ height: 36, width: 120 }}>
                   <option value="">Level</option>{BLOOM_LEVELS.map((b) => <option key={b}>{b}</option>)}
                 </select>
-              </div>
+              </div>}
             </td>
             {pos.map((p, c) => {
               const v = co.links[p.id] ?? 0;
@@ -118,7 +128,7 @@ function CoGrid({ pos, cos, edit, setCell, removeCo }: { pos: Po[]; cos: Co[]; e
               );
             })}
             {(() => { const t = Object.values(co.links).reduce((n, v) => n + v, 0); return <td className={`mono ${t === 100 ? 't-g' : t ? 't-r' : 'ms'}`} data-testid={`co-total-${co.code}`}>{t ? `${t}%` : '–'}</td>; })()}
-            <td><button className="abtn icon del" aria-label={`Remove ${co.code}`} onClick={() => removeCo(r)}>✕</button></td>
+            <td>{!compact && <button className="abtn icon del" aria-label={`Remove ${co.code}`} onClick={() => removeCo(r)}>✕</button>}</td>
           </tr>
         ))}
         {!cos.length && <tr><td colSpan={pos.length + 3}><span className="sub">No course outcomes yet. Add the first one.</span></td></tr>}

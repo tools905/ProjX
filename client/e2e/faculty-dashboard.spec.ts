@@ -65,6 +65,7 @@ test('settings: outcomes save straight away, then the course is archived and res
   await expect(page).toHaveURL(/tab=outcomes&course=/);
   await page.getByRole('button', { name: '+ Add outcome' }).click();
   await page.getByLabel('CO1 statement').fill('Design and evaluate a working system end to end');
+  await page.getByText('Map to programme outcomes').click(); // optional section, closed while nothing is mapped
   await page.getByLabel('CO1 to PO1 weightage').fill('100');
   await page.getByRole('button', { name: 'Save outcomes' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Course outcomes saved' })).toBeVisible();
