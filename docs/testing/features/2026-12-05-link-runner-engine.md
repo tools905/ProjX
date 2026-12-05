@@ -68,8 +68,36 @@ When the root has nothing beyond install (or no project), folders up to two leve
 
 Real clone rechecked after the change: is-number passed, missing repo could_not_run. Shared tests 51/51.
 
+## Student-like samples and a real n8n (5 Dec 2026)
+Sample projects with real dependencies, written into real E2B sandboxes in place of the clone.
+
+| Sample | Observed | Pass/Fail |
+|---|---|---|
+| Express API with node:test | passed at test | Pass |
+| Flask with pytest | passed at test | Pass |
+| Vite client + Express server | passed, both stayed up | Pass |
+| TypeScript type error | failed at build with TS2322 | Pass |
+| Notebook only | could_not_run | Pass |
+| App needing OPENAI_API_KEY | failed at start (expected limit) | Pass |
+| FastAPI / Flask with no run block | first run: false pass (FastAPI). After fix: served and stayed up | Pass after fix |
+| FastAPI with a missing import | failed, ModuleNotFoundError | Pass |
+| Streamlit | first run: false pass. After fix: served with streamlit | Pass after fix |
+| jest --watchAll | first run: timed out. After fix: passed in 11 s | Pass after fix |
+| Vite 7 build only | passed; build log stored (after fix). Warns that Node 20.9.0 is older than it asks for | Pass after fix |
+
+n8n 2.35.7 in a throwaway E2B sandbox (public URL, owner claimed first, 4 dummy workflows, killed after):
+
+| Link | Observed |
+|---|---|
+| Active POST webhook | passed; reply echoed the faculty sample |
+| GET-only webhook | failed, HTTP 404 "not registered for POST" (engine only POSTs) |
+| Code node throws | failed, HTTP 500 |
+| Not activated | failed, HTTP 404 |
+| Test URL (/webhook-test/) | failed, HTTP 404 |
+| Editor link (/workflow/id) | failed, HTTP 404 |
+
 ## Result summary
 5 Dec 2026, local run with real E2B sandboxes. Failing, server-start, crash, large-output and timeout cases used fixture files written into a real sandbox in place of the clone.
 - **Also seen:** server start stays up → passed; crash on start → failed "start exited with code 1". All migrations apply to a fresh Postgres 16. `pnpm lint typecheck test` green.
-- **Not verified:** a real n8n workflow (httpbin stood in), a real student repo, submit → receipt through the UI (regression check), the deployed Render build. The migration is NOT applied to the hosted database.
-- **Known limits:** at most 3 subfolder projects, up to two levels down, sharing 11 minutes; apps needing their own API keys or a database will fail to start or test; a sandbox error is stored as could_not_run and not retried; n8n DNS is checked before the request but not pinned (DNS rebinding).
+- **Not verified:** a real student's n8n workflow, a real student repo, submit → receipt through the UI (regression check), the deployed Render build. The migration is NOT applied to the hosted database.
+- **Known limits:** at most 3 subfolder projects, up to two levels down, sharing 11 minutes; apps needing their own API keys or a database will fail to start or test; the default sandbox has 473 MB of memory; GET webhooks are not called; a sandbox error is stored as could_not_run and not retried; n8n DNS is checked before the request but not pinned (DNS rebinding).

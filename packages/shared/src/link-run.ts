@@ -52,13 +52,35 @@ export function isBlockedAddress(ip: string): boolean {
   return x === '::' || x === '::1' || /^f[cd]/.test(x) || /^fe[89ab]/.test(x) || /^ff/.test(x);
 }
 
-export type RunPlan = { runtime: 'node' | 'python'; install: string; build: string | null; test: string | null; start: string | null };
+export type RunPlan = { runtime: 'node' | 'python'; install: string; build: string | null; test: string | null; start: string | null; /** A web app: it passes only if it stays up. */ server?: boolean };
+
+const PY_ENTRIES = ['main.py', 'app.py', 'manage.py', 'streamlit_app.py'];
+export const pythonEntry = (files: string[]) => PY_ENTRIES.find((f) => files.includes(f)) ?? null;
+const WATCH = /\s--watch(All)?(=true)?(?=\s|$)/g;
+
+/** A test script left in watch mode never ends. Returns it rewritten to run once, or null if it already does. */
+function runOnce(script: string): string | null {
+  const once = script.replace(WATCH, '').replace(/\bvitest\s+watch\b/, 'vitest run');
+  return once === script ? null : `export PATH="$PWD/node_modules/.bin:$PATH"; ${once}`;
+}
+
+/** How to start a Python entry file. Web frameworks need their own server command when the file has no run block. */
+function pythonStart(entry: string, source: string): { start: string; extraInstall?: string; server?: boolean } {
+  if (entry === 'manage.py') return { start: 'python manage.py runserver 0.0.0.0:8000', server: true };
+  if (/^\s*(import|from)\s+streamlit\b/m.test(source)) return { start: `streamlit run ${entry} --server.headless true`, server: true };
+  const module = entry.replace(/\.py$/, '');
+  const fast = source.match(/^(\w+)\s*(?::\s*\w+\s*)?=\s*FastAPI\(/m)?.[1];
+  if (fast) return /\buvicorn\.run\(/.test(source) ? { start: `python ${entry}`, server: true } : { start: `uvicorn ${module}:${fast} --port 8000`, extraInstall: 'pip install -q uvicorn', server: true };
+  const flask = source.match(/^(\w+)\s*=\s*Flask\(/m)?.[1];
+  if (flask) return new RegExp(`\\b${flask}\\.run\\(`).test(source) ? { start: `python ${entry}`, server: true } : { start: `flask --app ${module} run --port 8000`, server: true };
+  return { start: `python ${entry}` };
+}
 
 /**
- * Which commands to run for a repo, from its top-level files. `files` = names at the repo root; `pkg` = package.json if any.
+ * Which commands to run for a project folder. `files` = names in it; `pkg` = package.json if any; `py` = the Python entry file's source.
  * Null when there is nothing we know how to run.
  */
-export function planRun(files: string[], pkg: { scripts?: Record<string, string> } | null): RunPlan | null {
+export function planRun(files: string[], pkg: { scripts?: Record<string, string> } | null, py?: { source: string }): RunPlan | null {
   const has = (f: string) => files.includes(f);
   if (pkg) {
     const s = pkg.scripts ?? {};
@@ -66,20 +88,20 @@ export function planRun(files: string[], pkg: { scripts?: Record<string, string>
     const install = pm === 'npm' ? (has('package-lock.json') ? 'npm ci --no-audit --no-fund' : 'npm install --no-audit --no-fund') : `corepack enable && ${pm} install`;
     const run = (k: string) => (pm === 'npm' ? `npm run ${k}` : `${pm} run ${k}`);
     const realTest = s.test && !/no test specified/.test(s.test);
-    return { runtime: 'node', install, build: s.build ? run('build') : null, test: realTest ? (pm === 'npm' ? 'npm test' : `${pm} test`) : null, start: s.start ? run('start') : s.dev ? run('dev') : null };
+    return { runtime: 'node', install, build: s.build ? run('build') : null, test: realTest ? runOnce(s.test!) ?? (pm === 'npm' ? 'npm test' : `${pm} test`) : null, start: s.start ? run('start') : s.dev ? run('dev') : null };
   }
-  const py = has('requirements.txt') || has('pyproject.toml') || files.some((f) => f.endsWith('.py'));
-  if (py) {
+  if (has('requirements.txt') || has('pyproject.toml') || files.some((f) => f.endsWith('.py'))) {
     const install = has('requirements.txt') ? 'pip install -q -r requirements.txt' : has('pyproject.toml') ? 'pip install -q .' : 'true';
     const tests = has('tests') || has('test') || files.some((f) => /^test_.*\.py$|_test\.py$/.test(f));
-    const entry = ['main.py', 'app.py', 'manage.py'].find(has);
-    return { runtime: 'python', install, build: null, test: tests ? 'pip install -q pytest && python -m pytest -q' : null, start: entry ? (entry === 'manage.py' ? 'python manage.py runserver 0.0.0.0:8000' : `python ${entry}`) : null };
+    const entry = pythonEntry(files);
+    const run = entry ? pythonStart(entry, py?.source ?? '') : null;
+    return { runtime: 'python', install: run?.extraInstall ? `${install} && ${run.extraInstall}` : install, build: null, test: tests ? 'pip install -q pytest && python -m pytest -q' : null, start: run?.start ?? null, ...(run?.server ? { server: true } : {}) };
   }
   return null;
 }
 
 /** Files that mark a folder as a project. The sandbox lists these when the repo root has nothing to run. */
-export const PROJECT_MARKERS = ['package.json', 'requirements.txt', 'pyproject.toml', 'main.py', 'app.py', 'manage.py'] as const;
+export const PROJECT_MARKERS = ['package.json', 'requirements.txt', 'pyproject.toml', 'main.py', 'app.py', 'manage.py', 'streamlit_app.py'] as const;
 export const MAX_PROJECTS = 3;
 const IGNORED_DIR = /(^|\/)(node_modules|vendor|venv|\.[^/]+|dist|build|examples?|__pycache__|site-packages)(\/|$)/i;
 

@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns/promises';
 import { CommandExitError, Sandbox, TimeoutError } from 'e2b';
-import { combineRuns, installOnly, isBlockedAddress, MAX_PROJECTS, planRun, PROJECT_MARKERS, projectDirs, tail, type LinkRunResult, type ProjectRun, type RunPlan } from '@projx/shared';
+import { combineRuns, installOnly, isBlockedAddress, MAX_PROJECTS, planRun, PROJECT_MARKERS, projectDirs, pythonEntry, tail, type LinkRunResult, type ProjectRun, type RunPlan } from '@projx/shared';
 import { env } from '../env';
 
 /**
@@ -9,6 +9,8 @@ import { env } from '../env';
  */
 const SANDBOX_MS = 12 * 60_000; // hard cap: E2B kills the VM after this even if we crash
 const STEP_MS: Record<string, number> = { clone: 90_000, install: 300_000, build: 240_000, test: 240_000 };
+/** pip puts console scripts (streamlit, uvicorn, flask) here. */
+const PY_PATH = 'export PATH="$HOME/.local/bin:$PATH";';
 const START_S = 10; // a start command that stays up this long counts as running
 const BUDGET_MS = 11 * 60_000; // all projects of one repo share this, inside the sandbox cap
 
@@ -34,7 +36,11 @@ type Detected = { files: string[]; plan: RunPlan | null; badPackage: boolean };
 async function detect(sbx: Sandbox, cwd: string): Promise<Detected> {
   const ls = await exec(sbx, 'list', 'ls -A', cwd);
   const files = ls.output.split('\n').map((f) => f.trim()).filter(Boolean);
-  if (!files.includes('package.json')) return { files, plan: planRun(files, null), badPackage: false };
+  if (!files.includes('package.json')) {
+    const entry = pythonEntry(files); // one of a fixed list of names, so safe in a command
+    const source = entry ? (await exec(sbx, 'list', `head -c 100000 ${entry}`, cwd)).output : '';
+    return { files, plan: planRun(files, null, { source }), badPackage: false };
+  }
   try {
     return { files, plan: planRun(files, JSON.parse((await exec(sbx, 'list', 'cat package.json', cwd)).output)), badPackage: false };
   } catch { return { files, plan: null, badPackage: true }; }
@@ -62,26 +68,29 @@ async function runProject(sbx: Sandbox, cwd: string, d: Detected, deadline: numb
   const install = await step('install', plan.install, plan.install, 1500);
   if (!install) return outOfTime('install');
   if (!install.ok) return end('failed', 'install', install.output, failMsg(install));
+  let built: string | null = null;
   if (plan.build) {
     const b = await step('build', plan.build, plan.build, 1500);
     if (!b) return outOfTime('build');
     if (!b.ok) return end('failed', 'build', b.output, failMsg(b));
+    built = b.output;
   }
   if (plan.test) {
-    const t = await step('test', plan.test);
+    const t = await step('test', `export CI=true; ${PY_PATH} ${plan.test}`, plan.test); // CI=true: test runners run once
     if (!t) return outOfTime('test');
     return t.ok ? end('passed', 'test', t.output, null) : end('failed', 'test', t.output, failMsg(t));
   }
   if (plan.start) {
     // `timeout` exits 124 when the app was still running after START_S seconds: that is a pass for a server.
-    const s = await step('start', `timeout ${START_S} ${plan.start}; echo "__EXIT=$?"`, plan.start, 2000, (START_S + 30) * 1000);
+    const s = await step('start', `${PY_PATH} timeout ${START_S} env PYTHONUNBUFFERED=1 ${plan.start}; echo "__EXIT=$?"`, plan.start, 2000, (START_S + 30) * 1000);
     if (!s) return outOfTime('start');
     const code = Number(s.output.match(/__EXIT=(\d+)/)?.[1] ?? -1);
-    const out = s.output.replace(/__EXIT=\d+\s*$/, '').trim();
-    return code === 124 || code === 0 ? end('passed', 'start', out, null) : end('failed', 'start', out, `start exited with code ${code} within ${START_S} s`);
+    const out = s.output.replace(/__EXIT=\d+\n?/, '').trim(); // stderr follows stdout, so the marker can be mid-text
+    if (code === 124 || (code === 0 && !plan.server)) return end('passed', 'start', out, null);
+    return end('failed', 'start', out, code === 0 ? `the web app exited within ${START_S} s, so nothing was served` : `start exited with code ${code} within ${START_S} s`);
   }
   // Installed (and built) but nothing to run: the build is the evidence.
-  return end('passed', plan.build ? 'build' : 'install', install.output, null);
+  return end('passed', built === null ? 'install' : 'build', built ?? install.output, null);
 }
 
 export type GithubRun = { result: Omit<LinkRunResult, 'summary'>; log: string };

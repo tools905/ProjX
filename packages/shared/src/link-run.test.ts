@@ -79,3 +79,38 @@ describe('subfolder projects', () => {
     expect(r.output.length).toBeLessThanOrEqual(OUTPUT_TAIL);
   });
 });
+
+describe('Python web apps are started as servers', () => {
+  const files = ['requirements.txt', 'main.py'];
+  it('serves a FastAPI app that has no run block with uvicorn', () => {
+    const p = planRun(files, null, { deps: 'fastapi\nuvicorn\n', source: 'from fastapi import FastAPI\napi = FastAPI()\n' })!;
+    expect(p.start).toBe('uvicorn main:api --port 8000');
+    expect(p.install).toContain('pip install -q uvicorn');
+    expect(p.server).toBe(true);
+  });
+  it('runs a Streamlit app with streamlit', () => {
+    const p = planRun(['requirements.txt', 'app.py'], null, { deps: 'streamlit\n', source: 'import streamlit as st\n' })!;
+    expect(p).toMatchObject({ start: 'streamlit run app.py --server.headless true', server: true });
+  });
+  it('serves a Flask app that has no run block, and expects one with a run block to stay up', () => {
+    expect(planRun(['app.py'], null, { deps: '', source: 'from flask import Flask\napp = Flask(__name__)\n' })).toMatchObject({ start: 'flask --app app run --port 8000', server: true });
+    expect(planRun(['app.py'], null, { deps: '', source: 'app = Flask(__name__)\nif __name__ == "__main__":\n    app.run()\n' })).toMatchObject({ start: 'python app.py', server: true });
+  });
+  it('leaves a plain script alone: exiting cleanly is fine', () => {
+    const p = planRun(['main.py'], null, { deps: '', source: 'print("hi")\n' })!;
+    expect(p.start).toBe('python main.py');
+    expect(p.server).toBeUndefined();
+  });
+});
+
+describe('watch-mode test scripts run once', () => {
+  const test = (script: string) => planRun(['package.json'], { scripts: { test: script } })!.test;
+  it('drops watch flags', () => {
+    expect(test('jest --watchAll')).toBe('export PATH="$PWD/node_modules/.bin:$PATH"; jest');
+    expect(test('vitest watch')).toBe('export PATH="$PWD/node_modules/.bin:$PATH"; vitest run');
+    expect(test('node --test --watch')).toBe('export PATH="$PWD/node_modules/.bin:$PATH"; node --test');
+  });
+  it('keeps ordinary scripts as npm test', () => {
+    expect(test('jest --watchman=false')).toBe('npm test');
+  });
+});
