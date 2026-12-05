@@ -136,7 +136,7 @@ export class ResultsController {
       criteria: (t ? (t.data as { criteria: { name: string; marks: number }[] }).criteria : []).map((c) => ({ name: c.name, max: c.marks })),
       rows: done.map((e, i) => ({
         evaluationId: e.id, rank: i + 1, ...owners.get(e.submissionId)!, final: e.final, total: e.total, similarityPct: e.similarityPct, penaltyPct: e.penaltyPct, latePenaltyPct: e.latePenaltyPct,
-        needsReview: e.needsReview, grievances: e.grievances.length, reevaluating: reevaluating.has(e.submissionId), scores: e.scores.map((s) => ({ name: s.name, score: s.adjusted ?? s.score, max: s.max, red: s.red, adjusted: s.adjusted != null })),
+        needsReview: e.needsReview, grievances: e.grievances.length, reevaluating: reevaluating.has(e.submissionId), scores: e.scores.map((s) => ({ id: s.id, name: s.name, score: s.adjusted ?? s.score, max: s.max, red: s.red, adjusted: s.adjusted != null })),
       })),
       failed: evals.filter((e) => e.state === 'failed').map((e) => ({ evaluationId: e.id, name: owners.get(e.submissionId)?.name, error: e.error })),
       grievances: grievances.map((g) => ({ id: g.id, evaluationId: g.evaluationId, who: people.get(g.raisedBy) ?? '—', project: owners.get(g.evaluation.submissionId)?.name, criterion: g.score?.name ?? 'Overall',

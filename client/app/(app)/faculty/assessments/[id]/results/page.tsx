@@ -8,7 +8,7 @@ import { downloadFile } from '@/lib/download';
 import { json, useApi } from '@/lib/hooks';
 
 interface Person { id: string; name: string; roll: string | null }
-interface Row { evaluationId: string; rank: number; name: string; members: string[]; people?: Person[]; roll: string | null; final: number; total: number; similarityPct: number | null; penaltyPct: number; latePenaltyPct: number; needsReview: boolean; grievances: number; reevaluating: boolean; scores: { name: string; score: number; max: number; red: boolean; adjusted: boolean }[] }
+interface Row { evaluationId: string; rank: number; name: string; members: string[]; people?: Person[]; roll: string | null; final: number; total: number; similarityPct: number | null; penaltyPct: number; latePenaltyPct: number; needsReview: boolean; grievances: number; reevaluating: boolean; scores: { id: string; name: string; score: number; max: number; red: boolean; adjusted: boolean }[] }
 interface Gr { id: string; evaluationId: string; who: string; project: string; criterion: string; text: string; state: 'open' | 'upheld' | 'rejected'; ruling: string | null; createdAt: string }
 interface Results {
   id: string; title: string; mode: string; course: string; publishedAt: string | null; truthVersion: number | null; ai: 'offline' | 'gemini' | 'groq'; threshold: number; penalty: number;
@@ -51,6 +51,7 @@ function Page({ id }: { id: string }) {
   const { data: r, error, loading, reload } = useApi<Results>(`/v1/assessments/${id}/results`);
   const [open, setOpen] = useState<string | null>(() => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('evaluation'))); // from the "Evaluated" email
   const [rule, setRule] = useState<Gr | null>(null);
+  const [cell, setCell] = useState<{ row: Row; i: number } | null>(null); // a mark being changed right in the ranking
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'rank', desc: false });
@@ -105,7 +106,8 @@ function Page({ id }: { id: string }) {
           <button className="btn" disabled={!r.rows.length} onClick={() => downloadFile(`/v1/assessments/${id}/results/export`, 'projx-ranking.xlsx').then(() => toast('Ranking downloaded')).catch((e) => toast(errText(e)))}>Download Excel</button>
           {/* The one thing to do now is the primary button: evaluate when there is unmarked work, publish when marked and not yet published. */}
           <button className={`btn ${needEval ? 'p' : ''}`} disabled={running || !p.submitted} onClick={evaluate}>{evalLabel}</button>
-          <button className={`btn ${!needEval && !r.publishedAt ? 'p' : ''}`} disabled={running || comparing || !p.done} onClick={publish}>{r.publishedAt ? 'Publish again' : 'Publish results'}</button>
+          {r.rows.some((x) => x.needsReview) && <button className="btn" onClick={() => { setFilter('check'); setOpen(r.rows.find((x) => x.needsReview)!.evaluationId); }}>Review {r.rows.filter((x) => x.needsReview).length} to check</button>}
+          <button className={`btn ${!needEval && !r.publishedAt ? 'p' : ''}`} disabled={running || comparing || !p.done} onClick={publish}>{r.publishedAt ? 'Publish again' : 'Accept all & publish'}</button>
         </div>
       </div>
       {r.publishedAt && <div className="banner"><span>Published {new Date(r.publishedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. Students can see their results and raise grievances.</span></div>}
@@ -170,7 +172,9 @@ function Page({ id }: { id: string }) {
                       <span className="sbar fbar"><i style={{ width: `${pctOf(x.final, maxTotal)}%`, background: TONE[tone(pctOf(x.final, maxTotal))] }} /></span>
                       {(x.penaltyPct || x.latePenaltyPct) ? <div className="ms">{x.total} before penalties</div> : null}</td>
                     {x.scores.map((s, i) => (
-                      <td key={i} className={`mono heat h-${tone(pctOf(s.score, s.max))} ${s.red ? 'dis' : ''}`} title={`${s.name}: ${s.score}/${s.max}${s.red ? ' · the two models disagree by more than 1 mark' : ''}${s.adjusted ? ' · changed by you' : ''}`}>{s.score}{s.adjusted ? '*' : ''}</td>
+                      <td key={i} className={`mono heat h-${tone(pctOf(s.score, s.max))} ${s.red ? 'dis' : ''}`} style={{ cursor: 'pointer' }} data-testid="mark-cell"
+                        title={`${s.name}: ${s.score}/${s.max}${s.red ? ' · the two models disagree by more than 1 mark' : ''}${s.adjusted ? ' · changed by you' : ''} · click to change`}
+                        onClick={(e) => { e.stopPropagation(); setCell({ row: x, i }); }}>{s.score}{s.adjusted ? '*' : ''}</td>
                     ))}
                     <td className={`ms ${x.penaltyPct ? 't-r' : ''}`}>{x.similarityPct == null ? '…' : `${x.similarityPct}%`}{x.penaltyPct ? ` (−${x.penaltyPct}%)` : ''}</td>
                     <td><button className="abtn" onClick={(e) => { e.stopPropagation(); setOpen(x.evaluationId); }}>Why?</button></td>
@@ -182,6 +186,7 @@ function Page({ id }: { id: string }) {
           </div>
         </>
       )}
+      {cell && <InlineMark row={cell.row} i={cell.i} onClose={() => setCell(null)} onSaved={() => { setCell(null); reload(); }} />}
       {open && <Profile key={open} id={open} order={order} go={setOpen} row={r.rows.find((x) => x.evaluationId === open) ?? null} of={r.rows.length} threshold={r.threshold} onClose={() => setOpen(null)} onChanged={reload} />}
       {rule && <Rule g={rule} onClose={() => setRule(null)} onDone={(re) => { setRule(null); toast(re ? 'Upheld. The clarification is added and the project is being evaluated again.' : 'Answered. The student was emailed.'); reload(); }} />}
       {node}
@@ -442,6 +447,33 @@ function Rule({ g, onClose, onDone }: { g: Gr; onClose: () => void; onDone: (ree
     <Modal title="Decide this grievance" onClose={onClose}>
       <p className="sub" style={{ marginTop: 0 }}><b>{g.who}</b> on {g.criterion} ({g.project}): “{g.text}”</p>
       <RuleForm gid={g.id} onCancel={onClose} onDone={onDone} />
+    </Modal>
+  );
+}
+
+/** Change one criterion mark straight from the ranking (the reason is shown to the student and teaches the AI). */
+function InlineMark({ row, i, onClose, onSaved }: { row: Row; i: number; onClose: () => void; onSaved: () => void }) {
+  const toast = useToast();
+  const s = row.scores[i]!;
+  const [score, setScore] = useState(String(s.score));
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const n = Number(score);
+  const ok = score !== '' && n >= 0 && n <= s.max && reason.trim().length >= 5;
+  async function save() {
+    setBusy(true);
+    try { await api(`/v1/evaluations/${row.evaluationId}/scores/${s.id}`, json('POST', { score: n, reason: reason.trim() })); toast(`${s.name}: ${s.score} → ${n}`); onSaved(); }
+    catch (e) { toast(errText(e)); } finally { setBusy(false); }
+  }
+  return (
+    <Modal title={`${row.name} · ${s.name}`} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); if (ok) save(); }} style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="inline-mark">
+        <label className="lbl" htmlFor="im-score">New mark (out of {s.max}; the AI gave {s.score})</label>
+        <input id="im-score" className="in mono" type="number" step={0.25} min={0} max={s.max} value={score} onChange={(e) => setScore(e.target.value)} autoFocus />
+        <label className="lbl" htmlFor="im-reason">Why (shown to the student; the AI learns from it)</label>
+        <textarea id="im-reason" className="in" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. The demo video shows the approval step working end to end." />
+        <div className="acts"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn p" disabled={!ok || busy}>{busy ? 'Saving…' : 'Change mark'}</button></div>
+      </form>
     </Modal>
   );
 }

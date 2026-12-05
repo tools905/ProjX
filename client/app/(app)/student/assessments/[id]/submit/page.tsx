@@ -77,7 +77,12 @@ function Form({ v, base, setData, reload }: { v: View; base: string; setData: (d
   const me = v.members.find((m) => m.you)!;
   const [declared, setDeclared] = useState(me.declared); // ticks at once; the server confirms
   useEffect(() => setDeclared(me.declared), [me.declared]);
-  const ready = v.checklist.every((c) => c.ok) && v.canEdit && v.assessment.window.state !== 'not_open';
+  // The own-work confirmation is part of the Submit click (5 Dec 2026), so it doesn't hold the button back.
+  const isDeclare = (t: string) => /own work/i.test(t);
+  const ready = v.checklist.filter((c) => !isDeclare(c.text)).every((c) => c.ok) && v.canEdit && v.assessment.window.state !== 'not_open';
+  const fileItems = v.items.filter((it) => it.kind === 'file');
+  const extras = fileItems.length ? v.items.filter((it) => it.kind !== 'file') : [];
+  const main = fileItems.length ? fileItems : v.items;
   // Saves run one after another, so a tick sent right after an edit is never cleared by that edit landing later.
   const chain = useRef<Promise<unknown>>(Promise.resolve());
   const call = (path: string, method: string, body?: unknown) => {
@@ -89,6 +94,7 @@ function Form({ v, base, setData, reload }: { v: View; base: string; setData: (d
   };
   async function submit() {
     setBusy(true);
+    if (!declared) { const ok = await call('/declare', 'POST', { agree: true }); if (!ok) { setBusy(false); return; } setDeclared(true); }
     const d = await call('/submit', 'POST');
     setBusy(false);
     if (d) { toast('Submitted. Your receipt is on its way by email.'); window.scrollTo({ top: 0 }); }
@@ -96,29 +102,24 @@ function Form({ v, base, setData, reload }: { v: View; base: string; setData: (d
   return (
     <div className="split">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        {v.items.map((it) => (
-          <section key={it.id} className="card hcard" data-testid="item">
-            <div className="ch"><h2>{it.label}</h2><span className="ms">{it.required ? 'Required' : 'Optional'}</span></div>
-            {it.help && <p className="sub" style={{ margin: 0 }}>{it.help}</p>}
-            {it.kind === 'file' && <Files it={it} v={v} base={base} setData={setData} disabled={!v.canEdit} />}
-            {it.kind === 'repo' && <RepoBox it={it} value={v.answers[it.id] as Repo | undefined} onSave={(url) => call(`/repo/${it.id}`, 'PUT', { url })} disabled={!v.canEdit} />}
-            {(it.kind === 'url' || it.kind === 'text') && <TextBox it={it} value={(v.answers[it.id] as string | undefined) ?? ''} onSave={(value) => call(`/answers/${it.id}`, 'PUT', { value })} disabled={!v.canEdit} />}
-          </section>
-        ))}
-        {team && <Parts v={v} onSave={(parts) => call('/parts', 'PUT', { parts })} />}
+        {/* Simplified 5 Dec 2026: the upload first; links, repository and written answers are optional extras once a file is in. */}
+        {main.map((it) => <ItemCard key={it.id} it={it} v={v} base={base} setData={setData} call={call} />)}
+        {extras.length > 0 && (
+          <details className="card hcard" data-testid="extras">
+            <summary style={{ cursor: 'pointer' }}><b>Add a link, repository or written answers</b> <span className="ms">(optional once your file is uploaded)</span></summary>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 12 }}>{extras.map((it) => <ItemCard key={it.id} it={it} v={v} base={base} setData={setData} call={call} />)}</div>
+          </details>
+        )}
+        {team && <details className="card hcard"><summary style={{ cursor: 'pointer' }}><b>Who built what</b> <span className="ms">(optional)</span></summary><Parts v={v} onSave={(parts) => call('/parts', 'PUT', { parts })} /></details>}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <section className="card hcard" data-testid="ready">
           <h2>Ready to submit?</h2>
           <ul className="rules" style={{ listStyle: 'none', paddingLeft: 0 }} data-testid="checklist">
-            {v.checklist.map((c, i) => <li key={i} className={c.ok ? 't-g' : ''}>{c.ok ? '✓' : '○'} {c.text}</li>)}
+            {v.checklist.filter((c) => !isDeclare(c.text)).map((c, i) => <li key={i} className={c.ok ? 't-g' : ''}>{c.ok ? '✓' : '○'} {c.text}</li>)}
           </ul>
-          <label className="tog" style={{ alignItems: 'flex-start' }}>
-            <input type="checkbox" checked={declared} disabled={!v.canEdit} onChange={(e) => { const on = e.target.checked; setDeclared(on); call('/declare', 'POST', { agree: on }).then((d) => { if (!d) setDeclared(!on); }); }} /><span />
-            <div style={{ fontWeight: 400 }}>{team ? 'My part is my own work, and our claims are honest.' : 'This is my own work.'} I can explain how it works.</div>
-          </label>
-          {team && <p className="ms" style={{ margin: 0 }}>Each teammate ticks this on their own account. Any change to the submission clears the ticks.</p>}
-          <button className="btn p lg" disabled={!ready || busy} onClick={submit}>{busy ? 'Submitting…' : v.receipt ? 'Submit again' : 'Submit'}</button>
+          <p className="ms" style={{ margin: 0 }}>By submitting, you confirm this is {team ? 'your team’s' : 'your'} own work and you can explain how it works.</p>
+          <button className="btn p lg" disabled={!ready || busy} onClick={submit} data-testid="submit">{busy ? 'Submitting…' : v.receipt ? 'Submit again' : team ? 'Submit for my team' : 'Submit'}</button>
           {v.receipt && <p className="ms" style={{ margin: 0 }}>Until you submit again, receipt {v.receipt.code} stays your active submission.</p>}
         </section>
       </div>
@@ -338,5 +339,18 @@ function DisputeModal({ part, onClose, onSend }: { part: Part; onClose: () => vo
       <textarea className="in" rows={3} aria-label="What is wrong with this claim?" placeholder="What is wrong with this claim?" value={r} onChange={(e) => setR(e.target.value)} />
       <div className="acts" style={{ marginTop: 14 }}><button className="btn" onClick={onClose}>Cancel</button><button className="btn dfill" disabled={r.trim().length < 5} onClick={() => onSend(r.trim())}>Send dispute</button></div>
     </Modal>
+  );
+}
+
+/** One thing to submit: a file upload, a repository, a link or a written answer. */
+function ItemCard({ it, v, base, setData, call }: { it: Item; v: View; base: string; setData: (d: View) => void; call: (path: string, method: string, body?: unknown) => Promise<View | null> }) {
+  return (
+    <section className="card hcard" data-testid="item">
+      <div className="ch"><h2>{it.label}</h2><span className="ms">{it.required ? 'Required' : 'Optional'}</span></div>
+      {it.help && <p className="sub" style={{ margin: 0 }}>{it.help}</p>}
+      {it.kind === 'file' && <Files it={it} v={v} base={base} setData={setData} disabled={!v.canEdit} />}
+      {it.kind === 'repo' && <RepoBox it={it} value={v.answers[it.id] as Repo | undefined} onSave={(url) => call(`/repo/${it.id}`, 'PUT', { url })} disabled={!v.canEdit} />}
+      {(it.kind === 'url' || it.kind === 'text') && <TextBox it={it} value={(v.answers[it.id] as string | undefined) ?? ''} onSave={(value) => call(`/answers/${it.id}`, 'PUT', { value })} disabled={!v.canEdit} />}
+    </section>
   );
 }
