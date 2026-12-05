@@ -77,3 +77,41 @@ export function planRun(files: string[], pkg: { scripts?: Record<string, string>
   }
   return null;
 }
+
+/** Files that mark a folder as a project. The sandbox lists these when the repo root has nothing to run. */
+export const PROJECT_MARKERS = ['package.json', 'requirements.txt', 'pyproject.toml', 'main.py', 'app.py', 'manage.py'] as const;
+export const MAX_PROJECTS = 3;
+const IGNORED_DIR = /(^|\/)(node_modules|vendor|venv|\.[^/]+|dist|build|examples?|__pycache__|site-packages)(\/|$)/i;
+
+/** True when a plan only installs: it says nothing about whether the code works, so subfolders are worth a look. */
+export const installOnly = (p: RunPlan | null) => !p || (!p.build && !p.test && !p.start);
+
+/**
+ * Project folders below the root (client/, server/, apps/web/ ...), from paths of marker files.
+ * Shallowest first; a folder inside an already chosen project is left to that project.
+ */
+export function projectDirs(paths: string[]): string[] {
+  const dirs = new Set<string>();
+  for (const raw of paths) {
+    const parts = raw.trim().replace(/^\.\//, '').split('/');
+    const file = parts.pop()!;
+    const dir = parts.join('/');
+    if (dir && (PROJECT_MARKERS as readonly string[]).includes(file) && !IGNORED_DIR.test(dir)) dirs.add(dir);
+  }
+  const sorted = [...dirs].sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
+  return sorted.filter((d, i) => !sorted.slice(0, i).some((up) => d.startsWith(`${up}/`)));
+}
+
+export type ProjectRun = { dir: string; status: LinkRunStatus; step: string; output: string; error: string | null };
+
+/** One result for a repo with several projects: any failure fails it; otherwise one pass is enough. Each folder stays visible. */
+export function combineRuns(runs: ProjectRun[], skipped: string[] = []): Omit<ProjectRun, 'dir'> {
+  const worst = runs.find((r) => r.status === 'failed') ?? runs.find((r) => r.status === 'passed') ?? runs[0]!;
+  const share = Math.floor(OUTPUT_TAIL / runs.length) - 150;
+  const output = [
+    ...(skipped.length ? [`Not run (limit of ${MAX_PROJECTS} projects): ${skipped.join(', ')}`] : []),
+    ...runs.map((r) => `== ${r.dir}: ${r.status} at ${r.step}\n${tail(r.output, share)}`),
+  ].join('\n');
+  const errors = runs.filter((r) => r.error).map((r) => `${r.dir}: ${r.error}`);
+  return { status: worst.status, step: worst.step, output, error: errors.length ? errors.join('; ') : null };
+}

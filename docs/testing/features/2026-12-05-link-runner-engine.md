@@ -53,8 +53,23 @@ The work split is in docs/planning/09-work-split.md (Person A).
 - Create the E2B account and key, and set them locally (and later on Render, after you approve the deploy).
 - Supply or approve a real n8n test webhook and a real student repo from Sunday's batch.
 
+## Subfolder projects (added 5 Dec 2026)
+When the root has nothing beyond install (or no project), folders up to two levels down are run. Any failure fails the repo. Real E2B sandboxes with fixture files:
+
+| Layout | Expected | Observed | Pass/Fail |
+|---|---|---|---|
+| client/ (tests) + server/ (start) | passed, both shown | passed; client at test, server at start | Pass |
+| server/ test fails | failed, folder named | failed "server: test failed (exit 1)" | Pass |
+| bare root package.json + apps/api (Python) | runs apps/api | passed, pytest 1 passed | Pass |
+| root has tests + another folder | root only | passed from root tests | Pass |
+| 4 folders, one with invalid package.json | 3 run, 4th listed | passed; a could_not_run (named in error), b and c passed, "Not run: d" | Pass |
+| folder name with a space | runs | passed | Pass |
+| nothing runnable anywhere | could_not_run | could_not_run at detect | Pass |
+
+Real clone rechecked after the change: is-number passed, missing repo could_not_run. Shared tests 51/51.
+
 ## Result summary
 5 Dec 2026, local run with real E2B sandboxes. Failing, server-start, crash, large-output and timeout cases used fixture files written into a real sandbox in place of the clone.
 - **Also seen:** server start stays up → passed; crash on start → failed "start exited with code 1". All migrations apply to a fresh Postgres 16. `pnpm lint typecheck test` green.
 - **Not verified:** a real n8n workflow (httpbin stood in), a real student repo, submit → receipt through the UI (regression check), the deployed Render build. The migration is NOT applied to the hosted database.
-- **Known limits:** only the repo's top level is inspected (a client/ + server/ layout gives could_not_run); apps needing their own API keys or a database will fail to start or test; a sandbox error is stored as could_not_run and not retried; n8n DNS is checked before the request but not pinned (DNS rebinding).
+- **Known limits:** at most 3 subfolder projects, up to two levels down, sharing 11 minutes; apps needing their own API keys or a database will fail to start or test; a sandbox error is stored as could_not_run and not retried; n8n DNS is checked before the request but not pinned (DNS rebinding).

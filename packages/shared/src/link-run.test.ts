@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isBlockedAddress, isN8nUrl, linkRunResultSchema, planRun, tail } from './link-run';
+import { combineRuns, installOnly, isBlockedAddress, isN8nUrl, linkRunResultSchema, OUTPUT_TAIL, planRun, projectDirs, tail } from './link-run';
 
 describe('isBlockedAddress (SSRF guard)', () => {
   it.each(['127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', '::', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1', 'localhost'])('blocks %s', (ip) => {
@@ -48,5 +48,34 @@ describe('tail and result format', () => {
   });
   it('accepts a could_not_run result without a summary', () => {
     expect(linkRunResultSchema.parse({ kind: 'github', url: 'https://github.com/a/b', status: 'could_not_run', step: 'clone', output: '', error: 'not found', durationMs: 12, summary: null }).status).toBe('could_not_run');
+  });
+});
+
+describe('subfolder projects', () => {
+  it('finds client/ and server/, shallowest first, ignoring dependencies, examples and nested folders', () => {
+    expect(projectDirs(['./server/package.json', './client/package.json', './client/node_modules/x/package.json', './server/scripts/app.py', './examples/demo/package.json', './.venv/lib/main.py', './apps/api/requirements.txt', './package.json', './notes/readme.md'])).toEqual(['client', 'server', 'apps/api']);
+  });
+  it('treats a root that only installs as worth looking below', () => {
+    expect(installOnly(null)).toBe(true);
+    expect(installOnly(planRun(['package.json'], {}))).toBe(true);
+    expect(installOnly(planRun(['package.json'], { scripts: { test: 'jest' } }))).toBe(false);
+  });
+  it('fails the repo when any project fails, and names the folder', () => {
+    const r = combineRuns([
+      { dir: 'client', status: 'passed', step: 'test', output: 'ok', error: null },
+      { dir: 'server', status: 'failed', step: 'install', output: 'boom', error: 'install failed (exit 1)' },
+    ]);
+    expect(r).toMatchObject({ status: 'failed', step: 'install', error: 'server: install failed (exit 1)' });
+    expect(r.output).toContain('== client: passed at test');
+  });
+  it('passes when one project passes and another could not run, and stays within the output limit', () => {
+    const r = combineRuns([
+      { dir: 'a', status: 'could_not_run', step: 'detect', output: 'x'.repeat(9000), error: 'no' },
+      { dir: 'b', status: 'passed', step: 'test', output: 'y'.repeat(9000), error: null },
+      { dir: 'c', status: 'passed', step: 'test', output: 'z'.repeat(9000), error: null },
+    ], ['d']);
+    expect(r.status).toBe('passed');
+    expect(r.output).toContain('Not run (limit of 3 projects): d');
+    expect(r.output.length).toBeLessThanOrEqual(OUTPUT_TAIL);
   });
 });

@@ -1,6 +1,6 @@
 import { lookup } from 'node:dns/promises';
 import { CommandExitError, Sandbox, TimeoutError } from 'e2b';
-import { isBlockedAddress, planRun, tail, type LinkRunResult, type RunPlan } from '@projx/shared';
+import { combineRuns, installOnly, isBlockedAddress, MAX_PROJECTS, planRun, PROJECT_MARKERS, projectDirs, tail, type LinkRunResult, type ProjectRun, type RunPlan } from '@projx/shared';
 import { env } from '../env';
 
 /**
@@ -10,25 +10,83 @@ import { env } from '../env';
 const SANDBOX_MS = 12 * 60_000; // hard cap: E2B kills the VM after this even if we crash
 const STEP_MS: Record<string, number> = { clone: 90_000, install: 300_000, build: 240_000, test: 240_000 };
 const START_S = 10; // a start command that stays up this long counts as running
+const BUDGET_MS = 11 * 60_000; // all projects of one repo share this, inside the sandbox cap
 
-type Step = { step: string; ok: boolean; exitCode: number | null; output: string; timedOut: boolean };
+type Step = { step: string; ok: boolean; exitCode: number | null; output: string; timedOut: boolean; limitMs: number };
 
-async function exec(sbx: Sandbox, step: string, cmd: string, cwd = '/home/user/repo', timeoutMs = STEP_MS[step] ?? 120_000): Promise<Step> {
+const limit = (step: string) => STEP_MS[step] ?? 120_000;
+
+async function exec(sbx: Sandbox, step: string, cmd: string, cwd = '/home/user/repo', timeoutMs = limit(step)): Promise<Step> {
   try {
     const r = await sbx.commands.run(cmd, { cwd, timeoutMs });
-    return { step, ok: true, exitCode: r.exitCode, output: `${r.stdout}\n${r.stderr}`.trim(), timedOut: false };
+    return { step, ok: true, exitCode: r.exitCode, output: `${r.stdout}\n${r.stderr}`.trim(), timedOut: false, limitMs: timeoutMs };
   } catch (e) {
-    if (e instanceof CommandExitError) return { step, ok: false, exitCode: e.exitCode, output: `${e.stdout}\n${e.stderr}`.trim(), timedOut: false };
-    if (e instanceof TimeoutError) return { step, ok: false, exitCode: null, output: '', timedOut: true };
+    if (e instanceof CommandExitError) return { step, ok: false, exitCode: e.exitCode, output: `${e.stdout}\n${e.stderr}`.trim(), timedOut: false, limitMs: timeoutMs };
+    if (e instanceof TimeoutError) return { step, ok: false, exitCode: null, output: '', timedOut: true, limitMs: timeoutMs };
     throw e;
   }
 }
 
-const failMsg = (s: Step) => (s.timedOut ? `${s.step} timed out after ${Math.round((STEP_MS[s.step] ?? 120_000) / 1000)} s` : `${s.step} failed (exit ${s.exitCode})`);
+const failMsg = (s: Step) => (s.timedOut ? `${s.step} timed out after ${Math.round(s.limitMs / 1000)} s` : `${s.step} failed (exit ${s.exitCode})`);
+
+type Detected = { files: string[]; plan: RunPlan | null; badPackage: boolean };
+
+async function detect(sbx: Sandbox, cwd: string): Promise<Detected> {
+  const ls = await exec(sbx, 'list', 'ls -A', cwd);
+  const files = ls.output.split('\n').map((f) => f.trim()).filter(Boolean);
+  if (!files.includes('package.json')) return { files, plan: planRun(files, null), badPackage: false };
+  try {
+    return { files, plan: planRun(files, JSON.parse((await exec(sbx, 'list', 'cat package.json', cwd)).output)), badPackage: false };
+  } catch { return { files, plan: null, badPackage: true }; }
+}
+
+type Outcome = Omit<ProjectRun, 'dir'> & { log: string };
+
+/** Install, then tests, else build, else start, for one project folder. `deadline` is shared by all folders of the repo. */
+async function runProject(sbx: Sandbox, cwd: string, d: Detected, deadline: number): Promise<Outcome> {
+  const log: string[] = [];
+  const end = (status: ProjectRun['status'], step: string, output: string, error: string | null): Outcome => ({ status, step, output, error, log: log.join('\n') });
+  if (d.badPackage) return end('could_not_run', 'install', '', 'package.json is not valid JSON.');
+  const plan = d.plan;
+  if (!plan) return end('could_not_run', 'detect', d.files.join('\n'), 'No runnable project found (no package.json, requirements.txt or Python files).');
+
+  const step = async (name: string, cmd: string, shown = cmd, keep = 2000, max = limit(name)): Promise<Step | null> => {
+    const left = deadline - Date.now();
+    if (left < 5000) return null;
+    const r = await exec(sbx, name, cmd, cwd, Math.min(max, left));
+    log.push(`$ ${shown}`, tail(r.output, keep));
+    return r;
+  };
+  const outOfTime = (name: string) => end('could_not_run', name, '', 'Ran out of time for this repository before this step.');
+
+  const install = await step('install', plan.install, plan.install, 1500);
+  if (!install) return outOfTime('install');
+  if (!install.ok) return end('failed', 'install', install.output, failMsg(install));
+  if (plan.build) {
+    const b = await step('build', plan.build, plan.build, 1500);
+    if (!b) return outOfTime('build');
+    if (!b.ok) return end('failed', 'build', b.output, failMsg(b));
+  }
+  if (plan.test) {
+    const t = await step('test', plan.test);
+    if (!t) return outOfTime('test');
+    return t.ok ? end('passed', 'test', t.output, null) : end('failed', 'test', t.output, failMsg(t));
+  }
+  if (plan.start) {
+    // `timeout` exits 124 when the app was still running after START_S seconds: that is a pass for a server.
+    const s = await step('start', `timeout ${START_S} ${plan.start}; echo "__EXIT=$?"`, plan.start, 2000, (START_S + 30) * 1000);
+    if (!s) return outOfTime('start');
+    const code = Number(s.output.match(/__EXIT=(\d+)/)?.[1] ?? -1);
+    const out = s.output.replace(/__EXIT=\d+\s*$/, '').trim();
+    return code === 124 || code === 0 ? end('passed', 'start', out, null) : end('failed', 'start', out, `start exited with code ${code} within ${START_S} s`);
+  }
+  // Installed (and built) but nothing to run: the build is the evidence.
+  return end('passed', plan.build ? 'build' : 'install', install.output, null);
+}
 
 export type GithubRun = { result: Omit<LinkRunResult, 'summary'>; log: string };
 
-/** Clones the repo at the pinned commit and runs tests, else build, else start. */
+/** Clones the repo at the pinned commit and runs the root project, or the projects in its subfolders. */
 export async function runGithub(url: string, fullName: string, commit: string): Promise<GithubRun> {
   const t0 = Date.now();
   const base = { kind: 'github' as const, url };
@@ -40,44 +98,33 @@ export async function runGithub(url: string, fullName: string, commit: string): 
   let sbx: Sandbox | null = null;
   try {
     sbx = await Sandbox.create({ apiKey: env.E2B_API_KEY, timeoutMs: SANDBOX_MS });
+    const deadline = Date.now() + BUDGET_MS;
     // Fetch just the pinned commit (what the receipt shows), not whatever the branch says today.
     const clone = await exec(sbx, 'clone', `git init -q repo && cd repo && git remote add origin https://github.com/${fullName}.git && git fetch -q --depth 1 origin ${commit} && git checkout -q FETCH_HEAD`, '/home/user');
     if (!clone.ok) return done('could_not_run', 'clone', clone.output, /not found|could not read|Repository not found/i.test(clone.output) ? 'Repository not found or private.' : failMsg(clone), clone.output);
 
-    const ls = await exec(sbx, 'list', 'ls -A');
-    const files = ls.output.split('\n').map((f) => f.trim()).filter(Boolean);
-    const pkgRaw = files.includes('package.json') ? (await exec(sbx, 'list', 'cat package.json')).output : null;
-    let pkg: { scripts?: Record<string, string> } | null = null;
-    try { pkg = pkgRaw ? JSON.parse(pkgRaw) : null; } catch { return done('could_not_run', 'install', '', 'package.json is not valid JSON.', ''); }
-    const plan: RunPlan | null = planRun(files, pkg);
-    if (!plan) return done('could_not_run', 'detect', files.join('\n'), 'No runnable project found (no package.json, requirements.txt or Python files at the top level).', '');
+    const root = await detect(sbx, '/home/user/repo');
+    let dirs: string[] = [];
+    if (!root.badPackage && installOnly(root.plan)) {
+      const names = PROJECT_MARKERS.map((m) => `-name ${m}`).join(' -o ');
+      const found = await exec(sbx, 'list', `find . -mindepth 2 -maxdepth 3 -type f \\( ${names} \\) -not -path '*/node_modules/*'`);
+      dirs = projectDirs(found.output.split('\n'));
+    }
+    if (!dirs.length) {
+      const r = await runProject(sbx, '/home/user/repo', root, deadline);
+      return done(r.status, r.step, r.output, r.error, r.log);
+    }
 
-    const log: string[] = [`$ ${plan.install}`];
-    const install = await exec(sbx, 'install', plan.install);
-    log.push(tail(install.output, 1500));
-    if (!install.ok) return done('failed', 'install', install.output, failMsg(install), log.join('\n'));
-
-    if (plan.build) {
-      const b = await exec(sbx, 'build', plan.build);
-      log.push(`$ ${plan.build}`, tail(b.output, 1500));
-      if (!b.ok) return done('failed', 'build', b.output, failMsg(b), log.join('\n'));
+    const runs: ProjectRun[] = [];
+    const logs: string[] = [];
+    for (const dir of dirs.slice(0, MAX_PROJECTS)) {
+      const cwd = `/home/user/repo/${dir}`;
+      const { log, ...r } = await runProject(sbx, cwd, await detect(sbx, cwd), deadline);
+      runs.push({ dir, ...r });
+      logs.push(`== ${dir}: ${r.status} at ${r.step}`, tail(log, Math.floor(6000 / Math.min(dirs.length, MAX_PROJECTS))));
     }
-    if (plan.test) {
-      const t = await exec(sbx, 'test', plan.test);
-      log.push(`$ ${plan.test}`, tail(t.output, 2000));
-      return t.ok ? done('passed', 'test', t.output, null, log.join('\n')) : done('failed', 'test', t.output, failMsg(t), log.join('\n'));
-    }
-    if (plan.start) {
-      // `timeout` exits 124 when the app was still running after START_S seconds: that is a pass for a server.
-      const s = await exec(sbx, 'start', `timeout ${START_S} ${plan.start}; echo "__EXIT=$?"`, undefined, (START_S + 30) * 1000);
-      const code = Number(s.output.match(/__EXIT=(\d+)/)?.[1] ?? -1);
-      const out = s.output.replace(/__EXIT=\d+\s*$/, '').trim();
-      log.push(`$ ${plan.start}`, tail(out, 2000));
-      if (code === 124 || code === 0) return done('passed', 'start', out, null, log.join('\n'));
-      return done('failed', 'start', out, `start exited with code ${code} within ${START_S} s`, log.join('\n'));
-    }
-    // Installed (and built) but nothing to run: the build is the evidence.
-    return done('passed', plan.build ? 'build' : 'install', install.output, null, log.join('\n'));
+    const all = combineRuns(runs, dirs.slice(MAX_PROJECTS));
+    return done(all.status, all.step, all.output, all.error, logs.join('\n'));
   } catch (e) {
     return done('could_not_run', 'sandbox', '', `Sandbox error: ${(e as Error).message}`, '');
   } finally {
