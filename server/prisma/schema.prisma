@@ -861,6 +861,10 @@ model Evaluation {
   /// [{ name, userId, parts[], commits, files, note }]
   contributions  Json             @default("[]")
   current        Boolean          @default(true)
+  /// faculty comment for a re-evaluation of this one project (read by the AI for this run only)
+  note           String?
+  /// a re-evaluation waiting for faculty to keep the new marks or the old ones (never current while true)
+  proposal       Boolean          @default(false)
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz
   finishedAt     DateTime?        @map("finished_at") @db.Timestamptz
   scores         CriterionScore[]

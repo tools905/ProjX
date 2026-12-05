@@ -117,6 +117,9 @@ export class EvaluationService implements OnModuleInit {
     return { queued, truthVersion: t.version };
   }
 
+  /** Queue one evaluation (e.g. a re-evaluation with a faculty comment). */
+  async queue(evaluationId: string, userId: string) { await this.q.send('eval.project', { evaluationId, ownerId: userId }); }
+
   /** Extracted text for a submitted version, cached per version. */
   async text(submissionId: string, version: number) {
     const cached = await this.db.submissionText.findUnique({ where: { submissionId_version: { submissionId, version } } });
@@ -163,13 +166,16 @@ export class EvaluationService implements OnModuleInit {
       const text = await this.text(sub.id, e.version);
       const parts = v.parts as unknown as VPart[];
       const project = anon.clean([
+        // The note sits on a "=== " line, so it is never accepted as a quote from the student's work.
+        ...(e.note ? [`=== FACULTY NOTE FOR THIS RE-EVALUATION (this project only; it explains what the earlier marking missed or got wrong): ${e.note.replace(/\s+/g, ' ')}`] : []),
         ...(parts.length ? [`TEAM PARTS (who claims what): ${parts.map((p) => `${p.name} → ${anon.label(p.ownerId)}`).join('; ')}`] : []),
         ...(text.parts as { source: string; text: string }[]).map((p) => `=== ${p.source}\n${p.text}`),
       ].join('\n\n')).slice(0, MAX_PROMPT_CHARS);
 
       await this.db.criterionScore.deleteMany({ where: { evaluationId: e.id } }); // retry-safe
       // Faculty adjustments on an earlier evaluation of this project carry over: a faculty decision always wins over the AI.
-      const kept = await this.db.criterionScore.findMany({ where: { adjustedBy: { not: null }, evaluation: { submissionId: sub.id, id: { not: e.id } } }, orderBy: { evaluation: { createdAt: 'desc' } } });
+      // A re-evaluation with a faculty comment shows fresh AI marks to compare, so nothing carries over into it.
+      const kept = e.proposal ? [] : await this.db.criterionScore.findMany({ where: { adjustedBy: { not: null }, evaluation: { submissionId: sub.id, id: { not: e.id } } }, orderBy: { evaluation: { createdAt: 'desc' } } });
       // Criteria run in parallel (the AI service paces calls per model). The first criterion's model-A call also writes the summary.
       // Groq's free tier allows ~8k tokens a minute per model, so there each model judges every criterion in ONE call
       // (2 calls a project instead of 2 × criteria) with trimmed context. Gemini keeps one call per criterion.
@@ -196,6 +202,7 @@ export class EvaluationService implements OnModuleInit {
       const summary = judged[0]?.[0]?.summary || null;
       await this.db.evaluation.update({ where: { id: e.id }, data: { state: 'done', needsReview, contributions, summary, finishedAt: new Date() } });
       const done = await this.recompute(e.id);
+      if (e.proposal) { await this.notifyReevaluated(e.assessmentId, done.final, people.map((p) => p.name), (await this.db.evaluation.findFirst({ where: { submissionId: sub.id, current: true } }))?.id ?? e.id); return { ok: true }; }
       await this.notifyEvaluated(e.assessmentId, done.final, truth.criteria.reduce((n, c) => n + c.marks, 0), people.map((p) => p.name), needsReview, e.id);
       await this.maybeSimilarity(e.assessmentId);
       return { ok: true };
@@ -284,6 +291,13 @@ export class EvaluationService implements OnModuleInit {
         'Open it to see what was submitted, the mark and reason for each criterion with quotes from the work, and any copying matches. Students see nothing until you publish.',
       ], { label: 'Review the result', url: `${env.WEB_ORIGIN}/faculty/assessments/${assessmentId}/results?evaluation=${evaluationId}` }).catch((err) => this.log.warn(`notify faculty failed: ${(err as Error).message}`));
     }
+  }
+
+  /** A re-evaluation with a comment is ready for faculty to compare and keep. */
+  private async notifyReevaluated(assessmentId: string, final: number | null, names: string[], evaluationId: string) {
+    const a = await this.db.assessment.findUniqueOrThrow({ where: { id: assessmentId }, include: { course: { include: { staff: true } } } });
+    await this.email.notify(a.course.staff.map((s) => s.userId), 'eval.reevaluated', `Re-evaluation ready: ${names.join(', ') || 'a project'}`,
+      `New marks: ${final ?? 0}. Compare them with the old ones and keep one.`, `/faculty/assessments/${assessmentId}/results?evaluation=${evaluationId}`);
   }
 
   /** Who did what: claimed parts + Git commits matched by email or name. */

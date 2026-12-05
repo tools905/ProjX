@@ -152,6 +152,7 @@ export class ReportsService {
       const crit = data.criteria.find((c) => c.id === last?.criterionId);
       return {
         assessment: aById.get(t.assessmentId)?.title ?? '—', version: t.version, criterion: crit?.name ?? 'Whole assessment', rule: last?.text ?? '',
+        source: last?.fromOverride ? 'Faculty mark change' : last?.fromGrievanceId ? 'Upheld grievance' : '—',
         addedBy: t.createdBy ? names.get(t.createdBy) ?? '—' : '—', addedAt: t.createdAt.toISOString(),
         remarked: evals.filter((e) => e.assessmentId === t.assessmentId).length, // projects on this assessment marked with the latest rules
       };

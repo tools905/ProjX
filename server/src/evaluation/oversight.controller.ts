@@ -70,7 +70,7 @@ export class OversightController {
       'Decided by': g.ruledBy ?? '', Raised: g.raisedAt, 'Days open': g.daysOpen ?? '',
     })) });
     if (want('learning')) sheets.push({ name: 'Learning loop', rows: o.learning.map((l) => ({
-      Assessment: l.assessment, 'Rules version': l.version, Criterion: l.criterion, 'Rule added': l.rule, 'Added by': l.addedBy, Added: l.addedAt, 'Projects on current rules': l.remarked,
+      Assessment: l.assessment, 'Rules version': l.version, Criterion: l.criterion, Source: l.source, 'Rule added': l.rule, 'Added by': l.addedBy, Added: l.addedAt, 'Projects on current rules': l.remarked,
     })) });
     await this.reports.audit(u, `EXPORT programme overview (${only})`, 'programme', p.id);
     sendXlsx(res, `projx-${slug(p.name)}-${only === 'all' ? 'overview' : only}-${day()}.xlsx`, this.reports.workbook(sheets));

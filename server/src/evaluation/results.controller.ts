@@ -111,7 +111,7 @@ export class ResultsController {
     // While a project is evaluated again (e.g. after a grievance), keep showing its last finished result, marked "re-evaluating".
     const busy = evals.filter((e) => e.state === 'queued' || e.state === 'running');
     const previous = busy.length ? await this.db.evaluation.findMany({
-      where: { submissionId: { in: busy.map((e) => e.submissionId) }, current: false, state: 'done' }, orderBy: { createdAt: 'desc' },
+      where: { submissionId: { in: busy.map((e) => e.submissionId) }, current: false, proposal: false, state: 'done' }, orderBy: { createdAt: 'desc' },
       include: { scores: { orderBy: { position: 'asc' } }, grievances: { where: { state: 'open' } } },
     }) : [];
     const shown = [...evals.filter((e) => e.state === 'done'), ...busy.map((b) => previous.find((p) => p.submissionId === b.submissionId)).filter((p): p is NonNullable<typeof p> => !!p)];
@@ -169,6 +169,10 @@ export class ResultsController {
       value: typeof x.value === 'string' ? x.value : (x.value as { fullName?: string; url?: string; commit?: string })?.url ?? JSON.stringify(x.value) })),
       read: ((read?.parts ?? []) as { source: string; text: string }[]).map((p) => ({ source: p.source, chars: p.text.length, text: p.text.slice(0, 6000) })) };
     const asmt = await this.db.assessment.findUniqueOrThrow({ where: { id: e.assessmentId }, select: { similarityThreshold: true, similarityPenaltyPct: true } });
+    // A re-evaluation with a comment waiting to be compared (or still running).
+    const pr = await this.db.evaluation.findFirst({ where: { submissionId: e.submissionId, proposal: true }, orderBy: { createdAt: 'desc' }, include: { scores: { orderBy: { position: 'asc' } } } });
+    const proposal = pr && pr.id !== e.id ? { id: pr.id, state: pr.state, note: pr.note, final: pr.final, total: pr.total, error: pr.error,
+      scores: pr.scores.map((s) => ({ name: s.name, score: s.score, max: s.max, reasoning: s.reasoning, evidence: s.evidence })) } : null;
     const people = new Map((await this.db.user.findMany({ where: { id: { in: history.map((g) => g.raisedBy) } } })).map((x) => [x.id, x.name]));
     return {
       id: e.id, ...owners.get(e.submissionId)!, state: e.state, final: e.final, total: e.total, summary: e.summary, truthVersion: e.truthVersion,
@@ -178,10 +182,48 @@ export class ResultsController {
         adjusted: s.adjusted, adjustReason: s.adjustReason, standard: truth.criteria.find((c) => c.id === s.criterionId)?.guide ?? {},
         weightPct: truth.criteria.find((c) => c.id === s.criterionId)?.weightPct ?? null, outcome: truth.criteria.find((c) => c.id === s.criterionId)?.outcome?.code ?? null })),
       attainment: attainment(truth, e.scores.map((s) => ({ criterionId: s.criterionId, score: s.adjusted ?? s.score, max: s.max }))),
-      contributions: e.contributions, submission, copyingRule: { threshold: asmt.similarityThreshold, penaltyPct: asmt.similarityPenaltyPct },
+      contributions: e.contributions, submission, proposal, copyingRule: { threshold: asmt.similarityThreshold, penaltyPct: asmt.similarityPenaltyPct },
       similar: matches.map((m) => ({ with: owners.get(m.aId === e.submissionId ? m.bId : m.aId)?.name ?? '—', pct: m.pct, passages: (m.passages as { a: string }[]).map((p) => p.a) })),
       grievances: history.map((g) => ({ id: g.id, scoreId: g.scoreId, who: people.get(g.raisedBy) ?? '—', text: g.text, state: g.state, ruling: g.ruling, clarification: g.clarification, createdAt: iso(g.createdAt) })),
     };
+  }
+
+  /**
+   * Re-evaluate one project with a faculty comment (5 Dec 2026). The AI marks the whole project again with the comment;
+   * the new marks wait as a proposal beside the old ones until faculty keep one.
+   */
+  @Post('evaluations/:id/reevaluate')
+  @Can('grade.edit')
+  async reevaluate(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const { note } = parse(z.object({ note: z.string().trim().min(5, 'Say what the AI should look at again.').max(1500) }), body);
+    const e = await this.evaluation(u, id);
+    if (await this.db.evaluation.count({ where: { submissionId: e.submissionId, proposal: true, state: { in: ['queued', 'running'] } } })) throw new ApiException('CONFLICT', 'This project is already being re-evaluated.', HttpStatus.CONFLICT);
+    await this.db.evaluation.updateMany({ where: { submissionId: e.submissionId, proposal: true }, data: { proposal: false } }); // an older unanswered proposal is set aside
+    const t = (await this.truth.latest(e.assessmentId))!;
+    const p = await this.db.evaluation.create({ data: { assessmentId: e.assessmentId, submissionId: e.submissionId, version: e.version, truthVersion: t.version, current: false, proposal: true, note,
+      latePenaltyPct: e.latePenaltyPct, penaltyPct: e.penaltyPct, similarityPct: e.similarityPct } });
+    await this.evals.queue(p.id, u.id);
+    return this.detail(u, id);
+  }
+
+  /** Keep the re-evaluation's new marks (they become the current result) or the old ones. `:id` is the proposal. */
+  @Post('evaluations/:id/keep')
+  @Can('grade.edit')
+  async keep(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const { use } = parse(z.object({ use: z.enum(['new', 'old']) }), body);
+    const p = await this.evaluation(u, id);
+    if (!p.proposal) throw new ApiException('CONFLICT', 'This re-evaluation was already decided.', HttpStatus.CONFLICT);
+    if (p.state !== 'done') throw new ApiException('CONFLICT', 'Wait for the re-evaluation to finish.', HttpStatus.CONFLICT);
+    const cur = await this.db.evaluation.findFirst({ where: { submissionId: p.submissionId, current: true } });
+    if (use === 'new') {
+      await this.db.$transaction([
+        this.db.evaluation.updateMany({ where: { submissionId: p.submissionId, current: true }, data: { current: false } }),
+        this.db.evaluation.update({ where: { id: p.id }, data: { current: true, proposal: false } }),
+      ]);
+      return this.detail(u, p.id);
+    }
+    await this.db.evaluation.update({ where: { id: p.id }, data: { proposal: false } });
+    return this.detail(u, cur?.id ?? p.id);
   }
 
   /** Faculty adjust one criterion with a reason (audited by the interceptor, reason kept on the score). */
@@ -195,6 +237,13 @@ export class ResultsController {
     if (score != null && score > s.max) throw new ApiException('VALIDATION', `The most for “${s.name}” is ${s.max}.`, HttpStatus.BAD_REQUEST);
     await this.db.criterionScore.update({ where: { id: scoreId }, data: { adjusted: score, adjustReason: reason, adjustedBy: u.id } });
     await this.evals.recompute(id);
+    // Every faculty mark change teaches the AI (5 Dec 2026): it becomes a rule on this criterion in a new version of the
+    // standard. Projects already marked are re-marked only when faculty ask ("Re-evaluate N with clarifications").
+    if (score != null && score !== s.score) {
+      const dir = score > s.score ? 'higher' : 'lower';
+      await this.truth.clarify(e.assessmentId, { criterionId: s.criterionId, text: `Faculty marked “${s.name}” ${dir} than the AI on one project (${s.score} → ${score} out of ${s.max}). Their reason: ${reason} Apply the same judgement to similar work.`,
+        fromOverride: { evaluationId: id, scoreId, from: s.score, to: score, max: s.max } }, u.id);
+    }
     return this.detail(u, id);
   }
 

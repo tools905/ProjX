@@ -27,6 +27,7 @@ interface Detail {
   grievances: DGr[];
   submission?: { files: { label: string; name: string; size: number; url: string | null }[]; answers: { label: string; kind: string; value: string }[]; read: { source: string; chars: number; text: string }[] };
   copyingRule?: { threshold: number; penaltyPct: number };
+  proposal?: { id: string; state: string; note: string | null; final: number | null; total: number | null; error: string | null; scores: { name: string; score: number; max: number; reasoning: string }[] } | null;
   attainment?: { cos: { code: string; statement: string; pct: number }[]; pos: { code: string; title: string; pct: number }[] };
 }
 
@@ -199,6 +200,8 @@ function Profile({ id, order, go, row, of, threshold, onClose, onChanged }: { id
   const toast = useToast();
   const { data: d, setData, reload } = useApi<Detail>(`/v1/evaluations/${id}`);
   const [openC, setOpenC] = useState<Set<string> | null>(null);
+  const busyRe = d?.proposal && (d.proposal.state === 'queued' || d.proposal.state === 'running');
+  useEffect(() => { if (!busyRe) return; const t = setInterval(reload, 3000); return () => clearInterval(t); }, [busyRe, reload]);
   const at = order.indexOf(id);
   const prev = at > 0 ? order[at - 1] : null, next = at >= 0 && at < order.length - 1 ? order[at + 1] : null;
   useEffect(() => {
@@ -258,6 +261,7 @@ function Profile({ id, order, go, row, of, threshold, onClose, onChanged }: { id
               {d.total !== d.final && <span className="ms">{d.total} before penalties</span>}
             </div>
           </section>
+          <Reevaluate d={d} evalId={id} onChanged={(x) => { onChanged(); if (x.id !== id) go(x.id); else setData(x); }} />
           {d.summary && <details className="psum"><summary><b>AI summary:</b> {oneLine(d.summary)}</summary><p>{d.summary}</p></details>}
 
           {/* Who: team or student profile for this project. */}
@@ -476,4 +480,46 @@ function InlineMark({ row, i, onClose, onSaved }: { row: Row; i: number; onClose
       </form>
     </Modal>
   );
+}
+
+/**
+ * Re-evaluate this project with a comment (5 Dec 2026): the AI marks the whole project again with the note; the new
+ * marks wait beside the old ones until faculty keep one.
+ */
+function Reevaluate({ d, evalId, onChanged }: { d: Detail; evalId: string; onChanged: (x: Detail) => void }) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const p = d.proposal;
+  async function run(path: string, body: unknown, done: string) {
+    setBusy(true);
+    try { onChanged(await api<Detail>(path, json('POST', body))); toast(done); setOpen(false); setNote(''); } catch (e) { toast(errText(e)); } finally { setBusy(false); }
+  }
+  if (p && p.state !== 'done') return (
+    <section className="banner" data-testid="reeval-running"><span>{p.state === 'failed' ? `Re-evaluation failed: ${p.error ?? 'try again'}.` : 'Re-evaluating with your comment… this takes about a minute.'} <span className="ms">“{p.note}”</span></span></section>
+  );
+  if (p) return (
+    <section className="card" data-testid="reeval-compare" style={{ display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--s2)' }}>
+      <div className="ch"><b>Re-evaluation ready</b><span className="ms">Your comment: “{p.note}”</span></div>
+      <table className="tbl"><thead><tr><th>Criterion</th><th style={{ textAlign: 'right' }}>Now</th><th style={{ textAlign: 'right' }}>New</th></tr></thead>
+        <tbody>{p.scores.map((n, i) => { const o = d.scores.find((x) => x.name === n.name); const old = o ? (o.adjusted ?? o.score) : null; return (
+          <tr key={i} title={n.reasoning}><td>{n.name}<div className="ms">{n.reasoning.slice(0, 160)}{n.reasoning.length > 160 ? '…' : ''}</div></td>
+            <td className="mono" style={{ textAlign: 'right' }}>{old ?? '–'}</td><td className={`mono ${old != null && n.score !== old ? (n.score > old ? 't-g' : 't-r') : ''}`} style={{ textAlign: 'right' }}>{n.score} / {n.max}</td></tr>); })}
+          <tr><td><b>Total</b></td><td className="mono" style={{ textAlign: 'right' }}><b>{d.final}</b></td><td className="mono" style={{ textAlign: 'right' }}><b>{p.final}</b></td></tr></tbody></table>
+      <div className="acts" style={{ margin: 0 }}>
+        <button className="btn" disabled={busy} onClick={() => run(`/v1/evaluations/${p.id}/keep`, { use: 'old' }, 'Kept the current marks')}>Keep current</button>
+        <button className="btn p" disabled={busy} onClick={() => run(`/v1/evaluations/${p.id}/keep`, { use: 'new' }, 'New marks kept')}>Keep new marks</button>
+      </div>
+    </section>
+  );
+  return open ? (
+    <section className="card" data-testid="reeval-form" style={{ display: 'flex', flexDirection: 'column', gap: 8, background: 'var(--s2)' }}>
+      <label className="lbl" htmlFor="re-note">What should the AI look at again?</label>
+      <textarea id="re-note" className="in" rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. The n8n workflow screenshots on pages 6–9 show the approval step; mark Quality of Outcome with those in mind." autoFocus />
+      <span className="ms">The AI marks the whole project again with your comment. You then compare and keep the new marks or the current ones.</span>
+      <div className="acts" style={{ margin: 0 }}><button className="btn" onClick={() => setOpen(false)}>Cancel</button>
+        <button className="btn p" disabled={busy || note.trim().length < 5} onClick={() => run(`/v1/evaluations/${evalId}/reevaluate`, { note: note.trim() }, 'Re-evaluating with your comment')}>Re-evaluate</button></div>
+    </section>
+  ) : <div><button className="abtn" onClick={() => setOpen(true)} data-testid="reeval-open">Re-evaluate with a comment</button></div>;
 }

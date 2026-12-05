@@ -9,7 +9,7 @@ interface Fac { id: string; name: string; email: string; batches: number; studen
 interface Batch { id: string; name: string; course: string; faculty: string; students: number; teams: number; assessments: number; submitted: number; average: number | null; highest: number | null; lowest: number | null; grievances: number; copyingFlags: number }
 interface Asmt { id: string; title: string; course: string; faculty: string; mode: string; submitted: number; evaluated: number; published: string | null }
 interface Gr { id: string; student: string; assessment: string; faculty: string; criterion: string; text: string; state: 'open' | 'upheld' | 'rejected'; ruling: string | null; clarification: string | null; ruledBy: string | null; raisedAt: string; daysOpen: number | null }
-interface Learn { assessment: string; version: number; criterion: string; rule: string; addedBy: string; addedAt: string; remarked: number }
+interface Learn { assessment: string; version: number; criterion: string; rule: string; source?: string; addedBy: string; addedAt: string; remarked: number }
 interface Overview { programme: string; term?: string; faculty: Fac[]; batches: Batch[]; assessments: Asmt[]; grievances: Gr[]; learning: Learn[] }
 interface Ranking { title: string; course: string; published: string | null; criteria: { name: string; max: number }[]; rows: { rank: number; name: string; members: string; final: number | null; max: number; scores: Record<string, number | null>; similarityPct: number | null; copyingPenaltyPct: number; check: boolean; grievances: number }[] }
 
@@ -61,8 +61,8 @@ function Overview() {
           <span key="r" className="ms">{g.ruling ?? '—'}</span>, when(g.raisedAt)])} />}
       {tab === 'learning' && <>
         <p className="ms" style={{ margin: 0 }}>Each line is a rule faculty added after upholding a grievance. The AI follows it on every later marking of that assessment; it is never trained on student data.</p>
-        <Table testid="learning-table" empty="No rules added yet. They appear when faculty uphold a grievance." head={['Assessment', 'Criterion', 'Rule the AI now follows', 'Added by', 'Added', 'Rules version']}
-          rows={o.learning.map((l) => [l.assessment, l.criterion, l.rule, l.addedBy, when(l.addedAt), `v${l.version}`])} />
+        <Table testid="learning-table" empty="No rules added yet. They appear when faculty uphold a grievance or change an AI mark." head={['Assessment', 'Criterion', 'Rule the AI now follows', 'Source', 'Added by', 'Added', 'Rules version']}
+          rows={o.learning.filter((l) => l.rule).map((l) => [l.assessment, l.criterion, l.rule, l.source ?? '—', l.addedBy, when(l.addedAt), `v${l.version}`])} />
       </>}
     </main>
   );

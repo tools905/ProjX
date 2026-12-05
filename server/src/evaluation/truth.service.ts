@@ -14,7 +14,8 @@ export interface TruthCriterion {
   id: string; name: string; description: string; marks: number; levels: { label: string; points: number; descriptor: string }[] | null; guide: Guide;
   /** share of the total marks (%); absent in versions frozen before 4 Dec 2026 */ weightPct?: number; outcome?: TruthOutcome | null;
 }
-export interface Clarification { criterionId: string | null; text: string; fromGrievanceId: string; at: string }
+/** A rule added to the standard: from an upheld grievance, or from a faculty mark change (5 Dec 2026). */
+export interface Clarification { criterionId: string | null; text: string; fromGrievanceId?: string; fromOverride?: { evaluationId: string; scoreId: string; from: number; to: number; max: number }; at: string }
 export interface Truth {
   title: string; brief: string; mode: string; understanding: Understanding;
   deliverables: { label: string; kind: string; help: string; required: boolean }[];
@@ -68,7 +69,7 @@ export class TruthService {
   async clarify(assessmentId: string, c: Omit<Clarification, 'at'>, userId: string) {
     const prev = (await this.latest(assessmentId))!;
     const data: Truth = { ...prev.data, clarifications: [...prev.data.clarifications, { ...c, at: new Date().toISOString() }] };
-    return this.save(assessmentId, prev.version + 1, data, 'Clarification from an upheld grievance', userId);
+    return this.save(assessmentId, prev.version + 1, data, c.fromOverride ? 'Rule from a faculty mark change' : 'Clarification from an upheld grievance', userId);
   }
 
   private async save(assessmentId: string, version: number, data: Truth, reason: string, userId: string | null) {
