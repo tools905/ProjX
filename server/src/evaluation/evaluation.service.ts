@@ -25,7 +25,7 @@ const MAX_PROMPT_CHARS = 120_000;
  * zip or repo) gets an equal share, and short files keep all of theirs. Before this, the first 10,000 characters
  * went in whole, so a long README crowded out prompt.md and the n8n workflows and the AI never saw them.
  */
-export function fairClip(text: string, max: number): string {
+export function fairClip(text: string, max: number, keywords: string[] = []): string {
   if (text.length <= max) return text;
   const lines = text.split('\n');
   const parts: { head: string; body: string[] }[] = [{ head: '', body: [] }];
@@ -49,11 +49,41 @@ export function fairClip(text: string, max: number): string {
   }
   return blocks.map((b, i) => {
     const n = share.get(i) ?? 0;
-    const body = b.body.length > n ? `${b.body.slice(0, n)}\n[…shortened]` : b.body;
+    const body = b.body.length > n ? pickPassages(b.body, n, keywords) : b.body;
     return b.head ? `${b.head}\n${body}` : body;
   }).join('\n');
 }
 const round = (n: number) => Math.round(n * 100) / 100;
+/**
+ * A file cut to `n` characters: the opening, then the passages that mention the most rubric words, kept in their
+ * original order (5 Dec 2026). Taking only the start lost a README's later sections, e.g. the offline-sync part.
+ */
+export function pickPassages(body: string, n: number, keywords: string[]): string {
+  const cut = () => `${body.slice(0, n)}\n[…shortened]`;
+  if (!keywords.length) return cut();
+  // Passages: blank-line paragraphs, a heading starts a new one, long ones split into ~600-character pieces.
+  const paras = body.split(/\n\s*\n|\n(?=#{1,6} )/).flatMap((p) => (p.length > 600 ? p.match(/[\s\S]{1,600}/g)! : [p])).filter((p) => p.trim());
+  if (paras.length < 3) return cut();
+  const kw = new Set(keywords);
+  const score = (p: string) => { const w = squash(p).split(' '); return w.filter((x) => kw.has(x)).length / Math.sqrt(w.length + 5); };
+  const keep = new Set<number>([0]);
+  let used = paras[0]!.length;
+  for (const i of paras.map((p, i) => ({ i, s: score(p) })).filter((x) => x.i > 0 && x.s > 0).sort((a, b) => b.s - a.s).map((x) => x.i)) {
+    if (used + paras[i]!.length + 4 > n) continue;
+    keep.add(i); used += paras[i]!.length + 4;
+  }
+  let out = '', last = -1;
+  for (const i of [...keep].sort((a, b) => a - b)) { out += (last >= 0 && i !== last + 1 ? '\n[…]\n' : last >= 0 ? '\n\n' : '') + paras[i]!.slice(0, n); last = i; }
+  return out;
+}
+
+const STOP = new Set('with that this from have will your their they them what when where which while into than then there these those about after before being both each more most other some such only over very also used uses using show shows shown must should could would does done make made marks mark criterion project student students full partial none clear clearly evidence level levels good poor basic'.split(' '));
+/** The words of the rubric (criterion names, descriptions, levels): what the AI must find evidence for. */
+export function rubricWords(truth: { criteria: { name: string; description?: string | null; levels?: unknown }[] }): string[] {
+  const all = truth.criteria.map((c) => `${c.name} ${c.description ?? ''} ${JSON.stringify(c.levels ?? '')}`).join(' ');
+  return [...new Set(squash(all).split(' ').filter((w) => w.length >= 4 && !STOP.has(w) && !/^\d+$/.test(w)))];
+}
+
 const half = (n: number) => Math.round(n * 2) / 2;
 const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
 /** Project text without the header lines we add: "=== source" per part and "--- path" per file inside a zip. */
@@ -297,7 +327,7 @@ export class EvaluationService implements OnModuleInit {
     } };
     const r = await this.ai.json<{ criteria?: (Judgement & { name?: string })[]; summary?: string }>('evaluate:all', slot,
       SYSTEM.replace('ONE student project against ONE rubric criterion', 'ONE student project against each rubric criterion in turn, judging each one separately'),
-      `PROJECT TEXT\n${fairClip(project, 12_000)}\n\n=== END OF PROJECT TEXT\n\n${documents(truth, 2000)}FACULTY STANDARD\n${JSON.stringify(standard)}\n\nReturn "criteria": one entry per criterion, in the same order and with the same names, each with score (0 to its maxMarks), reasoning and evidence quotes.${withSummary ? ' Also fill "summary": in 3 sentences, what this project does and how well it meets the brief. Quote nothing there.' : ''}`,
+      `PROJECT TEXT\n${fairClip(project, 12_000, rubricWords(truth))}\n\n=== END OF PROJECT TEXT\n\n${documents(truth, 2000)}FACULTY STANDARD\n${JSON.stringify(standard)}\n\nReturn "criteria": one entry per criterion, in the same order and with the same names, each with score (0 to its maxMarks), reasoning and evidence quotes.${withSummary ? ' Also fill "summary": in 3 sentences, what this project does and how well it meets the brief. Quote nothing there.' : ''}`,
       schema, false, 2500);
     const hay = squash(ownText(project));
     return truth.criteria.map((c, i) => {
