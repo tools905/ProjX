@@ -25,6 +25,8 @@ const schema = z.object({
   DEV_OUTBOX_ENABLED: z.string().default('false').transform((v) => v === 'true'),
   /** Optional. Raises GitHub's API limit for repo link checks (60/h without it). Read-only, public repos. */
   GITHUB_TOKEN: z.string().optional(),
+  /** E2B sandbox for running submitted GitHub repos (link runner). Unset = repos are reported as "could not run". */
+  E2B_API_KEY: z.string().optional(),
   /** Gemini. Free key = seeded demo data only (CLAUDE.md #6). Without it the AI runs in offline mode (deterministic stand-in). */
   GEMINI_API_KEY: z.string().optional(),
   /** Which AI to call: 'groq' or 'gemini'. Unset: Groq when GROQ_API_KEY is set, else Gemini. */

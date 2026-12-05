@@ -43,9 +43,11 @@ Goal: a build the team can test by hand on Saturday evening, ready for Sunday's 
 
 ## Person A: GitHub/n8n engine (running links)
 
-- [ ] Clone a submitted GitHub repo in a sandbox, install and run its tests or start command, with a time limit
-- [ ] Call a submitted n8n webhook or workflow link with a sample input and record the response
-- [ ] Return one result per link: passed / failed / could not run, with the error or output, for Ananya's half to use
+- [x] Clone a submitted GitHub repo in a sandbox, install and run its tests or start command, with a time limit
+- [x] Call a submitted n8n webhook or workflow link with a sample input and record the response
+- [x] Return one result per link: passed / failed / could not run, with the error or output, for Ananya's half to use
+
+Built on branch `feat/F-EVAL-link-runner`, not deployed. Result format: `packages/shared/src/link-run.ts`. Read results with `LinkRunService.results(submissionId, version)`. n8n sample input: `config.n8nSample` on the link item. Live results: `docs/testing/features/2026-12-05-link-runner-engine.md`.
 
 ## GitHub and n8n link evaluation: who does which half
 

@@ -970,3 +970,26 @@ model Notification {
   @@index([userId, createdAt])
   @@map("notifications")
 }
+
+/// Link runner (F-EVAL): one result per GitHub/n8n link of a submitted version. Code ran in an E2B sandbox, never in the API.
+model LinkRun {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  submissionId String   @map("submission_id") @db.Uuid
+  version      Int
+  itemId       String   @map("item_id") @db.Uuid
+  /// github | n8n
+  kind         String
+  url          String
+  /// passed | failed | could_not_run
+  status       String
+  step         String
+  output       String
+  error        String?
+  durationMs   Int      @map("duration_ms")
+  /// { summary, features: [{ name, evidence: worked|failed|not_shown, note }] } or null
+  summary      Json?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([submissionId, version, itemId])
+  @@map("link_runs")
+}

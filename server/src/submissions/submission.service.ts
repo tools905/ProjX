@@ -166,6 +166,8 @@ export class SubmissionService implements OnModuleInit {
       this.db.declaration.deleteMany({ where: { submissionId: s.id } }),
     ]);
     await this.q.send('submission.process', { submissionId: s.id, number, ownerId: u.id });
+    // Run submitted GitHub/n8n links in a sandbox (F-EVAL link runner). Async: never holds up the receipt.
+    if (out.some((x) => x.kind === 'repo' || x.kind === 'url')) await this.q.send('link.run', { submissionId: s.id, number, ownerId: u.id });
 
     const lines = [
       `Receipt ${receiptCode}`, `Received ${ist(now)}${late.late ? `, ${late.lateDays} day${late.lateDays > 1 ? 's' : ''} late (${late.penaltyPct}% penalty)` : ', on time'}.`,
