@@ -158,7 +158,7 @@ function Files({ it, v, base, setData, disabled }: { it: Item; v: View; base: st
       {!full && !disabled && (
         <label className="drop" htmlFor={`f-${it.id}`} style={{ padding: 18 }}
           onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); Array.from(e.dataTransfer.files).forEach(one); }}>
-          <b>Drop files here or choose</b><div className="sub">{it.accept?.split(',').slice(0, 6).join(' ')}{(it.accept?.split(',').length ?? 0) > 6 ? ' …' : ''} · up to {it.config.maxFiles} file{it.config.maxFiles! > 1 ? 's' : ''}, {it.config.maxMb} MB</div>
+          <b>Drop files here or choose</b><div className="sub">{it.accept?.split(',').slice(0, 6).join(' ')}{(it.accept?.split(',').length ?? 0) > 6 ? ' …' : ''} · up to {it.config.maxFiles} file{it.config.maxFiles! > 1 ? 's' : ''}, {Math.min(it.config.maxMb ?? 50, 50)} MB each, 200 MB in all</div>
           <input id={`f-${it.id}`} aria-label={`Upload ${it.label}`} type="file" className="sr" multiple={(it.config.maxFiles ?? 1) > 1} accept={it.accept ?? undefined}
             onChange={(e) => { Array.from(e.target.files ?? []).forEach(one); e.target.value = ''; }} />
         </label>

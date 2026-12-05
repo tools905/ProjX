@@ -10,12 +10,15 @@ export const FILE_TYPE_EXT: Record<FileType, string[]> = {
   pdf: ['pdf'], docx: ['docx'], pptx: ['pptx'], xlsx: ['xlsx'], zip: ['zip'], image: ['png', 'jpg', 'jpeg'],
   code: ['py', 'js', 'ts', 'tsx', 'jsx', 'java', 'c', 'cpp', 'h', 'cs', 'go', 'rb', 'kt', 'swift', 'sql', 'ipynb', 'md', 'txt', 'json', 'html', 'css'],
 };
-export const MAX_SUBMISSION_MB = 50;
+/** A whole submission (all files together). Each file is still at most MAX_FILE_MB: Supabase's free plan refuses larger uploads. */
+export const MAX_SUBMISSION_MB = 200;
+export const MAX_FILE_MB = 50;
 
 export const DELIVERABLE_KIND_LABEL = { file: 'File upload', repo: 'Code repository', url: 'Link', text: 'Written answer' } as const;
 
 const fileConfig = z.object({
   types: z.array(z.enum(Object.keys(FILE_TYPES) as [FileType, ...FileType[]])).min(1, 'Allow at least one file type.'),
+  /** largest single file (MB), at most MAX_FILE_MB */
   maxMb: z.number().int().min(1).max(MAX_SUBMISSION_MB),
   maxFiles: z.number().int().min(1).max(10),
 });

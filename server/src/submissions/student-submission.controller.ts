@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpStatus, Inject, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
-import { claimReviewSchema, MAX_SUBMISSION_MB, partsPutSchema, type FileType } from '@projx/shared';
+import { claimReviewSchema, MAX_FILE_MB, MAX_SUBMISSION_MB, partsPutSchema, type FileType } from '@projx/shared';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { Can, CurrentUser } from '../auth/decorators';
@@ -96,7 +96,9 @@ export class StudentSubmissionController {
     if (!exts.includes(extOf(f.name))) throw new ApiException('VALIDATION', `${f.name} is not allowed here. Use ${exts.slice(0, 6).map((e) => `.${e}`).join(', ')}${exts.length > 6 ? '…' : ''}.`, HttpStatus.BAD_REQUEST);
     const mine = s.files.filter((x) => x.itemId === it.id);
     if (mine.length >= cfg.maxFiles) throw new ApiException('VALIDATION', `You can add up to ${cfg.maxFiles} file${cfg.maxFiles > 1 ? 's' : ''} here. Remove one first.`, HttpStatus.BAD_REQUEST);
-    if (mine.reduce((n, x) => n + x.size, 0) + f.size > cfg.maxMb * MB) throw new ApiException('VALIDATION', `Files here can total ${cfg.maxMb} MB.`, HttpStatus.BAD_REQUEST);
+    // Each file up to 50 MB (Supabase free plan); a submission up to 200 MB across several files (5 Dec 2026).
+    const perFile = Math.min(cfg.maxMb, MAX_FILE_MB);
+    if (f.size > perFile * MB) throw new ApiException('VALIDATION', `${f.name} is ${(f.size / MB).toFixed(0)} MB. Each file can be up to ${perFile} MB: split it into several ZIPs (up to ${MAX_SUBMISSION_MB} MB in all), or leave out videos and link to them.`, HttpStatus.BAD_REQUEST);
     if (s.files.reduce((n, x) => n + x.size, 0) + f.size > MAX_SUBMISSION_MB * MB) throw new ApiException('VALIDATION', `A submission can total ${MAX_SUBMISSION_MB} MB.`, HttpStatus.BAD_REQUEST);
     const row = await this.db.submissionFile.create({ data: { submissionId: s.id, itemId: it.id, name: f.name, size: f.size, path: 'pending', uploadedBy: u.id } });
     const path = `work/${a.id}/${s.id}/${row.id}.${extOf(f.name)}`;

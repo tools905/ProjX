@@ -26,17 +26,16 @@ interface A {
   understanding: Record<string, string>; similarityThreshold: number; similarityPenaltyPct: number;
 }
 const TEAM_SIZES = [1, 2, 3, 4, 5, 6, 7, 8];
-// Simplified 4 Dec 2026: no separate “How you’ll judge it” step. The AI marks against the rubric, its course outcomes and the documents uploaded in Basics.
-const STEPS = ['Basics', 'Rubric', 'Publish'];
+/** Where each publish-checklist item is fixed on the one-screen builder. */
+const SECTION: Record<number, string> = { 1: 'Who and when', 2: 'Rubric', 3: 'Publish' };
 const toLocal = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
 const fromLocal = (v: string) => (v ? new Date(v).toISOString() : null);
 
-/** 3-step assessment builder: Basics (with syllabus and project guidelines), Rubric, Publish. Step 1 autosaves; publishing runs the server checks. */
+/** One-screen assessment builder (5 Dec 2026): documents, who and when, rubric, publish. Fields autosave; publishing never blocks. */
 export function AssessmentBuilder({ id }: { id: string }) {
   const toast = useToast();
   const router = useRouter();
   const { data, error, loading, reload, setData } = useApi<A>(`/v1/assessments/${id}`);
-  const [step, setStep] = useState(1);
   const [saving, setSaving] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [err, setErr] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -51,7 +50,6 @@ export function AssessmentBuilder({ id }: { id: string }) {
     window.addEventListener('pagehide', leave);
     return () => { window.removeEventListener('pagehide', leave); leave(); };
   }, []);
-  useEffect(() => { window.scrollTo({ top: 0 }); if (step === STEPS.length) reload(); }, [step, reload]); // each step opens at the top; fresh publish checklist
   const [filling, setFilling] = useState(false);
   /** One or more documents (e.g. the guidelines PDF and the rubric spreadsheet) fill the draft together. */
   async function fillFrom(list: File[]) {
@@ -99,28 +97,40 @@ export function AssessmentBuilder({ id }: { id: string }) {
     <main className="wrap">
       <div className="head">
         <div><h1>{live ? a.title : a.title || 'Create an assessment'}</h1><p className="sub">{a.course.code} {a.course.name} · {a.sections.filter((s) => s.chosen).reduce((n, s) => n + s.students, 0)} students{live ? ' · Published' : ''}</p></div>
-        {!live && <label className="btn" htmlFor="fill-doc" title="Pick the project guidelines and the rubric sheet together: the rubric is read from the sheet, the guidelines become what the AI marks against">{filling ? 'Reading…' : 'Fill from documents'}
-          <input id="fill-doc" type="file" className="sr" multiple accept=".docx,.pdf,.xlsx" disabled={filling} onChange={(e) => { const l = [...(e.target.files ?? [])]; if (l.length) fillFrom(l); e.target.value = ''; }} /></label>}
-        <span className="sub" role="status" data-testid="save-state">{saving === 'saving' ? 'Saving…' : saving === 'saved' ? 'Draft saved' : saving === 'error' ? 'Not saved' : `Step ${step} of ${STEPS.length}`}</span>
+        <span className="sub" role="status" data-testid="save-state">{saving === 'saving' ? 'Saving…' : saving === 'saved' ? 'Draft saved' : saving === 'error' ? 'Not saved' : ''}</span>
       </div>
-      <div className="wsteps" style={{ gridTemplateColumns: `repeat(${STEPS.length},minmax(0,1fr))`, maxWidth: 760, margin: '0 auto', width: '100%' }}>
-        {STEPS.map((l, i) => (
-          <button key={l} className={i + 1 < step ? 'd' : i + 1 === step ? 'c' : ''} style={{ background: 'none', border: 0, textAlign: 'left', padding: 0, cursor: 'pointer' }} onClick={async () => { flush(); await beforeLeave.current(); setStep(i + 1); }}>
-            <i /><span>{i + 1}. {l}{a.issues.some((x) => x.step === i + 1) && !live ? ' •' : ''}</span>
-          </button>
-        ))}
-      </div>
-      <section className="card" style={{ maxWidth: 760, margin: '0 auto', width: '100%', display: 'flex', flexDirection: 'column', gap: 18 }}>
+      {/* One screen (5 Dec 2026): documents, who and when, rubric, publish. Rarely used fields sit under "More options". */}
+      <div style={{ maxWidth: 820, margin: '0 auto', width: '100%', display: 'flex', flexDirection: 'column', gap: 16 }}>
         {err && <div className="banner warn" role="alert"><span>{err}</span></div>}
-        {step === 1 && <Basics a={a} live={live} patch={patch} reload={reload} onSaved={(d: A & { flagged?: number }) => { setData(d); if (d.flagged) toast(`${d.flagged} submission${d.flagged > 1 ? 's' : ''} need an update. Those students were emailed.`); }} />}
-        {step === 2 && <Rubric a={a} live={live} register={(fn) => { beforeLeave.current = fn; }} onSaved={(d) => { setData(d); toast(live ? 'Rubric updated and change recorded' : 'Rubric saved'); }} />}
-        {step === 3 && <PublishStep a={a} live={live} onPublished={(n, failed) => { toast(`Published. ${n} student${n === 1 ? '' : 's'} notified.${failed ? ` ${failed} email${failed === 1 ? '' : 's'} could not be sent.` : ''}`); router.push('/faculty/assessments'); }} />}
-        <div className="cardfoot" style={{ marginTop: 0 }}>
-          {step > 1 ? <button className="btn" onClick={async () => { await beforeLeave.current(); setStep(step - 1); }}>Back</button>
-            : <button className="btn" onClick={async () => { await flush(); await inflight.current; router.push('/faculty/assessments'); }}>{live ? 'Done' : 'Save and close'}</button>}
-          {step < STEPS.length && <button className="btn p" onClick={async () => { flush(); await beforeLeave.current(); setStep(step + 1); }}>Next: {STEPS[step]}</button>}
-        </div>
-      </section>
+        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="documents">
+          <div className="ch"><h2 style={{ margin: 0 }}>1. Documents</h2><span className="ms">The AI marks every project against these and your rubric</span></div>
+          {!live && <label className="drop" htmlFor="fill-doc" style={{ padding: 20 }}>
+            <b>{filling ? 'Reading your documents…' : 'Drop the project brief / guidelines and the rubric sheet'}</b>
+            <div className="sub">PDF, Word or Excel, several at once. We fill the title, brief and rubric for you; the rubric comes straight from the sheet.</div>
+            <input id="fill-doc" type="file" className="sr" multiple accept=".docx,.pdf,.xlsx" disabled={filling} onChange={(e) => { const l = [...(e.target.files ?? [])]; if (l.length) fillFrom(l); e.target.value = ''; }} />
+          </label>}
+          <div className="grid g2">
+            <Doc a={a} live={live} reload={reload} kind="guidelines" label="Project guidelines" hint="Project ideas, minimum requirements, what the demo should show." />
+            <Doc a={a} live={live} reload={reload} kind="syllabus" label="Course syllabus (optional)" hint="Units and topics the course teaches." />
+          </div>
+        </section>
+        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <h2 style={{ margin: 0 }}>2. Who and when</h2>
+          <Basics a={a} live={live} patch={patch} reload={reload} onSaved={(d: A & { flagged?: number }) => { setData(d); if (d.flagged) toast(`${d.flagged} submission${d.flagged > 1 ? 's' : ''} need an update. Those students were emailed.`); }} />
+        </section>
+        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <h2 style={{ margin: 0 }}>3. Rubric</h2>
+          <Rubric a={a} live={live} register={(fn) => { beforeLeave.current = fn; }} onSaved={(d) => { setData(d); toast(live ? 'Rubric updated and change recorded' : 'Rubric saved'); }} />
+        </section>
+        <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <h2 style={{ margin: 0 }}>4. Publish</h2>
+          <PublishStep a={a} live={live} beforePublish={async () => { await flush(); await inflight.current; await beforeLeave.current(); }}
+            onPublished={(n, failed) => { toast(`Published. ${n} student${n === 1 ? '' : 's'} notified.${failed ? ` ${failed} email${failed === 1 ? '' : 's'} could not be sent.` : ''}`); router.push('/faculty/assessments'); }} />
+          <div className="cardfoot" style={{ marginTop: 0 }}>
+            <button className="btn" onClick={async () => { await flush(); await inflight.current; await beforeLeave.current(); router.push('/faculty/assessments'); }}>{live ? 'Done' : 'Save and close'}</button>
+          </div>
+        </section>
+      </div>
     </main>
   );
 }
@@ -163,6 +173,26 @@ function Basics({ a, live, patch, reload, onSaved }: { a: A; live: boolean; patc
             onClick={() => patch({ sectionIds: s.chosen ? ids.filter((x) => x !== s.id) : [...ids, s.id] }, true)}>{s.name} ({s.students})</button>;
         })}</div>
       </fieldset>
+      {a.mode === 'team' && (
+        <div className="grid g2">
+          <Field label="Team lock date" id="tl"><input id="tl" className="in" type="datetime-local" value={toLocal(a.teamLockAt)} onChange={(e) => patch({ teamLockAt: fromLocal(e.target.value) })} /></Field>
+          <Field label="Team size (members per team)" id="tsz">
+            <select id="tsz" className="in" disabled={live} value={a.teamMax ?? 4} onChange={(e) => patch({ teamMax: Number(e.target.value) }, true)}>
+              {TEAM_SIZES.filter((n) => n > 1).map((n) => <option key={n} value={n}>{n} members</option>)}
+            </select>
+            {!live && <Suggest s={sug.teamSize} current={a.teamMax} show={(v) => `${v} members`} onUse={(v) => patch({ teamMax: Number(v) }, true)} />}
+          </Field>
+          <label className="tog" style={{ gridColumn: '1 / -1' }}><input type="checkbox" checked={a.crossSectionTeams} disabled={live && a.status !== 'published'} onChange={(e) => patch({ crossSectionTeams: e.target.checked }, true)} /><span />Students can team up with classmates from other sections</label>
+        </div>
+      )}
+      <div className="grid g2">
+        <Field label="Opens (empty = when you publish)" id="op"><input id="op" className="in" type="datetime-local" value={toLocal(a.opensAt)} onChange={(e) => patch({ opensAt: fromLocal(e.target.value) })} /></Field>
+        <Field label="Due (empty = 14 days later)" id="du"><input id="du" className="in" type="datetime-local" value={toLocal(a.dueAt)} onChange={(e) => patch({ dueAt: fromLocal(e.target.value) })} /></Field>
+      </div>
+      <details className="more" data-testid="more-options">
+        <summary className="lbl" style={{ cursor: 'pointer' }}>More options: brief, what to submit, late policy, weight, starter files</summary>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginTop: 12 }}>
+      <p className="ms" style={{ margin: 0 }}>Term runs {a.term.startsOn} to {a.term.endsOn}.</p>
       <div className="grid g2">
         <Field label="Assessment type" id="aty"><select id="aty" className="in" value={a.kind} disabled={live} onChange={(e) => patch({ kind: e.target.value }, true)}><option value="capstone">Project</option><option value="report">Report or case study</option><option value="code">Code</option></select></Field>
         <Field label="Late policy" id="lp">
@@ -179,31 +209,10 @@ function Basics({ a, live, patch, reload, onSaved }: { a: A; live: boolean; patc
           {!live && <Suggest s={sug.latePolicy} current={a.latePolicy} show={(v) => { const x = v as { allowed: boolean; graceDays: number; penaltyPctPerDay: number }; return x.allowed ? `${x.graceDays} days, ${x.penaltyPctPerDay}% a day` : 'no late work'; }} onUse={(v) => patch({ latePolicy: v }, true)} />}
         </Field>
       </div>
-      {a.mode === 'team' && (
-        <div className="grid g2">
-          <Field label="Team lock date" id="tl"><input id="tl" className="in" type="datetime-local" value={toLocal(a.teamLockAt)} onChange={(e) => patch({ teamLockAt: fromLocal(e.target.value) })} /></Field>
-          <Field label="Team size (members per team)" id="tsz">
-            <select id="tsz" className="in" disabled={live} value={a.teamMax ?? 4} onChange={(e) => patch({ teamMax: Number(e.target.value) }, true)}>
-              {TEAM_SIZES.filter((n) => n > 1).map((n) => <option key={n} value={n}>{n} members</option>)}
-            </select>
-            {!live && <Suggest s={sug.teamSize} current={a.teamMax} show={(v) => `${v} members`} onUse={(v) => patch({ teamMax: Number(v) }, true)} />}
-          </Field>
-          <label className="tog" style={{ gridColumn: '1 / -1' }}><input type="checkbox" checked={a.crossSectionTeams} disabled={live && a.status !== 'published'} onChange={(e) => patch({ crossSectionTeams: e.target.checked }, true)} /><span />Students can team up with classmates from other sections</label>
-        </div>
-      )}
-      <div className="grid g3">
-        <Field label="Opens" id="op"><input id="op" className="in" type="datetime-local" value={toLocal(a.opensAt)} onChange={(e) => patch({ opensAt: fromLocal(e.target.value) })} /></Field>
-        <Field label="Due" id="du"><input id="du" className="in" type="datetime-local" value={toLocal(a.dueAt)} onChange={(e) => patch({ dueAt: fromLocal(e.target.value) })} /></Field>
-        <Field label="Weight in final grade" id="wt"><div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><input id="wt" className="in mono" type="number" min={1} max={100} value={a.weightPct ?? ''} onChange={(e) => patch({ weightPct: e.target.value ? Number(e.target.value) : null })} /><span className="ms">%</span></div>
-          <Suggest s={sug.weightPct} current={a.weightPct} show={(v) => `${v}%`} onUse={(v) => patch({ weightPct: v }, true)} /></Field>
-      </div>
-      <p className="ms" style={{ margin: '-8px 0 0' }}>Term runs {a.term.startsOn} to {a.term.endsOn}.</p>
+      <Field label="Weight in final grade" id="wt"><div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><input id="wt" className="in mono" type="number" min={1} max={100} value={a.weightPct ?? ''} onChange={(e) => patch({ weightPct: e.target.value ? Number(e.target.value) : null })} /><span className="ms">%</span></div>
+        <Suggest s={sug.weightPct} current={a.weightPct} show={(v) => `${v}%`} onUse={(v) => patch({ weightPct: v }, true)} /></Field>
       <Field label="Brief for students" id="br"><textarea id="br" className="in" rows={4} value={a.brief} onChange={(e) => patch({ brief: e.target.value })} placeholder="What students should build, and what to submit." /></Field>
       <DeliverablesEditor<A> assessmentId={a.id} items={a.deliverables} live={live} onSaved={onSaved} />
-      <div className="grid g2" data-testid="documents">
-        <Doc a={a} live={live} reload={reload} kind="guidelines" label="Project guidelines" hint="Project ideas, minimum requirements, what the demo should show, the submission format." />
-        <Doc a={a} live={live} reload={reload} kind="syllabus" label="Course syllabus" hint="Units, topics and course outcomes. Projects are judged on what the course teaches." />
-      </div>
       <div>
         <span className="lbl">Starter code or templates to exclude from similarity</span>
         <label className="drop" htmlFor="excl" style={{ padding: 18 }}>
@@ -214,6 +223,8 @@ function Basics({ a, live, patch, reload, onSaved }: { a: A; live: boolean; patc
           <div key={f.id} className="lrow" data-testid="exclusion" style={{ padding: '8px 0' }}><span style={{ flex: 1 }}>{f.name} <span className="ms mono">{(f.size / 1024).toFixed(0)} KB · {f.sha256}</span></span><button className="abtn del" onClick={() => delFile(f.id)}>Remove</button></div>
         ))}
       </div>
+        </div>
+      </details>
     </>
   );
 }
@@ -401,7 +412,7 @@ function ReasonModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (r:
 
 // ---------------- Step 4: Publish ----------------
 /** Pilot (2 Dec 2026): no viva yet, so this step is just "who gets it, by when, what they submit" and the publish button. */
-function PublishStep({ a, live, onPublished }: { a: A; live: boolean; onPublished: (n: number, failed: number) => void }) {
+function PublishStep({ a, live, onPublished, beforePublish }: { a: A; live: boolean; onPublished: (n: number, failed: number) => void; beforePublish?: () => Promise<unknown> }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -410,7 +421,7 @@ function PublishStep({ a, live, onPublished }: { a: A; live: boolean; onPublishe
   useEffect(() => setIssues(a.issues), [a.issues]);
   async function publish() {
     setBusy(true);
-    try { const r = await api<A & { notified: number; emailFailed?: number }>(`/v1/assessments/${a.id}/publish`, json('POST')); onPublished(r.notified, r.emailFailed ?? 0); }
+    try { await beforePublish?.(); const r = await api<A & { notified: number; emailFailed?: number }>(`/v1/assessments/${a.id}/publish`, json('POST')); onPublished(r.notified, r.emailFailed ?? 0); }
     catch (e) {
       setConfirm(false);
       if (e instanceof ApiFailure && (e.body.details as { issues?: A['issues'] })?.issues) { setIssues((e.body.details as { issues: A['issues'] }).issues); toast('Not published yet. Fix the items under “Before you publish”.'); }
@@ -436,7 +447,7 @@ function PublishStep({ a, live, onPublished }: { a: A; live: boolean; onPublishe
       {!live && (
         <div className="card" style={{ background: 'var(--s2)' }} data-testid="checklist">
           {issues.length ? (
-            <><b>Worth checking (optional, publishing still works)</b><ul className="rules">{issues.map((x, i) => <li key={i}>{x.message} <span className="ms">(step {x.step})</span></li>)}</ul></>
+            <><b>Worth checking (optional, publishing still works)</b><ul className="rules">{issues.map((x, i) => <li key={i}>{x.message} <span className="ms">({SECTION[x.step] ?? 'above'})</span></li>)}</ul></>
           ) : <span className="t-g"><b>Ready to publish.</b> {students} students in {chosen.map((s) => s.name).join(', ')} will get an email.</span>}
         </div>
       )}

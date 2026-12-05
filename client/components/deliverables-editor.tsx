@@ -78,7 +78,7 @@ export function DeliverablesEditor<T extends { deliverables: Item[] }>({ assessm
                 })}</div>
                 <span className="ms">Up to</span>
                 <select className="in" style={{ width: 'auto' }} aria-label={`Item ${i + 1} number of files`} value={r.config.maxFiles as number} onChange={(e) => cfg(i, { maxFiles: Number(e.target.value) })}>{[1, 2, 3, 5, 10].map((n) => <option key={n} value={n}>{n} file{n > 1 ? 's' : ''}</option>)}</select>
-                <select className="in" style={{ width: 'auto' }} aria-label={`Item ${i + 1} size limit`} value={r.config.maxMb as number} onChange={(e) => cfg(i, { maxMb: Number(e.target.value) })}>{[5, 10, 25, 50].map((n) => <option key={n} value={n}>{n} MB</option>)}</select>
+                <select className="in" style={{ width: 'auto' }} aria-label={`Item ${i + 1} size limit`} value={r.config.maxMb as number} onChange={(e) => cfg(i, { maxMb: Number(e.target.value) })}>{[5, 10, 25, 50].map((n) => <option key={n} value={n}>{n} MB each</option>)}</select>
               </div>
             )}
             {r.kind === 'text' && (
