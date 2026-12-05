@@ -434,7 +434,9 @@ export class EvaluationService implements OnModuleInit {
     }
     for (const e of evals) {
       const pct = best.get(e.submissionId) ?? 0;
-      await this.db.evaluation.update({ where: { id: e.id }, data: { similarityPct: pct, penaltyPct: pct >= a.similarityThreshold ? a.similarityPenaltyPct : 0, needsReview: e.needsReview || pct >= a.similarityThreshold } });
+      // A penalty faculty cleared stays cleared; the match itself is still shown.
+      const over = pct >= a.similarityThreshold && !e.copyingClearedBy;
+      await this.db.evaluation.update({ where: { id: e.id }, data: { similarityPct: pct, penaltyPct: over ? a.similarityPenaltyPct : 0, needsReview: e.needsReview || over } });
       await this.recompute(e.id);
     }
     // Copying / plagiarism alert to faculty for every pair newly over the threshold (projects are marked one by one as they arrive).

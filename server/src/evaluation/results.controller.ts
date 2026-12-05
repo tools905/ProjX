@@ -177,7 +177,7 @@ export class ResultsController {
     return {
       id: e.id, ...owners.get(e.submissionId)!, state: e.state, final: e.final, total: e.total, summary: e.summary, truthVersion: e.truthVersion,
       needsReview: e.needsReview, version: e.version,
-      late: v.late ? { days: v.lateDays, pct: e.latePenaltyPct } : null, similarityPct: e.similarityPct, penaltyPct: e.penaltyPct, receipt: v.receiptCode, submittedAt: iso(v.submittedAt),
+      late: v.late ? { days: v.lateDays, pct: e.latePenaltyPct } : null, similarityPct: e.similarityPct, penaltyPct: e.penaltyPct, copyingCleared: e.copyingClearedBy ? { reason: e.copyingClearedReason ?? '' } : null, receipt: v.receiptCode, submittedAt: iso(v.submittedAt),
       scores: e.scores.map((s) => ({ id: s.id, name: s.name, max: s.max, score: s.score, scoreA: s.scoreA, scoreB: s.scoreB, red: s.red, reasoning: s.reasoning, evidence: s.evidence,
         adjusted: s.adjusted, adjustReason: s.adjustReason, standard: truth.criteria.find((c) => c.id === s.criterionId)?.guide ?? {},
         weightPct: truth.criteria.find((c) => c.id === s.criterionId)?.weightPct ?? null, outcome: truth.criteria.find((c) => c.id === s.criterionId)?.outcome?.code ?? null })),
@@ -201,7 +201,7 @@ export class ResultsController {
     await this.db.evaluation.updateMany({ where: { submissionId: e.submissionId, proposal: true }, data: { proposal: false } }); // an older unanswered proposal is set aside
     const t = (await this.truth.latest(e.assessmentId))!;
     const p = await this.db.evaluation.create({ data: { assessmentId: e.assessmentId, submissionId: e.submissionId, version: e.version, truthVersion: t.version, current: false, proposal: true, note,
-      latePenaltyPct: e.latePenaltyPct, penaltyPct: e.penaltyPct, similarityPct: e.similarityPct } });
+      latePenaltyPct: e.latePenaltyPct, penaltyPct: e.penaltyPct, similarityPct: e.similarityPct, copyingClearedBy: e.copyingClearedBy, copyingClearedReason: e.copyingClearedReason } });
     await this.evals.queue(p.id, u.id);
     return this.detail(u, id);
   }
@@ -224,6 +224,23 @@ export class ResultsController {
     }
     await this.db.evaluation.update({ where: { id: p.id }, data: { proposal: false } });
     return this.detail(u, cur?.id ?? p.id);
+  }
+
+  /** Faculty clear (or put back) the automatic copying penalty on one project, with a reason. Audited by the interceptor. */
+  @Post('evaluations/:id/copying')
+  @Can('grade.edit')
+  async copying(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const { clear, reason } = parse(z.object({ clear: z.boolean(), reason: z.string().trim().max(500).default('') })
+      .refine((x) => !x.clear || x.reason.length >= 5, { message: 'Say why you are clearing the copying penalty.', path: ['reason'] }), body);
+    const e = await this.evaluation(u, id);
+    const a = await this.db.assessment.findUniqueOrThrow({ where: { id: e.assessmentId }, select: { similarityThreshold: true, similarityPenaltyPct: true } });
+    const over = (e.similarityPct ?? 0) >= a.similarityThreshold;
+    await this.db.evaluation.update({ where: { id }, data: clear
+      ? { copyingClearedBy: u.id, copyingClearedReason: reason, penaltyPct: 0 }
+      : { copyingClearedBy: null, copyingClearedReason: null, penaltyPct: over ? a.similarityPenaltyPct : 0 } });
+    await this.evals.recompute(id);
+    await this.reports.audit(u, clear ? `CLEAR copying penalty: ${reason}` : 'RESTORE copying penalty', 'evaluation', id);
+    return this.detail(u, id);
   }
 
   /** Faculty adjust one criterion with a reason (audited by the interceptor, reason kept on the score). */

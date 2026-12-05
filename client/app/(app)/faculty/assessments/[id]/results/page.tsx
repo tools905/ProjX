@@ -21,7 +21,7 @@ type Score = { id: string; name: string; max: number; score: number; scoreA: num
 type DGr = { id: string; scoreId: string | null; who: string; text: string; state: string; ruling: string | null; clarification: string | null; createdAt?: string };
 interface Detail {
   id: string; name: string; members: string[]; people?: Person[]; team?: boolean; roll: string | null; final: number; total: number; summary: string | null; truthVersion: number; needsReview?: boolean; version?: number;
-  late: { days: number; pct: number } | null; similarityPct: number | null; penaltyPct: number; receipt: string; submittedAt: string;
+  late: { days: number; pct: number } | null; similarityPct: number | null; penaltyPct: number; copyingCleared?: { reason: string } | null; receipt: string; submittedAt: string;
   scores: Score[];
   contributions: { userId: string | null; name: string; parts: string[]; commits: number | null }[];
   similar: { with: string; pct: number; passages: string[] }[];
@@ -333,6 +333,7 @@ function Profile({ id, order, go, row, of, threshold, onClose, onChanged }: { id
             <h3 style={{ margin: 0 }}>Copying and plagiarism check</h3>
             <span className="ms">Every project is compared with every other one in this assessment (8-word passages, starter files excluded). Above {d.copyingRule?.threshold ?? threshold}% matching text, {d.copyingRule?.penaltyPct ?? 0}% comes off the total automatically and you get an alert.</span>
             {!d.similar.length && <span className="pill g" style={{ alignSelf: 'flex-start' }}>No matching text found</span>}
+            {(d.penaltyPct > 0 || d.copyingCleared) && <CopyingDecision d={d} evalId={id} onChanged={(x) => { setData(x); onChanged(); }} />}
           </section>
           {d.similar.length > 0 && (
             <section className="dcol" style={{ gap: 8 }}><h3 style={{ margin: 0 }}>Matching text in other projects</h3>
@@ -502,6 +503,30 @@ function InlineMark({ row, i, onClose, onSaved }: { row: Row; i: number; onClose
  * Re-evaluate this project with a comment (5 Dec 2026): the AI marks the whole project again with the note; the new
  * marks wait beside the old ones until faculty keep one.
  */
+/** Faculty decide on the automatic copying penalty: clear it with a reason (e.g. allowed shared code), or put it back. */
+function CopyingDecision({ d, evalId, onChanged }: { d: Detail; evalId: string; onChanged: (x: Detail) => void }) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function send(clear: boolean) {
+    setBusy(true);
+    try { onChanged(await api<Detail>(`/v1/evaluations/${evalId}/copying`, json('POST', { clear, reason }))); toast(clear ? 'Copying penalty cleared' : 'Copying penalty put back'); setOpen(false); setReason(''); }
+    catch (e) { toast(errText(e)); } finally { setBusy(false); }
+  }
+  if (d.copyingCleared) return (
+    <div className="lrow" data-testid="copying-cleared" style={{ gap: 8 }}><span className="pill g">Penalty cleared by faculty</span><span className="ms" style={{ flex: 1 }}>“{d.copyingCleared.reason}”</span>
+      <button className="abtn" disabled={busy} onClick={() => send(false)}>Put penalty back</button></div>
+  );
+  if (!open) return <button className="btn sm" style={{ alignSelf: 'flex-start' }} data-testid="copying-clear" onClick={() => setOpen(true)}>Clear the −{d.penaltyPct}% penalty…</button>;
+  return (
+    <form className="dcol" style={{ gap: 6 }} onSubmit={(e) => { e.preventDefault(); send(true); }}>
+      <textarea className="in" rows={2} aria-label="Why clear the copying penalty" placeholder="Why? e.g. both used the starter code we gave out" value={reason} onChange={(e) => setReason(e.target.value)} />
+      <div style={{ display: 'flex', gap: 8 }}><button className="btn sm" disabled={busy || reason.trim().length < 5}>Clear penalty</button><button type="button" className="abtn" onClick={() => setOpen(false)}>Cancel</button></div>
+    </form>
+  );
+}
+
 function Reevaluate({ d, evalId, onChanged }: { d: Detail; evalId: string; onChanged: (x: Detail) => void }) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
@@ -513,7 +538,7 @@ function Reevaluate({ d, evalId, onChanged }: { d: Detail; evalId: string; onCha
     try { onChanged(await api<Detail>(path, json('POST', body))); toast(done); setOpen(false); setNote(''); } catch (e) { toast(errText(e)); } finally { setBusy(false); }
   }
   if (p && p.state !== 'done') return (
-    <section className="banner" data-testid="reeval-running"><span>{p.state === 'failed' ? `Re-evaluation failed: ${p.error ?? 'try again'}.` : 'Re-evaluating with your comment… this takes about a minute.'} <span className="ms">“{p.note}”</span></span></section>
+    <section className="banner" data-testid="reeval-running"><span>{p.state === 'failed' ? `Re-evaluation failed: ${p.error ?? 'try again'}.` : 'Re-evaluating with your comment… this takes a minute or two.'} <span className="ms">“{p.note}”</span></span></section>
   );
   if (p) return (
     <section className="card" data-testid="reeval-compare" style={{ display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--s2)' }}>
