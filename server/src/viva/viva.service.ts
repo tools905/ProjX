@@ -16,6 +16,7 @@ export type VivaQuestion = { text: string; about: string };
 const QUESTIONS_SCHEMA: Schema = { type: 'object', properties: { questions: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, about: { type: 'string', description: 'own_part | project | design | testing | sources' } } } } } };
 const SCORE_SCHEMA: Schema = { type: 'object', properties: {
   score: { type: 'number', description: '0 to 10' }, reasoning: { type: 'string' },
+  authorship: { type: 'number', description: '0 to 100: how confident you are that this student did this work and understands it' },
   evidence: { type: 'array', items: { type: 'object', properties: { quote: { type: 'string', description: 'The student’s words, verbatim from the transcript' }, question: { type: 'string' } } } } } };
 
 /**
@@ -60,12 +61,12 @@ export class VivaService implements OnModuleInit {
   async tick() {
     await this.ensure();
     const now = new Date();
-    for (const s of await this.db.vivaSession.findMany({ where: { status: 'scheduled', opensAt: { lte: now } }, take: 50 })) await this.open(s.id).catch((e) => this.log.error(`open ${s.id}: ${(e as Error).message}`));
-    for (const s of await this.db.vivaSession.findMany({ where: { status: 'open', remindedClose: false, closesAt: { lte: new Date(now.getTime() + 3 * H), gt: now } }, take: 50 })) {
+    for (const s of await this.db.vivaSession.findMany({ where: { practice: false, status: 'scheduled', opensAt: { lte: now } }, take: 50 })) await this.open(s.id).catch((e) => this.log.error(`open ${s.id}: ${(e as Error).message}`));
+    for (const s of await this.db.vivaSession.findMany({ where: { practice: false, status: 'open', remindedClose: false, closesAt: { lte: new Date(now.getTime() + 3 * H), gt: now } }, take: 50 })) {
       await this.db.vivaSession.update({ where: { id: s.id }, data: { remindedClose: true } });
       await this.mail(s.userId, s.assessmentId, 'viva.closing', 'Your viva closes in 3 hours', 'You haven’t taken your AI viva yet. It closes in about 3 hours, and it can’t be taken after that.');
     }
-    for (const s of await this.db.vivaSession.findMany({ where: { status: { in: ['open', 'in_progress'] }, closesAt: { lte: now } }, take: 50 })) await this.close(s.id);
+    for (const s of await this.db.vivaSession.findMany({ where: { practice: false, status: { in: ['open', 'in_progress'] }, closesAt: { lte: now } }, take: 50 })) await this.close(s.id);
     return { ok: true };
   }
 
@@ -91,8 +92,10 @@ export class VivaService implements OnModuleInit {
     await this.db.vivaSession.update({ where: { id: s.id }, data: { status: 'missed', score: 0, scoring: 'done', reasoning: 'The viva was not taken before the window closed.' } });
   }
 
-  /** Ends the viva and queues the scoring (idempotent). */
+  /** Ends the viva and queues the scoring (idempotent). A practice viva is never scored (BR-21). */
   async finish(sessionId: string) {
+    const cur = await this.db.vivaSession.findUniqueOrThrow({ where: { id: sessionId } });
+    if (cur.practice) return this.db.vivaSession.update({ where: { id: sessionId }, data: { status: 'done', endedAt: new Date() } });
     const s = await this.db.vivaSession.update({ where: { id: sessionId }, data: { status: 'done', endedAt: new Date(), scoring: 'queued' } });
     await this.q.send('viva.score', { sessionId: s.id, ownerId: s.userId });
     return s;
@@ -171,9 +174,10 @@ Rules: after an answer you may ask at most ONE short follow-up if the answer is 
     const transcript = turns.map((t) => `${t.role === 'ai' ? 'EXAMINER' : 'STUDENT'}: ${t.text}`).join('\n').slice(0, 20_000);
     const system = `You mark a spoken viva from its transcript only. The transcript came from speech recognition, so ignore spelling, grammar, accent and filler words: judge meaning only. Score 0-10 for how well the student shows they understand and can explain their own project:
 9-10 precise, specific answers with reasons and trade-offs; 7-8 mostly correct and specific; 5-6 general or partly correct; 3-4 vague, confused or contradicts itself; 0-2 cannot answer or clearly did not do the work. Unanswered questions count against the score. The warm-up line is not scored.
+Also give authorship 0-100: how confident you are that this student did this work themselves and understands it (specific, consistent answers about their own choices = high; generic, evasive or contradictory answers = low).
 Give a 2-4 sentence reasoning and up to 3 short verbatim quotes of the student's words as evidence, each with the question it answered.`;
     const user = `PROJECT: ${a.title}\nRUBRIC (context only): ${a.criteria.map((c) => c.name).join('; ')}\n\nQUESTIONS\n${qs.map((q, i) => `${i + 1}. ${q.text}`).join('\n')}\n\nTRANSCRIPT\n${transcript}`;
-    type R = { score?: number; reasoning?: string; evidence?: { quote?: string; question?: string }[] };
+    type R = { score?: number; reasoning?: string; authorship?: number; evidence?: { quote?: string; question?: string }[] };
     const clamp = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? Math.max(0, Math.min(10, x)) : null);
     try {
       const [ra, rb] = await Promise.all([this.ai.json<R>('viva.score', 'a', system, user, SCORE_SCHEMA), this.ai.json<R>('viva.score', 'b', system, user, SCORE_SCHEMA)]);
@@ -183,7 +187,9 @@ Give a 2-4 sentence reasoning and up to 3 short verbatim quotes of the student's
       // A quote must really be in the transcript (no invented evidence).
       const evidence = [...(ra.evidence ?? []), ...(rb.evidence ?? [])].filter((x) => typeof x?.quote === 'string' && x.quote.length > 4 && said.includes(x.quote.toLowerCase().slice(0, 40)))
         .slice(0, 3).map((x) => ({ quote: x.quote!.slice(0, 300), question: String(x.question ?? '').slice(0, 300) }));
+      const au = [ra.authorship, rb.authorship].filter((x): x is number => typeof x === 'number' && Number.isFinite(x)).map((x) => Math.max(0, Math.min(100, x)));
       await this.db.vivaSession.update({ where: { id: s.id }, data: { scoreA: sa, scoreB: sb, score: Math.round(((sa + sb) / 2) * 2) / 2, red: Math.abs(sa - sb) > 1,
+        authorship: au.length ? Math.round(au.reduce((x, y) => x + y, 0) / au.length) : null,
         reasoning: String(ra.reasoning ?? rb.reasoning ?? '').slice(0, 1500), evidence: evidence as unknown as Prisma.InputJsonValue, scoring: 'done' } });
       return { score: (sa + sb) / 2 };
     } catch (e) {
@@ -198,10 +204,29 @@ Give a 2-4 sentence reasoning and up to 3 short verbatim quotes of the student's
     await this.email.send(u.email, kind, `${subject}: ${a.title}`, [`Hi ${u.name.split(' ')[0]},`, text], { label: 'Open the viva', url: `${env.WEB_ORIGIN}/student/assessments/${assessmentId}/viva` }).catch((e) => this.log.warn(`mail ${kind}: ${(e as Error).message}`));
   }
 
-  /** The student's own latest session for an assessment (not superseded). */
-  async mine(assessmentId: string, userId: string) {
+  /**
+   * The student's practice viva (BR-21): one per student per assessment, open at once for 7 days, standard questions,
+   * never scored and never shown to faculty. Stored with submissionId = assessment id and version 0.
+   */
+  async practice(assessmentId: string, userId: string) {
+    const ex = await this.db.vivaSession.findFirst({ where: { assessmentId, userId, practice: true } });
+    if (ex) return ex;
+    const a = await this.db.assessment.findUniqueOrThrow({ where: { id: assessmentId }, select: { viva: true } });
+    const qs: VivaQuestion[] = [
+      { text: 'In one or two sentences, what does your project do?', about: 'project' },
+      { text: 'What is one decision you made while building it, and why?', about: 'design' },
+      { text: 'How would you check that it works correctly?', about: 'testing' },
+    ].slice(0, Math.max(2, Math.min(3, vivaOf(a).questions)));
+    const now = new Date();
+    return this.db.vivaSession.upsert({ where: { submissionId_version_userId: { submissionId: assessmentId, version: 0, userId } }, update: {},
+      create: { assessmentId, submissionId: assessmentId, version: 0, userId, practice: true, status: 'open', notifiedOpen: true, remindedClose: true, opensAt: now, closesAt: new Date(now.getTime() + 7 * 24 * H), questions: qs as unknown as Prisma.InputJsonValue } });
+  }
+
+  /** The student's own latest session for an assessment (not superseded); `practice` = their practice viva. */
+  async mine(assessmentId: string, userId: string, practice = false) {
+    if (practice) return this.practice(assessmentId, userId);
     await this.ensure(assessmentId);
-    const s = await this.db.vivaSession.findFirst({ where: { assessmentId, userId, status: { not: 'superseded' } }, orderBy: { version: 'desc' } });
+    const s = await this.db.vivaSession.findFirst({ where: { assessmentId, userId, practice: false, status: { not: 'superseded' } }, orderBy: { version: 'desc' } });
     // A window that opened between ticks opens now, so the student never waits for the cron.
     if (s?.status === 'scheduled' && s.opensAt <= new Date()) { await this.open(s.id); return this.db.vivaSession.findUnique({ where: { id: s.id } }); }
     if (s && ['open', 'in_progress'].includes(s.status) && s.closesAt <= new Date()) { await this.close(s.id); return this.db.vivaSession.findUnique({ where: { id: s.id } }); }

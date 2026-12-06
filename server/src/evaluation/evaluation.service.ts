@@ -331,6 +331,8 @@ export class EvaluationService implements OnModuleInit {
       if (e.proposal) { await this.notifyReevaluated(e.assessmentId, done.final, people.map((p) => p.name), (await this.db.evaluation.findFirst({ where: { submissionId: sub.id, current: true } }))?.id ?? e.id); return { ok: true }; }
       await this.notifyEvaluated(e.assessmentId, done.final, truth.criteria.reduce((n, c) => n + c.marks, 0), people.map((p) => p.name), needsReview, e.id);
       await this.maybeSimilarity(e.assessmentId);
+      // Citations, web matches and code similarity run on their own (integrity.service.ts); a failure there never fails marking.
+      await this.q.send('integrity.check', { evaluationId: e.id, ownerId: 'system' }).catch((x) => this.log.warn(`integrity queue: ${(x as Error).message}`));
       return { ok: true };
     } catch (err) {
       this.log.error(`evaluation ${e.id} failed: ${(err as Error).message}`);

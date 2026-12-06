@@ -53,6 +53,12 @@ const schema = z.object({
   /** AI viva: Gemini Live model and the WebSocket the browser connects to with a short-lived token (needs GEMINI_API_KEY). Without a key the viva runs in browser voice mode. */
   GEMINI_LIVE_MODEL: z.string().default('gemini-3.8-live'),
   GEMINI_LIVE_WS: z.string().default('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained'),
+  /** Web check: Tavily search API (free plan: 1,000 searches a month, no card). Unset = the web check is skipped. */
+  TAVILY_API_KEY: z.string().optional(),
+  /** Searches per project for the web check (each is one Tavily credit). */
+  WEB_CHECK_SENTENCES: z.coerce.number().int().min(1).max(10).default(5),
+  /** Polite contact for Crossref/OpenAlex ("mailto" pool, faster and kinder to their API). */
+  CROSSREF_MAILTO: z.string().default('projx@example.com'),
   GEMINI_MODEL_B: z.string().default('gemini-3.1-flash-lite'),
   /** Used when a model stays overloaded (503) or is unavailable (404) after retries. */
   GEMINI_MODEL_FALLBACK: z.string().default('gemini-flash-lite-latest'),
