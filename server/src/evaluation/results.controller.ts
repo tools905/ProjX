@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpStatus, Inject, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
+import { DEFAULT_VIVA, overallPct, type VivaConfig } from '@projx/shared';
 import { AiService } from '../ai/ai.service';
 import { Can, CurrentUser } from '../auth/decorators';
 import type { AuthUser } from '../auth/request-context';
@@ -175,7 +176,7 @@ export class ResultsController {
       scores: pr.scores.map((s) => ({ name: s.name, score: s.score, max: s.max, reasoning: s.reasoning, evidence: s.evidence })) } : null;
     const people = new Map((await this.db.user.findMany({ where: { id: { in: history.map((g) => g.raisedBy) } } })).map((x) => [x.id, x.name]));
     return {
-      id: e.id, ...owners.get(e.submissionId)!, state: e.state, final: e.final, total: e.total, summary: e.summary, truthVersion: e.truthVersion,
+      id: e.id, submissionId: e.submissionId, ...owners.get(e.submissionId)!, state: e.state, final: e.final, total: e.total, summary: e.summary, truthVersion: e.truthVersion,
       needsReview: e.needsReview, version: e.version,
       late: v.late ? { days: v.lateDays, pct: e.latePenaltyPct } : null, similarityPct: e.similarityPct, penaltyPct: e.penaltyPct, copyingCleared: e.copyingClearedBy ? { reason: e.copyingClearedReason ?? '' } : null, receipt: v.receiptCode, submittedAt: iso(v.submittedAt),
       scores: e.scores.map((s) => ({ id: s.id, name: s.name, max: s.max, score: s.score, scoreA: s.scoreA, scoreB: s.scoreB, red: s.red, reasoning: s.reasoning, evidence: s.evidence,
@@ -370,9 +371,21 @@ export class StudentGradesController {
         scores: e.scores.map((s) => ({ id: s.id, name: s.name, max: s.max, score: s.adjusted ?? s.score, reasoning: s.reasoning, evidence: s.evidence, adjustReason: s.adjusted != null ? s.adjustReason : null,
           weightPct: crit(s.criterionId)?.weightPct ?? null, outcome: crit(s.criterionId)?.outcome ? { code: crit(s.criterionId)!.outcome!.code, statement: crit(s.criterionId)!.outcome!.statement } : null })),
         attainment: truth ? attainment(truth, e.scores.map((s) => ({ criterionId: s.criterionId, score: s.adjusted ?? s.score, max: s.max }))) : null,
+        viva: await this.vivaResult(id, u.id, a.viva, e.final, e.scores.reduce((n, s) => n + s.max, 0)),
       },
       grievances: (await grievanceHistory(this.db, e.submissionId, e.scores)).map((g) => ({ id: g.id, scoreId: g.scoreId, text: g.text, state: g.state, ruling: g.ruling, mine: g.raisedBy === u.id })),
     };
+  }
+
+  /** The student's viva mark and overall mark (project % mixed with the viva by its weight), when the viva is on. */
+  private async vivaResult(assessmentId: string, userId: string, viva: unknown, final: number | null, max: number) {
+    const cfg = { ...DEFAULT_VIVA, ...((viva ?? {}) as Partial<VivaConfig>) };
+    if (!cfg.enabled) return null;
+    const v = await this.db.vivaSession.findFirst({ where: { assessmentId, userId, status: { not: 'superseded' } }, orderBy: { version: 'desc' } });
+    const score = v && v.scoring === 'done' ? (v.adjusted ?? v.score) : null;
+    const projectPct = final != null && max ? (100 * final) / max : null;
+    return { status: v?.status ?? null, score, weightPct: cfg.weightPct ?? 20, reasoning: v?.scoring === 'done' ? (v.adjusted != null ? v.adjustReason : v.reasoning) : null,
+      evidence: v?.scoring === 'done' && v.adjusted == null ? v.evidence : [], projectPct: projectPct == null ? null : Math.round(projectPct * 10) / 10, overallPct: overallPct(projectPct, score, cfg.weightPct ?? 20) };
   }
 
   @Post(':id/grievances')

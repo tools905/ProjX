@@ -1,0 +1,288 @@
+'use client';
+import Link from 'next/link';
+import { use, useEffect, useRef, useState } from 'react';
+import { RoleGate } from '@/components/role-gate';
+import { ErrorCard, Loading, errText, useConfirm, useToast } from '@/components/ui';
+import { vivaWhen, type VivaInfo } from '@/components/viva-card';
+import { api } from '@/lib/api';
+import { countdown } from '@/lib/format';
+import { json, useApi } from '@/lib/hooks';
+
+type Start =
+  | { mode: 'live'; token: string; model: string; wsUrl: string; lengthMin: number; total: number; startedAt: string }
+  | { mode: 'browser'; lengthMin: number; total: number; startedAt: string; done: boolean; index: number; question: string | null };
+
+/** AI viva (pilot, 6 Dec 2026): consent, mic and camera check, then a spoken viva. Camera on; only a few snapshots are kept. */
+export default function VivaPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = use(params);
+  return <RoleGate role="student"><Viva id={id} /></RoleGate>;
+}
+
+function Viva({ id }: { id: string }) {
+  const { data: v, error, loading, reload } = useApi<VivaInfo>(`/v1/student/assessments/${id}/viva`);
+  const [stage, setStage] = useState<'intro' | 'check' | 'run' | 'end'>('intro');
+  const [stream, setStream] = useState<MediaStream | null>(null);
+  const [start, setStart] = useState<Start | null>(null);
+  const toast = useToast();
+  useEffect(() => () => stream?.getTracks().forEach((t) => t.stop()), [stream]);
+  if (loading && !v) return <main className="wrap"><Loading /></main>;
+  if (error || !v) return <main className="wrap"><ErrorCard error={error} retry={reload} /></main>;
+  const back = <Link className="back" href={`/student/assessments/${id}`}>← Assessment</Link>;
+  if (!v.enabled) return <main className="wrap">{back}<section className="card"><h1>No viva</h1><p className="ms">This assessment has no AI viva.</p></section></main>;
+  const s = v.session;
+  if (stage === 'end' || s?.status === 'done') return <main className="wrap">{back}<section className="card" data-testid="viva-done"><h1>Viva done</h1>
+    <p style={{ marginBottom: 0 }}>Thank you. Your answers are saved. Two AI models mark them from the transcript, and your faculty check the marks. You’ll see your viva mark when results are published.</p></section></main>;
+  if (!s) return <main className="wrap">{back}<section className="card"><h1>AI viva</h1><p className="ms" style={{ marginBottom: 0 }}>Your viva opens 24 hours after your team submits.</p></section></main>;
+  if (s.status === 'scheduled') return <main className="wrap">{back}<section className="card"><h1>AI viva</h1><p style={{ marginBottom: 0 }}>Opens <b>{vivaWhen(s.opensAt)}</b> ({countdown(s.opensAt)}). You’ll get an email.</p></section></main>;
+  if (s.status === 'missed' || s.status === 'superseded') return <main className="wrap">{back}<section className="card"><h1>Viva closed</h1><p className="ms" style={{ marginBottom: 0 }}>The viva window closed on {vivaWhen(s.closesAt)}.</p></section></main>;
+
+  if (stage === 'intro') return (
+    <main className="wrap">{back}
+      <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="viva-intro">
+        <h1 style={{ margin: 0 }}>AI viva</h1>
+        <p style={{ margin: 0 }}>Open until <b>{vivaWhen(s.closesAt)}</b> ({countdown(s.closesAt)}). {s.status === 'in_progress' ? 'You started this viva; you can rejoin and carry on.' : ''}</p>
+        <ul className="rules" style={{ margin: 0 }}>
+          <li>An AI examiner asks you {v.questions} spoken questions about your project, one at a time. About {v.lengthMin} minutes.</li>
+          <li>Answer aloud in your own words. Only what you say is marked: accent and grammar don’t count.</li>
+          <li>Your camera stays on. A few photos are kept as proof that you took it; no video is recorded. What you say is kept as text.</li>
+          <li>One attempt. If the connection drops, come back to this page and rejoin before the window closes.</li>
+          <li>Use a quiet room, Chrome or Edge, and headphones if you have them.</li>
+        </ul>
+        <div className="acts" style={{ justifyContent: 'flex-start', margin: 0 }}>
+          <button className="btn p" data-testid="viva-agree" onClick={async () => {
+            try { await api(`/v1/student/assessments/${id}/viva/consent`, json('POST')); setStage('check'); } catch (e) { toast(errText(e)); }
+          }}>I agree, check my mic and camera</button>
+        </div>
+      </section>
+    </main>
+  );
+
+  if (stage === 'check') return <main className="wrap">{back}<DeviceCheck camera={v.requireCamera !== false} onReady={async (st) => {
+    setStream(st);
+    try { setStart(await api<Start>(`/v1/student/assessments/${id}/viva/start`, json('POST'))); setStage('run'); } catch (e) { toast(errText(e)); }
+  }} /></main>;
+
+  return <main className="wrap">{start && stream && (start.mode === 'live'
+    ? <LiveViva id={id} start={start} stream={stream} onEnd={() => { stream.getTracks().forEach((t) => t.stop()); setStage('end'); }} />
+    : <BrowserViva id={id} start={start} stream={stream} onEnd={() => { stream.getTracks().forEach((t) => t.stop()); setStage('end'); }} />)}</main>;
+}
+
+/** Mic and camera permission, a live preview and a level meter. */
+function DeviceCheck({ camera, onReady }: { camera: boolean; onReady: (s: MediaStream) => void }) {
+  const [st, setSt] = useState<MediaStream | null>(null);
+  const [err, setErr] = useState('');
+  const [level, setLevel] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    let raf = 0; let ctx: AudioContext | null = null; let cancelled = false;
+    navigator.mediaDevices?.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: camera ? { width: 320, height: 240 } : false })
+      .then((s) => {
+        if (cancelled) { s.getTracks().forEach((t) => t.stop()); return; }
+        setSt(s); if (video.current) video.current.srcObject = s;
+        ctx = new AudioContext(); const an = ctx.createAnalyser(); ctx.createMediaStreamSource(s).connect(an);
+        const buf = new Uint8Array(an.fftSize);
+        const tick = () => { an.getByteTimeDomainData(buf); let m = 0; for (const x of buf) m = Math.max(m, Math.abs(x - 128)); setLevel(Math.min(1, m / 60)); raf = requestAnimationFrame(tick); };
+        tick();
+      })
+      .catch(() => setErr(camera ? 'We need your microphone and camera. Allow them in the browser’s address bar, then reload this page.' : 'We need your microphone. Allow it in the browser’s address bar, then reload this page.'));
+    return () => { cancelled = true; cancelAnimationFrame(raf); ctx?.close().catch(() => undefined); };
+  }, [camera]);
+  return (
+    <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="viva-check">
+      <h1 style={{ margin: 0 }}>Check your mic{camera ? ' and camera' : ''}</h1>
+      {err && <div className="banner warn" role="alert"><span>{err}</span></div>}
+      <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+        {camera && <video ref={video} autoPlay muted playsInline style={{ width: 240, height: 180, borderRadius: 10, background: '#111', objectFit: 'cover' }} />}
+        <div style={{ flex: 1, minWidth: 200 }}>
+          <span className="lbl">Say something: the bar should move</span>
+          <div style={{ height: 10, background: 'var(--s2)', borderRadius: 6, overflow: 'hidden' }}><div style={{ width: `${Math.round(level * 100)}%`, height: '100%', background: 'var(--accent, #c6e06a)', transition: 'width .08s' }} /></div>
+        </div>
+      </div>
+      <div className="acts" style={{ justifyContent: 'flex-start', margin: 0 }}>
+        <button className="btn p" disabled={!st || busy} data-testid="viva-begin" onClick={() => { setBusy(true); onReady(st!); }}>{busy ? 'Starting…' : 'Start the viva'}</button>
+      </div>
+    </section>
+  );
+}
+
+/** Small JPEG from the camera (no video is recorded). */
+async function snap(id: string, stream: MediaStream) {
+  const track = stream.getVideoTracks()[0]; if (!track) return;
+  const v = document.createElement('video'); v.srcObject = new MediaStream([track]); v.muted = true; await v.play().catch(() => undefined);
+  await new Promise((r) => setTimeout(r, 300));
+  const c = document.createElement('canvas'); c.width = 320; c.height = 240; c.getContext('2d')!.drawImage(v, 0, 0, 320, 240);
+  await api(`/v1/student/assessments/${id}/viva/snapshot`, json('POST', { image: c.toDataURL('image/jpeg', 0.6) })).catch(() => undefined);
+}
+
+function useClock(startedAt: string, lengthMin: number) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const left = Math.max(0, new Date(startedAt).getTime() + (lengthMin + 1) * 60_000 - now);
+  return { left, label: `${Math.floor(left / 60_000)}:${String(Math.floor((left % 60_000) / 1000)).padStart(2, '0')}` };
+}
+
+function Shell({ stream, clock, total, at, status, children, onEnd }: { stream: MediaStream; clock: string; total: number; at: number; status: string; children: React.ReactNode; onEnd: () => void }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const { confirm, node } = useConfirm();
+  useEffect(() => { if (video.current) video.current.srcObject = stream; }, [stream]);
+  return (
+    <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }} data-testid="viva-run">
+      <div className="ch"><h1 style={{ margin: 0 }}>AI viva</h1><span className="pill n mono">{clock} left</span></div>
+      <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <video ref={video} autoPlay muted playsInline style={{ width: 200, height: 150, borderRadius: 10, background: '#111', objectFit: 'cover' }} />
+        <div style={{ flex: 1, minWidth: 260, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <span className="ms">Question {Math.min(at + 1, total)} of {total} · {status}</span>
+          {children}
+        </div>
+      </div>
+      <div className="acts" style={{ margin: 0 }}><button className="btn" onClick={async () => { if (await confirm('End the viva now? You can’t take it again, and questions you haven’t answered count as unanswered.', 'End viva', true)) onEnd(); }}>End viva</button></div>
+      {node}
+    </section>
+  );
+}
+
+/** Browser voice: the question is read aloud (speech synthesis) and the answer is heard by the browser's speech recognition. */
+function BrowserViva({ id, start, stream, onEnd }: { id: string; start: Extract<Start, { mode: 'browser' }>; stream: MediaStream; onEnd: () => void }) {
+  const [q, setQ] = useState({ index: start.index, question: start.question, done: start.done });
+  const [said, setSaid] = useState('');
+  const [typed, setTyped] = useState('');
+  const [secs, setSecs] = useState(75);
+  const [busy, setBusy] = useState(false);
+  const rec = useRef<{ stop: () => void } | null>(null);
+  const finalText = useRef('');
+  const clock = useClock(start.startedAt, start.lengthMin);
+  const toast = useToast();
+  const SR = typeof window !== 'undefined' ? ((window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any }).SpeechRecognition ?? (window as unknown as { webkitSpeechRecognition?: new () => any }).webkitSpeechRecognition) : undefined;
+
+  async function finish() { rec.current?.stop(); speechSynthesis.cancel(); await api(`/v1/student/assessments/${id}/viva/finish`, json('POST')).catch(() => undefined); onEnd(); }
+  async function submit() {
+    if (busy) return; setBusy(true); rec.current?.stop();
+    const text = (SR ? finalText.current : typed).trim();
+    try {
+      const r = await api<{ done: boolean; index: number; question: string | null }>(`/v1/student/assessments/${id}/viva/answer`, json('POST', { index: q.index, text }));
+      if (r.done) { onEnd(); return; }
+      setQ(r);
+    } catch (e) { toast(errText(e)); } finally { setBusy(false); }
+  }
+  useEffect(() => { snap(id, stream); }, [id, stream]);
+  useEffect(() => { if (q.done) { onEnd(); return; } if (q.index === 2) snap(id, stream); }, [q.index]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (clock.left === 0) finish(); }, [clock.left === 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Ask the question aloud, then listen.
+  useEffect(() => {
+    if (!q.question) return;
+    finalText.current = ''; setSaid(''); setTyped(''); setSecs(75);
+    const u = new SpeechSynthesisUtterance(q.question); u.lang = 'en-IN'; u.rate = 0.95;
+    let r: any = null; let stopped = false;
+    const listen = () => {
+      if (!SR || stopped) return;
+      r = new SR(); r.lang = 'en-IN'; r.continuous = true; r.interimResults = true;
+      r.onresult = (e: any) => { let fin = '', tmp = ''; for (let i = 0; i < e.results.length; i++) (e.results[i].isFinal ? (fin += e.results[i][0].transcript + ' ') : (tmp += e.results[i][0].transcript)); finalText.current = fin; setSaid(fin + tmp); };
+      r.onend = () => { if (!stopped) { try { r.start(); } catch { /* already running */ } } }; // Chrome stops after a pause: keep listening
+      r.start();
+    };
+    rec.current = { stop: () => { stopped = true; try { r?.stop(); } catch { /* not running */ } } };
+    u.onend = listen; speechSynthesis.cancel(); speechSynthesis.speak(u);
+    const t = setInterval(() => setSecs((x) => x - 1), 1000);
+    return () => { clearInterval(t); rec.current?.stop(); };
+  }, [q.question]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (secs === 0) submit(); }, [secs === 0]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <Shell stream={stream} clock={clock.label} total={start.total} at={q.index} status={SR ? (said ? 'listening' : 'speak your answer') : 'type your answer'} onEnd={finish}>
+      <p style={{ fontSize: 18, margin: 0 }} data-testid="viva-question"><b>{q.question}</b></p>
+      <div className="ms">{secs}s for this answer</div>
+      {SR
+        ? <div className="card" style={{ background: 'var(--s2)', minHeight: 70 }} aria-live="polite">{said || <span className="ms">Your words appear here as you speak…</span>}</div>
+        : <><div className="banner warn"><span>This browser can’t hear you, so type your answer. Chrome or Edge works best.</span></div>
+          <textarea className="in" rows={4} value={typed} onChange={(e) => setTyped(e.target.value)} onPaste={(e) => e.preventDefault()} aria-label="Your answer" /></>}
+      <div className="acts" style={{ justifyContent: 'flex-start', margin: 0 }}>
+        <button className="btn" onClick={() => { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(q.question ?? ''); u.lang = 'en-IN'; speechSynthesis.speak(u); }}>Repeat question</button>
+        <button className="btn p" disabled={busy} onClick={submit} data-testid="viva-next">{q.index + 1 >= start.total ? 'Finish' : 'Next question'}</button>
+      </div>
+    </Shell>
+  );
+}
+
+/** Live voice with Gemini (short-lived token from our server): mic audio streams up, the examiner's voice streams back. */
+function LiveViva({ id, start, stream, onEnd }: { id: string; start: Extract<Start, { mode: 'live' }>; stream: MediaStream; onEnd: () => void }) {
+  const [status, setStatus] = useState('connecting');
+  const [lines, setLines] = useState<{ role: 'ai' | 'student'; text: string }[]>([]);
+  const [asked, setAsked] = useState(0);
+  const clock = useClock(start.startedAt, start.lengthMin);
+  const ended = useRef(false);
+  const ws = useRef<WebSocket | null>(null);
+  const toast = useToast();
+
+  async function finish() {
+    if (ended.current) return; ended.current = true;
+    ws.current?.close();
+    await api(`/v1/student/assessments/${id}/viva/finish`, json('POST')).catch(() => undefined);
+    onEnd();
+  }
+  useEffect(() => { if (clock.left === 0) finish(); }, [clock.left === 0]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const inCtx = new AudioContext({ sampleRate: 16000 });
+    const outCtx = new AudioContext({ sampleRate: 24000 });
+    let playAt = 0; const playing: AudioBufferSourceNode[] = [];
+    let ai = '', me = '';
+    const pending: { role: 'ai' | 'student'; text: string }[] = [];
+    const flushTurns = () => { if (!pending.length) return; const turns = pending.splice(0); api(`/v1/student/assessments/${id}/viva/turns`, json('POST', { turns })).catch(() => pending.unshift(...turns)); };
+    const push = (role: 'ai' | 'student', text: string) => {
+      const t = text.trim(); if (!t) return;
+      pending.push({ role, text: t }); setLines((l) => [...l.slice(-6), { role, text: t }]);
+      if (role === 'ai' && /\?/.test(t)) setAsked((n) => n + 1);
+      flushTurns();
+      if (role === 'ai' && /viva is complete/i.test(t)) setTimeout(finish, 2500);
+    };
+    const url = `${start.wsUrl}?access_token=${encodeURIComponent(start.token)}`;
+    const sock = new WebSocket(url); ws.current = sock;
+    let proc: ScriptProcessorNode | null = null;
+    sock.onopen = () => sock.send(JSON.stringify({ setup: { model: `models/${start.model}`, generationConfig: { responseModalities: ['AUDIO'] }, inputAudioTranscription: {}, outputAudioTranscription: {} } }));
+    sock.onmessage = async (ev) => {
+      const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : await (ev.data as Blob).text());
+      if (msg.setupComplete) {
+        setStatus('listening');
+        sock.send(JSON.stringify({ clientContent: { turns: [{ role: 'user', parts: [{ text: 'I am ready. Please start the viva.' }] }], turnComplete: true } }));
+        const src = inCtx.createMediaStreamSource(stream); proc = inCtx.createScriptProcessor(4096, 1, 1);
+        proc.onaudioprocess = (e) => {
+          if (sock.readyState !== 1) return;
+          const f = e.inputBuffer.getChannelData(0); const pcm = new Int16Array(f.length);
+          for (let i = 0; i < f.length; i++) pcm[i] = Math.max(-1, Math.min(1, f[i]!)) * 0x7fff;
+          let bin = ''; const b = new Uint8Array(pcm.buffer); for (let i = 0; i < b.length; i++) bin += String.fromCharCode(b[i]!);
+          sock.send(JSON.stringify({ realtimeInput: { audio: { data: btoa(bin), mimeType: 'audio/pcm;rate=16000' } } }));
+        };
+        src.connect(proc); proc.connect(inCtx.destination);
+        snap(id, stream);
+        return;
+      }
+      const sc = msg.serverContent; if (!sc) return;
+      if (sc.inputTranscription?.text) { if (ai) { push('ai', ai); ai = ''; } me += sc.inputTranscription.text; setStatus('hearing you'); }
+      if (sc.outputTranscription?.text) { if (me) { push('student', me); me = ''; } ai += sc.outputTranscription.text; setStatus('examiner speaking'); }
+      for (const p of sc.modelTurn?.parts ?? []) {
+        if (!p.inlineData?.data) continue;
+        const raw = atob(p.inlineData.data); const pcm = new Int16Array(raw.length / 2);
+        for (let i = 0; i < pcm.length; i++) pcm[i] = (raw.charCodeAt(2 * i) | (raw.charCodeAt(2 * i + 1) << 8)) << 16 >> 16;
+        const buf = outCtx.createBuffer(1, pcm.length, 24000); const ch = buf.getChannelData(0); for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i]! / 0x8000;
+        const node = outCtx.createBufferSource(); node.buffer = buf; node.connect(outCtx.destination);
+        playAt = Math.max(playAt, outCtx.currentTime); node.start(playAt); playAt += buf.duration; playing.push(node);
+      }
+      if (sc.interrupted) { playing.splice(0).forEach((n) => { try { n.stop(); } catch { /* done */ } }); playAt = 0; }
+      if (sc.turnComplete) { if (ai) { push('ai', ai); ai = ''; } setStatus('your turn'); }
+    };
+    sock.onerror = () => toast('The viva connection had a problem. If it stops, reload this page to rejoin.');
+    sock.onclose = () => { if (me) push('student', me); if (ai) push('ai', ai); flushTurns(); if (!ended.current) setStatus('disconnected: reload this page to rejoin'); };
+    // Two more photos during the viva.
+    const t1 = setTimeout(() => snap(id, stream), 120_000), t2 = setTimeout(() => snap(id, stream), 300_000);
+    return () => { clearTimeout(t1); clearTimeout(t2); proc?.disconnect(); sock.close(); inCtx.close().catch(() => undefined); outCtx.close().catch(() => undefined); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <Shell stream={stream} clock={clock.label} total={start.total} at={Math.max(0, asked - 1)} status={status} onEnd={finish}>
+      <div className="card" style={{ background: 'var(--s2)', minHeight: 120, display: 'flex', flexDirection: 'column', gap: 6 }} aria-live="polite">
+        {lines.length ? lines.map((l, i) => <div key={i}><b>{l.role === 'ai' ? 'Examiner' : 'You'}:</b> {l.text}</div>) : <span className="ms">The examiner will greet you in a moment. Speak naturally; you can ask them to repeat a question.</span>}
+      </div>
+    </Shell>
+  );
+}

@@ -124,6 +124,7 @@ export function AssessmentBuilder({ id }: { id: string }) {
         </section>
         <section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
           <h2 style={{ margin: 0 }}>4. Publish</h2>
+          <VivaSettings a={a} live={live} onSaved={(d) => { setData(d); toast('Viva settings saved'); }} />
           <PublishStep a={a} live={live} beforePublish={async () => { await flush(); await inflight.current; await beforeLeave.current(); }}
             onPublished={(n, failed) => { toast(`Published. ${n} student${n === 1 ? '' : 's'} notified.${failed ? ` ${failed} email${failed === 1 ? '' : 's'} could not be sent.` : ''}`); router.push('/faculty/assessments'); }} />
           <div className="cardfoot" style={{ marginTop: 0 }}>
@@ -481,5 +482,47 @@ function PublishStep({ a, live, onPublished, beforePublish }: { a: A; live: bool
         </Modal>
       )}
     </>
+  );
+}
+
+// ---------------- AI viva settings (pilot, 6 Dec 2026) ----------------
+/** On/off, weight, team focus, length, number of questions and the faculty's own questions. Locked after publish. */
+function VivaSettings({ a, live, onSaved }: { a: A; live: boolean; onSaved: (d: A) => void }) {
+  const toast = useToast();
+  const [v, setV] = useState<VivaConfig>({ enabled: false, weightPct: 20, teamFocus: 'own_and_project', ...a.viva });
+  const [bank, setBank] = useState((a.viva.bank ?? []).join('\n'));
+  const [busy, setBusy] = useState(false);
+  const dirty = JSON.stringify({ ...v, bank: undefined }) !== JSON.stringify({ enabled: false, weightPct: 20, teamFocus: 'own_and_project', ...a.viva, bank: undefined }) || bank !== (a.viva.bank ?? []).join('\n');
+  async function save() {
+    setBusy(true);
+    try {
+      const lines = bank.split('\n').map((x) => x.replace(/^\s*(-|\d+[.)])\s*/, '').trim()).filter((x) => x.length >= 3).slice(0, 20);
+      onSaved(await api<A>(`/v1/assessments/${a.id}/viva`, json('PUT', { ...v, bank: lines })));
+    } catch (e) { toast(errText(e)); } finally { setBusy(false); }
+  }
+  return (
+    <div className="card" style={{ background: 'var(--s2)', display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="viva-settings">
+      <label style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+        <input type="checkbox" checked={!!v.enabled} disabled={live} onChange={(e) => setV({ ...v, enabled: e.target.checked })} />
+        <span><b>AI viva</b> <span className="ms">A spoken viva opens 24 hours after each submission and stays open 24 hours. Camera on, one attempt.</span></span>
+      </label>
+      {v.enabled && <>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(160px,1fr))', gap: 12 }}>
+          <label><span className="lbl">Share of each student’s mark</span>
+            <select className="in" disabled={live} value={v.weightPct} onChange={(e) => setV({ ...v, weightPct: Number(e.target.value) })}>{[10, 15, 20, 25, 30, 40, 50].map((x) => <option key={x} value={x}>{x}%</option>)}</select></label>
+          <label><span className="lbl">Length</span>
+            <select className="in" disabled={live} value={v.lengthMin} onChange={(e) => setV({ ...v, lengthMin: Number(e.target.value) as VivaConfig['lengthMin'] })}>{[5, 6, 8].map((x) => <option key={x} value={x}>{x} minutes</option>)}</select></label>
+          <label><span className="lbl">Questions</span>
+            <select className="in" disabled={live} value={v.questions} onChange={(e) => setV({ ...v, questions: Number(e.target.value) as VivaConfig['questions'] })}>{[4, 6, 8].map((x) => <option key={x} value={x}>{x}</option>)}</select></label>
+          {a.mode === 'team' && <label><span className="lbl">Team members are asked about</span>
+            <select className="in" disabled={live} value={v.teamFocus} onChange={(e) => setV({ ...v, teamFocus: e.target.value as VivaConfig['teamFocus'] })}>
+              <option value="own_and_project">The parts they built + the whole project</option><option value="project">The whole project only</option></select></label>}
+        </div>
+        <label><span className="lbl">Your own viva questions (optional, one per line). The AI asks these first, then writes the rest from each submission.</span>
+          <textarea className="in" rows={4} disabled={live} value={bank} onChange={(e) => setBank(e.target.value)} placeholder={'Why did you choose this model?\nHow do you flag low-confidence fields?'} /></label>
+      </>}
+      {!live && dirty && <div className="acts" style={{ margin: 0 }}><button className="btn p" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save viva settings'}</button></div>}
+      {live && <span className="ms">Viva settings are locked once students can see the assessment.</span>}
+    </div>
   );
 }
