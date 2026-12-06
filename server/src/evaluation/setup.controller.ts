@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpStatus, Inject, Logger, Param, ParseUUIDPipe, Post, Put, UploadedFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { AnyFilesInterceptor, FileInterceptor } from '@nestjs/platform-express';
 import type { Prisma } from '@prisma/client';
-import { autoOutcomes, DEFAULT_DELIVERABLES, judgingPutSchema } from '@projx/shared';
+import { autoOutcomes, DEFAULT_DELIVERABLES, DEFAULT_VIVA, judgingPutSchema, latePolicySchema, type VivaConfig } from '@projx/shared';
 import { createHash } from 'node:crypto';
 import { AiService, type Schema } from '../ai/ai.service';
 import { fileText } from '../ai/extract';
@@ -12,14 +12,20 @@ import { DB, type Db } from '../common/db';
 import { ApiException } from '../common/errors';
 import { parse } from '../common/zod';
 import * as XLSX from 'xlsx';
-import { parseTemplate, rubricFromSheet, type Prefill } from './template';
+import { istDate, parseTemplate, rubricFromSheet, type Prefill } from './template';
 import type { Guide, Understanding } from './truth.service';
 
 const PREFILL_SCHEMA: Schema = {
   type: 'object', properties: {
     title: { type: 'string', nullable: true }, mode: { type: 'string', nullable: true, description: '"individual" or "team"' },
     teamMin: { type: 'integer', nullable: true }, teamMax: { type: 'integer', nullable: true },
-    opensAt: { type: 'string', nullable: true, description: 'ISO date-time, IST if no zone' }, dueAt: { type: 'string', nullable: true }, teamLockAt: { type: 'string', nullable: true },
+    opensAt: { type: 'string', nullable: true, description: '"YYYY-MM-DD HH:mm" in IST, or "YYYY-MM-DD" when no time is given' },
+    dueAt: { type: 'string', nullable: true, description: 'The submission deadline, same format' }, teamLockAt: { type: 'string', nullable: true, description: 'When teams lock, same format' },
+    latePolicy: { type: 'object', nullable: true, properties: { allowed: { type: 'boolean' }, graceDays: { type: 'integer' }, penaltyPctPerDay: { type: 'number' } } },
+    sections: { type: 'array', items: { type: 'string' }, description: 'Batch, section or class names the assessment is for, as written' },
+    studentCount: { type: 'integer', nullable: true, description: 'Number of students, only if the document states it' },
+    vivaQuestions: { type: 'array', items: { type: 'string' }, description: 'Viva / oral questions the faculty wrote, word for word' },
+    vivaLengthMin: { type: 'integer', nullable: true, description: 'Viva length in minutes, if stated' },
     weightPct: { type: 'integer', nullable: true }, brief: { type: 'string', nullable: true, description: 'What students must do, in the document’s words' },
     deliverables: { type: 'array', items: { type: 'object', properties: { kind: { type: 'string', description: 'file | repo | url | text' }, label: { type: 'string' }, required: { type: 'boolean' } } } },
     criteria: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, marks: { type: 'number' }, description: { type: 'string' },
@@ -86,7 +92,8 @@ export class SetupController {
     let via: 'template' | 'ai' | 'text' = 'template';
     let aiError: string | null = null;
     if (!p && !this.ai.offline) {
-      type Raw = Omit<Prefill, 'criteria' | 'deliverables' | 'mode'> & { mode?: string | null; summary?: string | null; goals?: string | null;
+      type Raw = Omit<Prefill, 'criteria' | 'deliverables' | 'mode' | 'viva' | 'latePolicy'> & { mode?: string | null; summary?: string | null; goals?: string | null;
+        latePolicy?: unknown; vivaQuestions?: unknown[] | null; vivaLengthMin?: number | null; sections?: unknown[] | null;
         deliverables?: { kind?: string; label?: string; required?: boolean }[] | null;
         criteria?: { name?: string; marks?: number; description?: string; excellent?: string | null; weak?: string | null; mustHave?: string | null }[] | null };
       try {
@@ -94,7 +101,10 @@ export class SetupController {
         this.ai.lastError.delete('prefill');
         const r = await Promise.race([
           this.ai.json<Raw>('prefill', 'a',
-            'You read a faculty member’s assessment documents (a brief, and sometimes a rubric or marking-scheme spreadsheet) and fill a form. Rubric criteria and their marks often come from the spreadsheet: copy each parameter with its marks. Copy only what the documents say; leave a field null when it is not in the document. Never invent dates, marks or criteria.',
+            `You read a faculty member’s assessment documents (a brief, and sometimes a rubric or marking-scheme spreadsheet) and fill a form. Rubric criteria and their marks often come from the spreadsheet: copy each parameter with its marks. Copy only what the documents say; leave a field null when it is not in the document. Never invent dates, marks, criteria or questions.
+Dates: today is ${new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })} (India time). Write dates as "YYYY-MM-DD HH:mm" in India time, or "YYYY-MM-DD" if the document gives no time. A date written without a year is the next such date on or after today. A relative date ("two weeks after release", "within 10 days of opening") is counted from the opening date if one is given, otherwise from today. The deadline may be called due date, last date, submission date or deadline.
+Weight: weightPct is the share of the course's final grade this assessment carries (e.g. "40% of the final grade"), not a rubric criterion's marks.
+Viva: copy every viva or oral-exam question the document lists into vivaQuestions, word for word.`,
             `DOCUMENT\n${text.slice(0, 60_000)}`, PREFILL_SCHEMA),
           new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`The AI took too long to read the document.${this.ai.lastError.get('prefill') ? ` Last error: ${this.ai.lastError.get('prefill')}` : ''}`)), PREFILL_BUDGET_MS)),
         ]);
@@ -104,7 +114,13 @@ export class SetupController {
         const mode = str(r.mode)?.toLowerCase();
         const kinds = ['file', 'repo', 'url', 'text'] as const;
         p = {
-          title: str(r.title), brief: str(r.brief), opensAt: str(r.opensAt), dueAt: str(r.dueAt), teamLockAt: str(r.teamLockAt),
+          title: str(r.title), brief: str(r.brief),
+          opensAt: str(r.opensAt) && istDate(str(r.opensAt)!), dueAt: str(r.dueAt) && istDate(str(r.dueAt)!, '23:59'), teamLockAt: str(r.teamLockAt) && istDate(str(r.teamLockAt)!),
+          latePolicy: (() => { const x = latePolicySchema.safeParse(r.latePolicy); return x.success ? x.data : undefined; })(),
+          sections: (r.sections ?? []).flatMap((x) => (str(x) ? [str(x)!.slice(0, 60)] : [])).slice(0, 10),
+          studentCount: num(r.studentCount),
+          viva: (() => { const bank = (r.vivaQuestions ?? []).flatMap((q) => { const t = str(q); return t && t.length >= 3 ? [t.slice(0, 300)] : []; }).slice(0, 20);
+            return bank.length || num(r.vivaLengthMin) ? { bank, lengthMin: num(r.vivaLengthMin) } : undefined; })(),
           mode: mode === 'team' || mode === 'individual' ? mode : undefined, teamMin: num(r.teamMin), teamMax: num(r.teamMax), weightPct: num(r.weightPct),
           deliverables: (r.deliverables ?? []).flatMap((d) => {
             const kind = kinds.find((k) => k === str(d?.kind)?.toLowerCase()); const label = str(d?.label);
@@ -195,13 +211,26 @@ export class SetupController {
 
   private async apply(id: string, p: Prefill) {
     const filled: string[] = [];
+    const warnings: string[] = [];
     const data: Prisma.AssessmentUpdateInput = {};
     const set = <K extends keyof Prisma.AssessmentUpdateInput>(k: K, v: Prisma.AssessmentUpdateInput[K] | undefined | null, label: string) => { if (v != null && v !== '') { data[k] = v; filled.push(label); } };
     set('title', p.title?.slice(0, 120), 'Title');
     if (p.mode) { set('mode', p.mode, 'Who submits'); if (p.mode === 'team') { const size = Math.min(8, Math.max(1, Math.round(p.teamMax ?? p.teamMin ?? 4))); data.teamMin = size; data.teamMax = size; filled.push('Team size'); } }
-    for (const [k, l] of [['opensAt', 'Opens'], ['dueAt', 'Due'], ['teamLockAt', 'Team lock date']] as const) { const d = p[k] ? new Date(p[k]!) : null; if (d && !isNaN(d.getTime()) && d.getTime() > Date.now()) set(k, d, l); /* a date already past (an old brief) is not copied */ }
+    const fmt = (d: Date) => d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    for (const [k, l] of [['opensAt', 'Opens'], ['dueAt', 'Due'], ['teamLockAt', 'Team lock date']] as const) {
+      const d = p[k] ? new Date(p[k]!) : null;
+      if (!d || isNaN(d.getTime())) continue;
+      // A date already past (an old brief) is not copied, but the faculty is told what the document said.
+      if (d.getTime() > Date.now()) set(k, d, l); else warnings.push(`${l} in the document (${fmt(d)}) has already passed, so it was left empty.`);
+    }
+    if (data.dueAt && data.opensAt && (data.opensAt as Date) >= (data.dueAt as Date)) { warnings.push('The document’s opening date is after its deadline, so the opening date was left empty.'); delete data.opensAt; filled.splice(filled.indexOf('Opens'), 1); }
     set('weightPct', p.weightPct && p.weightPct >= 1 && p.weightPct <= 100 ? Math.round(p.weightPct) : null, 'Weight');
     set('latePolicy', p.latePolicy, 'Late policy');
+    if (p.viva && (p.viva.bank.length || p.viva.lengthMin)) {
+      const cur = { ...DEFAULT_VIVA, ...((await this.db.assessment.findUniqueOrThrow({ where: { id }, select: { viva: true } })).viva as Partial<VivaConfig>) };
+      const len = p.viva.lengthMin ? ([5, 6, 8] as const).reduce((b, x) => (Math.abs(x - p.viva!.lengthMin!) < Math.abs(b - p.viva!.lengthMin!) ? x : b), 8) : cur.lengthMin;
+      set('viva', { ...cur, lengthMin: len, ...(p.viva.bank.length ? { bank: p.viva.bank } : {}) } as Prisma.InputJsonValue, p.viva.bank.length ? `Viva questions (${p.viva.bank.length})` : 'Viva length');
+    }
     set('brief', p.brief?.slice(0, 5000), 'Brief');
     set('similarityThreshold', p.similarityThreshold, 'Similarity threshold');
     set('similarityPenaltyPct', p.similarityPenaltyPct, 'Similarity penalty');
@@ -224,8 +253,20 @@ export class SetupController {
       filled.push('Rubric');
       if (p.criteria.some((c) => Object.keys(c.guide ?? {}).length)) filled.push('How each criterion is judged');
     }
+    // Who it is for: batches or sections the document names, matched to the course's sections; the count comes from the roster.
+    const course = await this.db.assessment.findUniqueOrThrow({ where: { id }, select: { courseId: true } });
+    const secs = await this.db.section.findMany({ where: { courseId: course.courseId }, include: { _count: { select: { enrolments: { where: { status: 'active' } } } } } });
+    const norm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const named = (p.sections ?? []).map(norm).filter((x) => x.length >= 1);
+    const hit = named.length ? secs.filter((s) => named.some((n) => [s.name, s.batch ?? ''].map(norm).some((x) => x && (x === n || x.includes(n) || n.includes(x))))) : [];
+    if (hit.length) {
+      await this.db.$transaction([this.db.assessmentSection.deleteMany({ where: { assessmentId: id } }), this.db.assessmentSection.createMany({ data: hit.map((s) => ({ assessmentId: id, sectionId: s.id })) })]);
+      filled.push('Who it is for');
+    } else if (named.length) warnings.push(`The document names ${p.sections!.join(', ')}, which doesn’t match a batch in this course, so it is open to all batches.`);
+    const students = (hit.length ? hit : secs).reduce((n, s) => n + s._count.enrolments, 0);
+    if (p.studentCount && p.studentCount !== students) warnings.push(`The document says ${p.studentCount} students; the course roster has ${students}. The roster is used.`);
     const all = ['Title', 'Who submits', 'Opens', 'Due', 'Weight', 'Late policy', 'Brief', 'What students submit', 'Rubric'];
-    return { filled, check: all.filter((x) => !filled.includes(x)) };
+    return { filled, check: all.filter((x) => !filled.includes(x)), warnings, students };
   }
 
   /**

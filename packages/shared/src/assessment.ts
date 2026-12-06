@@ -12,6 +12,8 @@ export const vivaSchema = z.object({
   questions: z.union([z.literal(4), z.literal(6), z.literal(8)]),
   focus: z.array(z.enum(VIVA_FOCUS)).min(1, 'Pick at least one focus.'),
   requireCamera: z.boolean(),
+  /** Questions the faculty wrote (from their document or typed); the AI viva asks from these first. */
+  bank: z.array(z.string().trim().min(3).max(300)).max(20).optional(),
 });
 export type VivaConfig = z.infer<typeof vivaSchema>;
 export const DEFAULT_VIVA: VivaConfig = { lengthMin: 8, questions: 6, focus: ['own_part', 'design', 'testing'], requireCamera: true };

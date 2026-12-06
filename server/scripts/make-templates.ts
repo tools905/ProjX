@@ -30,6 +30,7 @@ const blank: [string, ('Title' | 'Heading1' | 'Hint')?][] = [
   ['Basics', 'Heading1'],
   ['Title: '], ['Type: Individual or Team'], ['Team size: 2-4'], ['Opens: 2027-01-10 09:00'], ['Due: 2027-02-10 17:00'], ['Team lock: 2027-01-20 17:00'],
   ['Weight in final grade (%): '], ['Late policy: e.g. 3 days, 10% a day — or "none"'],
+  ['Batch: '], ['Students: '], ['For Batch, write the batch or section this is for (e.g. Gen AI Batch 4), or leave it blank for every batch in the course.', 'Hint'],
   ['Brief:', 'Heading1'], ['Write the project brief here, in as many paragraphs as you need.', 'Hint'],
   ['What students submit:', 'Heading1'], ['One line each: - type | name | required or optional | file types (for files). Types: File, Repository, Link, Text.', 'Hint'],
   ['- File | Project report | required | pdf, docx'], ['- Repository | Code repository | optional'],
@@ -41,11 +42,13 @@ const blank: [string, ('Title' | 'Heading1' | 'Hint')?][] = [
   ['Repeat this block for each rubric criterion:', 'Hint'],
   ['Criterion: Problem understanding'], ['Excellent: '], ['Average: '], ['Weak: '], ['Must have: '], ['Common mistakes: '], ['Ignore: '],
   ['Similarity threshold (%): 40'], ['Similarity penalty (%): 20'],
+  ['Viva questions:', 'Heading1'], ['Optional. One question per line, starting with "-". The AI viva asks these first.', 'Hint'],
+  ['- '], ['Viva length (minutes): 8'],
 ];
 const filled: [string, ('Title' | 'Heading1' | 'Hint')?][] = [
   ['ProjX assessment template', 'Title'],
   ['Title: GenAI Customer Support Assistant'], ['Type: Team'], ['Team size: 2-3'], ['Opens: 2026-12-01 09:00'], ['Due: 2027-01-15 17:00'], ['Team lock: 2027-01-05 17:00'],
-  ['Weight in final grade (%): 40'], ['Late policy: 2 days, 10% a day'],
+  ['Weight in final grade (%): 40'], ['Late policy: 2 days, 10% a day'], ['Batch: Gen AI Batch 4'],
   ['Brief:'], ['Build a retrieval-augmented assistant that answers customer support questions from a company knowledge base.'],
   ['It must cite the source document for every answer and refuse questions it cannot answer from the knowledge base.'],
   ['What students submit:'], ['- File | Project report | required | pdf, docx'], ['- Repository | Code repository | required'], ['- Text | Reflection | optional'],
@@ -57,6 +60,7 @@ const filled: [string, ('Title' | 'Heading1' | 'Hint')?][] = [
   ['Criterion: Grounded answers'], ['Excellent: Every answer cites a source; unanswerable questions are refused.'], ['Common mistakes: hallucinated citations.'],
   ['Criterion: Evaluation'], ['Excellent: A test set with accuracy or faithfulness numbers and error analysis.'], ['Ignore: the absolute accuracy number; judge the method.'],
   ['Similarity threshold (%): 40'], ['Similarity penalty (%): 20'],
+  ['Viva questions:'], ['- Why did you choose this chunk size?'], ['- Show one question your assistant refuses, and explain why.'], ['Viva length (minutes): 6'],
 ];
 const root = join(__dirname, '../..');
 (async () => {

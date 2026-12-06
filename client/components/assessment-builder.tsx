@@ -56,9 +56,9 @@ export function AssessmentBuilder({ id }: { id: string }) {
     setFilling(true);
     try {
       const fd = new FormData(); list.forEach((f) => fd.append('files', f));
-      const r = await api<{ filled: string[]; check: string[]; via: string }>(`/v1/assessments/${id}/prefill`, { method: 'POST', body: fd });
+      const r = await api<{ filled: string[]; check: string[]; via: string; warnings?: string[]; students?: number }>(`/v1/assessments/${id}/prefill`, { method: 'POST', body: fd });
       await reload();
-      toast(r.via === 'text' ? `Read ${list.map((f) => f.name).join(', ')}: ${r.filled.filter((x) => x !== 'Brief').join(', ') || 'the text'} filled in. Please fill the rest.` : `Filled ${r.filled.length} sections from ${list.map((f) => f.name).join(', ')}.${r.check.length ? ` Please check: ${r.check.join(', ')}.` : ''}`);
+      toast(r.via === 'text' ? `Read ${list.map((f) => f.name).join(', ')}: ${r.filled.filter((x) => x !== 'Brief').join(', ') || 'the text'} filled in. Please fill the rest.` : `Filled ${r.filled.length} sections from ${list.map((f) => f.name).join(', ')}.${r.check.length ? ` Please check: ${r.check.join(', ')}.` : ''}${r.students != null ? ` ${r.students} students from the roster.` : ''}${r.warnings?.length ? ` ${r.warnings.join(' ')}` : ''}`);
     } catch (e) { toast(errText(e)); } finally { setFilling(false); }
   }
   if (loading && !data) return <Loading />;

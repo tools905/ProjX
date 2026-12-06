@@ -11,6 +11,11 @@ export interface Prefill {
   criteria?: { name: string; marks: number; description: string; guide: Record<string, string> }[];
   understanding?: Record<string, string>;
   similarityThreshold?: number; similarityPenaltyPct?: number;
+  /** Batch or section names the document says the assessment is for (matched to the course's sections). */
+  sections?: string[];
+  /** A student count stated in the document, only to cross-check against the roster. */
+  studentCount?: number;
+  viva?: { bank: string[]; lengthMin?: number };
 }
 
 const KEYS: Record<string, string> = {
@@ -20,14 +25,18 @@ const KEYS: Record<string, string> = {
   'similarity threshold': 'simT', 'similarity penalty': 'simP', criterion: '@criterion',
   overall: 'u.summary', 'project summary': 'u.summary', goals: 'u.goals', notes: 'u.notes',
   excellent: 'g.excellent', average: 'g.average', weak: 'g.weak', 'must have': 'x.mustHave', 'must-haves': 'x.mustHave', 'common mistakes': 'g.mistakes', ignore: 'x.ignore',
-  'viva questions': '#skip',
+  'viva questions': '#viva', 'viva length': 'vivaLen', 'viva duration': 'vivaLen',
+  batch: 'sections', batches: 'sections', section: 'sections', sections: 'sections', 'for batch': 'sections',
+  students: 'studentCount', 'number of students': 'studentCount', 'student count': 'studentCount',
 };
 const num = (s: string) => { const m = s.match(/\d+(\.\d+)?/); return m ? Number(m[0]) : undefined; };
-/** "2027-01-10 09:00" in IST unless a zone is given. */
-export function istDate(s: string): string | undefined {
-  const m = s.trim().match(/^(\d{4}-\d{2}-\d{2})(?:[ T](\d{1,2}:\d{2}))?/);
-  if (!m) { const d = new Date(s); return isNaN(d.getTime()) ? undefined : d.toISOString(); }
-  const d = new Date(`${m[1]}T${(m[2] ?? '17:00').padStart(5, '0')}:00+05:30`);
+/** "2027-01-10 09:00" in IST unless a zone is given. A date with no time gets `defTime` (deadlines: end of day). */
+export function istDate(s: string, defTime = '17:00'): string | undefined {
+  const t = s.trim();
+  if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(t)) { const d = new Date(t); return isNaN(d.getTime()) ? undefined : d.toISOString(); }
+  const m = t.match(/^(\d{4}-\d{2}-\d{2})(?:[ T](\d{1,2}:\d{2}))?/);
+  if (!m) { const d = new Date(t); return isNaN(d.getTime()) ? undefined : d.toISOString(); }
+  const d = new Date(`${m[1]}T${(m[2] ?? defTime).padStart(5, '0')}:00+05:30`);
   return isNaN(d.getTime()) ? undefined : d.toISOString();
 }
 const KIND: Record<string, 'file' | 'repo' | 'url' | 'text'> = { file: 'file', files: 'file', upload: 'file', repo: 'repo', repository: 'repo', github: 'repo', link: 'url', url: 'url', text: 'text', written: 'text', answer: 'text' };
@@ -50,7 +59,11 @@ export function parseTemplate(text: string): Prefill | null {
       if (key === 'title') p.title = v;
       else if (key === 'mode') p.mode = /team|group/i.test(v) ? 'team' : 'individual';
       else if (key === 'teamSize') { const [a, b] = v.match(/\d+/g)?.map(Number) ?? []; if (a) { p.teamMin = a; p.teamMax = b ?? a; } }
-      else if (key === 'opensAt' || key === 'dueAt' || key === 'teamLockAt') p[key] = istDate(v);
+      else if (key === 'opensAt' || key === 'teamLockAt') p[key] = istDate(v);
+      else if (key === 'dueAt') p.dueAt = istDate(v, '23:59');
+      else if (key === 'sections') p.sections = v.split(/[,;]|\band\b/).map((x) => x.trim()).filter(Boolean).slice(0, 10);
+      else if (key === 'studentCount') p.studentCount = num(v);
+      else if (key === 'vivaLen') (p.viva ??= { bank: [] }).lengthMin = num(v);
       else if (key === 'weightPct') p.weightPct = num(v);
       else if (key === 'late') p.latePolicy = /none|no late|not allowed/i.test(v) ? { allowed: false, graceDays: 0, penaltyPctPerDay: 0 } : { allowed: true, graceDays: num(v) ?? 3, penaltyPctPerDay: Number(v.match(/(\d+)\s*%/)?.[1] ?? 10) };
       else if (key === 'simT') p.similarityThreshold = num(v);
@@ -61,6 +74,7 @@ export function parseTemplate(text: string): Prefill | null {
       continue;
     }
     if (section === '#brief') brief.push(line);
+    else if (section === '#viva' && /^(-|\d+[.)])/.test(line)) { const q = line.replace(/^(-|\d+[.)])\s*/, '').trim(); if (q.length >= 3) (p.viva ??= { bank: [] }).bank.push(q.slice(0, 300)); }
     else if (line.startsWith('-')) {
       const cols = line.replace(/^-\s*/, '').split('|').map((c) => c.trim());
       if (section === '#deliverables' && cols.length >= 2) {

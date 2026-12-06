@@ -230,7 +230,9 @@ export class AssessmentsController {
     const v = parse(vivaSchema, body);
     const a = await this.svc.own(u, id);
     if (a.status !== 'draft') throw new ApiException('CONFLICT', 'Viva settings are locked once students can see the assessment.', HttpStatus.CONFLICT);
-    await this.db.assessment.update({ where: { id }, data: { viva: v } });
+    // Settings saved without a question list keep the questions read from the faculty's document.
+    const bank = v.bank ?? (a.viva as { bank?: string[] } | null)?.bank;
+    await this.db.assessment.update({ where: { id }, data: { viva: { ...v, ...(bank ? { bank } : {}) } } });
     return this.view(await this.svc.own(u, id));
   }
 

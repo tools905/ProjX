@@ -22,10 +22,10 @@ export function CreateModal({ courses, initial, onClose, onCreated }: { courses:
       const r = await api<{ id: string }>('/v1/assessments', json('POST', { courseId, title: title || undefined }));
       if (doc) {
         const fd = new FormData(); for (const d of docs) fd.append('files', d);
-        const p = await api<{ filled: string[]; check: string[]; via?: string; aiError?: string | null; unread?: string[] }>(`/v1/assessments/${r.id}/prefill`, { method: 'POST', body: fd }).catch((x) => { toast(errText(x)); return null; });
+        const p = await api<{ filled: string[]; check: string[]; via?: string; aiError?: string | null; unread?: string[]; warnings?: string[]; students?: number }>(`/v1/assessments/${r.id}/prefill`, { method: 'POST', body: fd }).catch((x) => { toast(errText(x)); return null; });
         if (p) toast(p.via === 'text'
           ? `The AI couldn’t read ${names} this time, so its text was added as the brief and as guidelines. Fill the rest in the builder.`
-          : `Filled ${p.filled.length} sections from ${names}.${p.check.length ? ` Please check: ${p.check.join(', ')}.` : ''}${p.unread?.length ? ` Couldn’t read: ${p.unread.join(', ')}.` : ''}`);
+          : `Filled ${p.filled.length} sections from ${names}.${p.check.length ? ` Please check: ${p.check.join(', ')}.` : ''}${p.unread?.length ? ` Couldn’t read: ${p.unread.join(', ')}.` : ''}${p.students != null ? ` ${p.students} students from the roster.` : ''}${p.warnings?.length ? ` ${p.warnings.join(' ')}` : ''}`);
       }
       onCreated(r.id);
     } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
