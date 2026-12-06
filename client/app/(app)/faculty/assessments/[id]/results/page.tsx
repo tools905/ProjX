@@ -103,7 +103,7 @@ function Page({ id }: { id: string }) {
     <main className="wrap">
       <Link className="back" href="/faculty/assessments">← Assessments</Link>
       <div className="head">
-        <div><h1>{r.title}: results</h1><p className="sub">{r.course} · marked against your source of truth v{r.truthVersion ?? 1}{r.ai === 'offline' ? ' · AI offline (no key): stand-in marking' : ''}</p></div>
+        <div><h1>{r.title}: results</h1><p className="sub">{r.course} · marking standard v{r.truthVersion ?? 1}{p.stale ? ` · ${p.stale} marked on an earlier version` : ''}{r.ai === 'offline' ? ' · AI offline (no key): stand-in marking' : ''}</p></div>
         <div className="acts">
           <Link className="btn" href={`/faculty/assessments/${id}/students`}>Students</Link>
           <button className="btn" disabled={!r.rows.length} onClick={() => downloadFile(`/v1/assessments/${id}/results/export`, 'projx-ranking.xlsx').then(() => toast('Ranking downloaded')).catch((e) => toast(errText(e)))}>Download Excel</button>

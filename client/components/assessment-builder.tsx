@@ -21,13 +21,13 @@ interface A {
   templates: { id: string; name: string; criteria: { name: string; marks: number; description: string }[] }[];
   exclusions: { id: string; name: string; size: number; sha256: string }[];
   policy: { lateDefault: { allowed: boolean; graceDays: number; penaltyPctPerDay: number }; languages: string[] };
-  issues: { step: 1 | 2 | 3; message: string }[];
+  issues: { step: 0 | 1 | 2 | 3; message: string }[];
   deliverables: Deliverable[]; crossSectionTeams: boolean; autoNudges: boolean;
   understanding: Record<string, string>; similarityThreshold: number; similarityPenaltyPct: number;
 }
 const TEAM_SIZES = [1, 2, 3, 4, 5, 6, 7, 8];
 /** Where each publish-checklist item is fixed on the one-screen builder. */
-const SECTION: Record<number, string> = { 1: 'Who and when', 2: 'Rubric', 3: 'Publish' };
+const SECTION: Record<number, string> = { 0: 'Documents', 1: 'Who and when', 2: 'Rubric', 3: 'Publish' };
 const toLocal = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '');
 const fromLocal = (v: string) => (v ? new Date(v).toISOString() : null);
 
@@ -443,7 +443,7 @@ function PublishStep({ a, live, onPublished, beforePublish }: { a: A; live: bool
         <div><span>Marked on</span><b>{a.criteria.length} criteria, out of {a.totalMarks}</b></div>
         <div><span>Judged against</span><b>{[a.understanding.guidelinesFile && 'Project guidelines', a.understanding.syllabusFile && 'Syllabus', 'Rubric'].filter(Boolean).join(', ')}</b></div>
       </div>
-      <p className="ms" style={{ margin: 0 }}>After the deadline, the AI marks each project on its own against your rubric, its course outcomes, and the project guidelines and syllabus you uploaded. Each student gets a mark and a written reason for every criterion. You review the ranking and publish results.</p>
+      <p className="ms" style={{ margin: 0 }}>As soon as each project is submitted, the AI marks it on its own against your rubric, its course outcomes, and the project guidelines and syllabus you uploaded. Each student gets a mark and a written reason for every criterion. You review the ranking and publish results.</p>
       {!live && (
         <div className="card" style={{ background: 'var(--s2)' }} data-testid="checklist">
           {issues.length ? (

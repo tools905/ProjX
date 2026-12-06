@@ -169,7 +169,7 @@ export class EvaluationService implements OnModuleInit {
   }
 
   /** Queues an evaluation for every submitted project that has no current one at the latest truth version. */
-  async start(assessmentId: string, userId: string, only?: string[]) {
+  async start(assessmentId: string, userId: string, only?: string[], opts: { grievanceId?: string } = {}) {
     const t = (await this.truth.latest(assessmentId))!;
     const subs = await this.db.submission.findMany({ where: { assessmentId, versions: { some: {} }, ...(only ? { id: { in: only } } : {}) }, include: { versions: { orderBy: { number: 'desc' }, take: 1 } } });
     if (!subs.length) { if (only) return { queued: 0, truthVersion: t.version }; throw new ApiException('CONFLICT', 'Nothing has been submitted yet.', HttpStatus.CONFLICT); }
@@ -180,7 +180,9 @@ export class EvaluationService implements OnModuleInit {
       // Already evaluated (or being evaluated) on this version and these rules: nothing to do. Retry-safe.
       if (cur && cur.version === v.number && cur.truthVersion === t.version && cur.state !== 'failed') continue;
       await this.db.evaluation.updateMany({ where: { submissionId: s.id, current: true }, data: { current: false } });
-      const e = await this.db.evaluation.create({ data: { assessmentId, submissionId: s.id, version: v.number, truthVersion: t.version, latePenaltyPct: v.penaltyPct } });
+      // Same submitted version: a copying penalty faculty cleared stays cleared (it was lost on every re-mark before, 6 Dec 2026).
+      const keepCopying = cur && cur.version === v.number ? { copyingClearedBy: cur.copyingClearedBy, copyingClearedReason: cur.copyingClearedReason, similarityPct: cur.similarityPct, penaltyPct: cur.copyingClearedBy ? 0 : cur.penaltyPct } : {};
+      const e = await this.db.evaluation.create({ data: { assessmentId, submissionId: s.id, version: v.number, truthVersion: t.version, latePenaltyPct: v.penaltyPct, ...keepCopying, grievanceId: opts.grievanceId ?? null } });
       await this.q.send('eval.project', { evaluationId: e.id, ownerId: userId });
       queued++;
     }
@@ -237,7 +239,10 @@ export class EvaluationService implements OnModuleInit {
       const parts = v.parts as unknown as VPart[];
       // Test the submitted links (GitHub, n8n, apps) before marking; the AI is told what happened (5 Dec 2026).
       const answerUrls = (v.answers as unknown as VAnswer[]).flatMap((a) => (a.kind === 'url' && typeof a.value === 'string' ? [a.value] : a.kind === 'repo' && typeof a.value === 'object' ? [a.value.url] : []));
-      const linkChecks: LinkCheck[] = await this.links.checkAll(this.links.pick(answerUrls, (text.parts as { text: string }[]).map((x) => x.text)));
+      // Links written in the student's own documents are tested; links inside a repo's code and docs are not theirs to
+      // answer for (a repo README full of help-page links filled "Links tested" with noise, 6 Dec 2026).
+      const ownParts = (text.parts as { source: string; text: string }[]).filter((x) => !/@[0-9a-f]{7}$/.test(x.source));
+      const linkChecks: LinkCheck[] = await this.links.checkAll(this.links.pick(answerUrls, ownParts.map((x) => x.text)));
       // Vatsal's runner (F-EVAL link runner): clones and runs pinned repos in a sandbox, calls n8n webhooks.
       // Its result replaces the reachability check for the same link. Idempotent: rows already made are reused.
       try {
@@ -270,7 +275,13 @@ export class EvaluationService implements OnModuleInit {
       await this.db.criterionScore.deleteMany({ where: { evaluationId: e.id } }); // retry-safe
       // Faculty adjustments on an earlier evaluation of this project carry over: a faculty decision always wins over the AI.
       // A re-evaluation with a faculty comment shows fresh AI marks to compare, so nothing carries over into it.
-      const kept = e.proposal ? [] : await this.db.criterionScore.findMany({ where: { adjustedBy: { not: null }, evaluation: { submissionId: sub.id, id: { not: e.id } } }, orderBy: { evaluation: { createdAt: 'desc' } } });
+      // After an upheld grievance only the grieved criterion is marked again (6 Dec 2026). Its old faculty mark does not
+      // carry over (faculty are re-deciding it), and the new mark is never below the old one: a student who was right never loses marks.
+      const grievance = e.grievanceId ? await this.db.grievance.findUnique({ where: { id: e.grievanceId }, include: { score: true, evaluation: { include: { scores: true } } } }) : null;
+      const grievedId = grievance?.score?.criterionId ?? null;
+      const before = new Map((grievance?.evaluation.scores ?? []).map((x) => [x.criterionId, x]));
+      const kept = e.proposal ? [] : (await this.db.criterionScore.findMany({ where: { adjustedBy: { not: null }, evaluation: { submissionId: sub.id, id: { not: e.id } } }, orderBy: { evaluation: { createdAt: 'desc' } } }))
+        .filter((k) => !grievance || (grievedId ? k.criterionId !== grievedId : false));
       // Criteria run in parallel (the AI service paces calls per model). The first criterion's model-A call also writes the summary.
       // Groq's free tier allows ~8k tokens a minute per model, so there each model judges every criterion in ONE call
       // (2 calls a project instead of 2 × criteria) with trimmed context. Gemini keeps one call per criterion.
@@ -290,14 +301,27 @@ export class EvaluationService implements OnModuleInit {
       }
       let needsReview = false;
       for (const [i, c] of truth.criteria.entries()) {
+        const old = before.get(c.id);
+        if (grievance && grievedId && c.id !== grievedId && old) {
+          // Not the grieved criterion: its mark, reason and any faculty change stay exactly as they were.
+          if (old.red) needsReview = true;
+          await this.db.criterionScore.create({ data: { evaluationId: e.id, criterionId: c.id, position: i, name: c.name, max: c.marks, scoreA: old.scoreA, scoreB: old.scoreB, score: old.score, red: old.red,
+            reasoning: old.reasoning, evidence: old.evidence as Prisma.InputJsonValue, adjusted: old.adjusted, adjustReason: old.adjustReason, adjustedBy: old.adjustedBy } });
+          continue;
+        }
         const [a, b] = judged[i]!;
+        const floor = grievance && old ? (old.adjusted ?? old.score) : null;
+        const fresh = round((a.score + b.score) / 2);
         const red = Math.abs(a.score - b.score) > 1;
         const lean = a.evidence.length >= b.evidence.length ? a : b;
         if (red || (!lean.evidence.length && (a.score + b.score) / 2 > 0)) needsReview = true;
         await this.db.criterionScore.create({ data: {
           evaluationId: e.id, criterionId: c.id, position: i, name: c.name, max: c.marks, scoreA: a.score, scoreB: b.score, score: round((a.score + b.score) / 2), red,
           reasoning: a.reasoning, evidence: lean.evidence.slice(0, 4),
-          ...(() => { const k = kept.find((x) => x.criterionId === c.id); return k ? { adjusted: k.adjusted, adjustReason: k.adjustReason, adjustedBy: k.adjustedBy } : {}; })(),
+          ...(() => {
+            if (floor != null && fresh < floor) return { adjusted: floor, adjustReason: 'Kept at the earlier mark: an upheld grievance never lowers a mark.', adjustedBy: grievance!.ruledBy };
+            const k = kept.find((x) => x.criterionId === c.id); return k ? { adjusted: k.adjusted, adjustReason: k.adjustReason, adjustedBy: k.adjustedBy } : {};
+          })(),
         } });
       }
       const contributions = this.contributions(people, parts, text.git as Record<string, { name: string; email: string | null; login: string | null; commits: number }> | null);

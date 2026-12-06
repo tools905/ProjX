@@ -9,7 +9,7 @@ export const full = { course: { include: { term: { include: { programme: true } 
 export type FullAssessment = Prisma.AssessmentGetPayload<{ include: typeof full }>;
 
 /** Builder steps (4 Dec 2026): 1 Basics (incl. syllabus and project guidelines), 2 Rubric, 3 Publish. */
-export interface Issue { step: 1 | 2 | 3; message: string }
+export interface Issue { step: 0 | 1 | 2 | 3; message: string }
 
 @Injectable()
 export class AssessmentsService {
@@ -35,8 +35,8 @@ export class AssessmentsService {
     const out: Issue[] = [];
     const term = a.course.term;
     if (!a.title?.trim()) out.push({ step: 1, message: 'Give the assessment a title.' });
-    if (!a.sections.length) out.push({ step: 1, message: 'Choose at least one section.' });
-    if (!a.opensAt || !a.dueAt) out.push({ step: 1, message: 'Set the open and due dates.' });
+    if (!a.sections.length) out.push({ step: 1, message: 'No section chosen: it will go to every section of this course.' });
+    if (!a.opensAt || !a.dueAt) out.push({ step: 1, message: 'No dates set: it opens when you publish and is due 14 days later.' });
     else {
       if (a.opensAt >= a.dueAt) out.push({ step: 1, message: 'The due date must be after the open date.' });
       const end = new Date(term.endsOn); end.setUTCHours(23, 59, 59, 999);
@@ -44,8 +44,8 @@ export class AssessmentsService {
     }
     if (!a.deliverables.length) out.push({ step: 1, message: 'Add at least one thing for students to submit.' });
     if (a.mode === 'team') {
-      if (!a.teamMax) out.push({ step: 1, message: 'Set the team size.' });
-      if (!a.teamLockAt) out.push({ step: 1, message: 'Set the team lock date.' });
+      if (!a.teamMax) out.push({ step: 1, message: 'No team size set: teams of 4.' });
+      if (!a.teamLockAt) out.push({ step: 1, message: 'No team lock date: teams lock one day before the due date.' });
       else if (a.dueAt && a.teamLockAt >= a.dueAt) out.push({ step: 1, message: 'Teams must lock before the due date.' });
     }
     if (!a.criteria.length) out.push({ step: 2, message: 'Add the rubric.' });
@@ -63,7 +63,7 @@ export class AssessmentsService {
     }
     // The AI marks against the rubric, its course outcomes and the documents faculty upload (no separate interview, 4 Dec 2026).
     const u = (a.understanding ?? {}) as { guidelines?: string; syllabus?: string };
-    if (!u.guidelines?.trim() && !u.syllabus?.trim()) out.push({ step: 1, message: 'Upload the project guidelines or the syllabus. The AI marks every project against them and your rubric.' });
+    if (!u.guidelines?.trim() && !u.syllabus?.trim()) out.push({ step: 0, message: 'Upload the project guidelines or the syllabus. The AI marks every project against them and your rubric.' });
     return out;
   }
 }

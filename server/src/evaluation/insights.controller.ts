@@ -41,7 +41,7 @@ export class InsightsController {
     const ids = as.map((a) => a.id);
     const [subs, evals, griev, firstEval] = await Promise.all([
       this.db.submission.findMany({ where: { assessmentId: { in: ids }, versions: { some: {} } }, select: { id: true, assessmentId: true, versions: { orderBy: { number: 'desc' }, take: 1, select: { late: true } } } }),
-      this.db.evaluation.findMany({ where: { assessmentId: { in: ids }, current: true }, select: { id: true, assessmentId: true, submissionId: true, state: true, final: true, needsReview: true, similarityPct: true, scores: { select: { max: true, red: true } } } }),
+      this.db.evaluation.findMany({ where: { assessmentId: { in: ids }, current: true }, select: { id: true, assessmentId: true, submissionId: true, state: true, final: true, needsReview: true, similarityPct: true, copyingClearedBy: true, scores: { select: { max: true, red: true } } } }),
       this.db.grievance.findMany({ where: { evaluation: { assessmentId: { in: ids } } }, select: { state: true, evaluation: { select: { assessmentId: true } } } }),
       this.db.evaluation.groupBy({ by: ['submissionId'], where: { assessmentId: { in: ids } }, _min: { createdAt: true } }),
     ]);
@@ -59,7 +59,7 @@ export class InsightsController {
         id: a.id, courseId: a.courseId, title: a.title, status: a.status, mode: a.mode, course: `${a.course.code} ${a.course.name}`, dueAt: a.dueAt?.toISOString() ?? null,
         resultsPublishedAt: a.resultsPublishedAt?.toISOString() ?? null, students, submitted: sub.length, late: sub.filter((s) => s.versions[0]?.late).length,
         marking: ev.filter((e) => e.state === 'queued' || e.state === 'running').length, marked: done.length, failed: ev.filter((e) => e.state === 'failed').length,
-        check: done.filter((e) => e.needsReview).length, copying: done.filter((e) => (e.similarityPct ?? 0) >= a.similarityThreshold).length,
+        check: done.filter((e) => e.needsReview).length, copying: done.filter((e) => (e.similarityPct ?? 0) >= a.similarityThreshold && !e.copyingClearedBy).length,
         grievancesOpen: g.filter((x) => x.state === 'open').length, grievances: g.length, unreleased,
         scores: done.reduce((n, e) => n + e.scores.length, 0), disagree: done.reduce((n, e) => n + e.scores.filter((s) => s.red).length, 0),
         max, avg: avg(finals) == null ? null : r1(avg(finals)!), median: median(finals), pass: max && finals.length ? Math.round((finals.filter((f) => f >= max * PASS).length / finals.length) * 100) : null,
@@ -135,7 +135,7 @@ export class InsightsController {
         queued: evals.filter((e) => e.state === 'queued').length, running: evals.filter((e) => e.state === 'running').length, done: done.length, failed: evals.filter((e) => e.state === 'failed').length,
         scores: all.length, agree: all.length ? Math.round((all.filter((x) => !x.red).length / all.length) * 100) : null,
         avgGap: all.length ? r1(avg(all.map((x) => Math.abs(x.scoreA - x.scoreB)))!) : null,
-        check: done.filter((e) => e.needsReview).length, adjusted: all.filter((x) => x.adjusted != null).length, copying: done.filter((e) => (e.similarityPct ?? 0) >= a.similarityThreshold).length,
+        check: done.filter((e) => e.needsReview).length, adjusted: all.filter((x) => x.adjusted != null).length, copying: done.filter((e) => (e.similarityPct ?? 0) >= a.similarityThreshold && !e.copyingClearedBy).length,
         avgSeconds: secs.length ? Math.round(avg(secs)!) : null,
         grievances: { raised: griev.length, open: griev.filter((g) => g.state === 'open').length, upheld: griev.filter((g) => g.state === 'upheld').length, rejected: griev.filter((g) => g.state === 'rejected').length },
       },

@@ -10,11 +10,24 @@ const MAX_FILE_CHARS = 40_000;
 const xmlText = (x: string) => x.replace(/<a:p>/g, '\n').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/[ \t]+/g, ' ').trim();
 const clip = (s: string) => (s.length > MAX_FILE_CHARS ? `${s.slice(0, MAX_FILE_CHARS)}\n[…truncated]` : s);
 
+/**
+ * pdf-parse's first call in a fresh process fails on every PDF ("bad XRef entry" / "Invalid PDF structure"), and
+ * pdf.js takes over the buffer it is given (6 Dec 2026). Render restarts often, so the first brief or report after each
+ * start came back unreadable. Each attempt gets its own copy, and one retry covers the first call.
+ */
+export async function pdfText(buf: Buffer): Promise<string> {
+  let last: unknown;
+  for (let i = 0; i < 2; i++) {
+    try { return (await pdf(Buffer.from(buf))).text; } catch (e) { last = e; }
+  }
+  throw last;
+}
+
 /** Plain text from one uploaded file. Unknown or binary formats give ''. */
 export async function fileText(name: string, buf: Buffer): Promise<string> {
   const ext = name.toLowerCase().split('.').pop() ?? '';
   try {
-    if (ext === 'pdf') return clip((await pdf(buf)).text);
+    if (ext === 'pdf') return clip(await pdfText(buf));
     if (ext === 'docx') return clip((await mammoth.extractRawText({ buffer: buf })).value);
     if (ext === 'pptx') {
       const zip = await JSZip.loadAsync(buf);

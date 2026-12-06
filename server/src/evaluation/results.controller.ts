@@ -306,7 +306,7 @@ export class ResultsController {
     if (v.uphold) {
       const criterionId = g.score?.criterionId ?? null;
       await this.truth.clarify(a.id, { criterionId, text: v.clarification!, fromGrievanceId: gid }, u.id);
-      await this.evals.start(a.id, u.id, [g.evaluation.submissionId]);
+      await this.evals.start(a.id, u.id, [g.evaluation.submissionId], { grievanceId: gid });
       reevaluated = true;
     }
     const s = await this.db.submission.findUniqueOrThrow({ where: { id: g.evaluation.submissionId } });

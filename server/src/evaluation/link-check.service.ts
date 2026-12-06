@@ -29,7 +29,7 @@ export class LinkCheckService {
   /** Links worth testing: the submitted URL/repo answers first, then links written inside the documents. */
   pick(answers: string[], texts: string[]): string[] {
     const all = [...answers, ...texts.flatMap((t) => t.match(URL_RE) ?? [])].map((u) => u.replace(/[.,;:!?]+$/, ''));
-    const keep = all.filter((u) => /github\.com\/[^/]+\/[^/\s]+|n8n|webhook|hook|\.app\/|vercel|netlify|streamlit|onrender|huggingface/i.test(u) || answers.includes(u));
+    const keep = all.filter((u) => /\/\/(www\.)?github\.com\/[^/]+\/[^/\s]+|n8n|webhook|hook|\.app\/|vercel|netlify|streamlit|onrender|huggingface|loom\.com|youtu/i.test(u) || answers.includes(u));
     return [...new Set(keep)].slice(0, MAX_LINKS);
   }
 

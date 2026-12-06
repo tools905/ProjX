@@ -870,6 +870,8 @@ model Evaluation {
   /// Faculty cleared the automatic copying penalty (who, and why). The similarity check then never re-applies it.
   copyingClearedBy     String?    @map("copying_cleared_by") @db.Uuid
   copyingClearedReason String?    @map("copying_cleared_reason")
+  /// Set when this evaluation re-marks a project after an upheld grievance: only that criterion changes, never downward.
+  grievanceId          String?    @map("grievance_id") @db.Uuid
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz
   finishedAt     DateTime?        @map("finished_at") @db.Timestamptz
   scores         CriterionScore[]
