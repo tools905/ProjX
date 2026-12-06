@@ -14,19 +14,20 @@ export const vivaSchema = z.object({
   requireCamera: z.boolean(),
   /** Questions the faculty wrote (from their document or typed); the AI viva asks from these first. */
   bank: z.array(z.string().trim().min(3).max(300)).max(20).optional(),
-  /** AI viva on for this assessment (pilot, 6 Dec 2026). Opens 24 h after a submission, open for 24 h, one attempt. */
+  /** AI viva on for this assessment (pilot, 6 Dec 2026). Opens as soon as a submission arrives; one attempt. */
   enabled: z.boolean().optional(),
+  /** How long the viva stays open after the submission, in hours (faculty setting). */
+  windowHours: z.union([z.literal(6), z.literal(12), z.literal(24), z.literal(48), z.literal(72)]).optional(),
   /** Share of each student's overall mark that comes from the viva (the project gives the rest). */
   weightPct: z.number().int().min(5).max(50).optional(),
   /** Teams: ask each member about the parts they built and the whole project, or the whole project only. */
   teamFocus: z.enum(['own_and_project', 'project']).optional(),
 });
 export type VivaConfig = z.infer<typeof vivaSchema>;
-export const DEFAULT_VIVA: VivaConfig = { lengthMin: 8, questions: 6, focus: ['own_part', 'design', 'testing'], requireCamera: true, enabled: false, weightPct: 20, teamFocus: 'own_and_project' };
+export const DEFAULT_VIVA: VivaConfig = { lengthMin: 8, questions: 6, focus: ['own_part', 'design', 'testing'], requireCamera: true, enabled: false, weightPct: 20, teamFocus: 'own_and_project', windowHours: 24 };
 
-/** Viva window (pilot decision 6 Dec 2026): opens 24 h after the team submits and stays open 24 h. A resubmission restarts it. */
-export const VIVA_OPENS_AFTER_H = 24;
-export const VIVA_OPEN_FOR_H = 24;
+/** Viva window (decision 6 Dec 2026): opens as soon as the team submits and stays open `windowHours` (default 24). A resubmission restarts it. */
+export const VIVA_WINDOW_HOURS = [6, 12, 24, 48, 72] as const;
 export type VivaStatus = 'scheduled' | 'open' | 'in_progress' | 'done' | 'missed' | 'superseded';
 export interface VivaTurn { role: 'ai' | 'student'; text: string; at: string }
 /** A student's overall mark: the project's % and the viva's % mixed by the viva weight. Null parts are left out. */

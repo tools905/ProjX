@@ -489,10 +489,10 @@ function PublishStep({ a, live, onPublished, beforePublish }: { a: A; live: bool
 /** On/off, weight, team focus, length, number of questions and the faculty's own questions. Locked after publish. */
 function VivaSettings({ a, live, onSaved }: { a: A; live: boolean; onSaved: (d: A) => void }) {
   const toast = useToast();
-  const [v, setV] = useState<VivaConfig>({ enabled: false, weightPct: 20, teamFocus: 'own_and_project', ...a.viva });
+  const [v, setV] = useState<VivaConfig>({ enabled: false, weightPct: 20, teamFocus: 'own_and_project', windowHours: 24, ...a.viva });
   const [bank, setBank] = useState((a.viva.bank ?? []).join('\n'));
   const [busy, setBusy] = useState(false);
-  const dirty = JSON.stringify({ ...v, bank: undefined }) !== JSON.stringify({ enabled: false, weightPct: 20, teamFocus: 'own_and_project', ...a.viva, bank: undefined }) || bank !== (a.viva.bank ?? []).join('\n');
+  const dirty = JSON.stringify({ ...v, bank: undefined }) !== JSON.stringify({ enabled: false, weightPct: 20, teamFocus: 'own_and_project', windowHours: 24, ...a.viva, bank: undefined }) || bank !== (a.viva.bank ?? []).join('\n');
   async function save() {
     setBusy(true);
     try {
@@ -504,12 +504,14 @@ function VivaSettings({ a, live, onSaved }: { a: A; live: boolean; onSaved: (d: 
     <div className="card" style={{ background: 'var(--s2)', display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="viva-settings">
       <label style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
         <input type="checkbox" checked={!!v.enabled} disabled={live} onChange={(e) => setV({ ...v, enabled: e.target.checked })} />
-        <span><b>AI viva</b> <span className="ms">A spoken viva opens 24 hours after each submission and stays open 24 hours. Camera on, one attempt.</span></span>
+        <span><b>AI viva</b> <span className="ms">A spoken viva opens as soon as each team submits. Camera on, one attempt.</span></span>
       </label>
       {v.enabled && <>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(160px,1fr))', gap: 12 }}>
           <label><span className="lbl">Share of each student’s mark</span>
             <select className="in" disabled={live} value={v.weightPct} onChange={(e) => setV({ ...v, weightPct: Number(e.target.value) })}>{[10, 15, 20, 25, 30, 40, 50].map((x) => <option key={x} value={x}>{x}%</option>)}</select></label>
+          <label><span className="lbl">Open for (after submitting)</span>
+            <select className="in" disabled={live} value={v.windowHours ?? 24} onChange={(e) => setV({ ...v, windowHours: Number(e.target.value) as VivaConfig['windowHours'] })}>{[6, 12, 24, 48, 72].map((x) => <option key={x} value={x}>{x} hours</option>)}</select></label>
           <label><span className="lbl">Length</span>
             <select className="in" disabled={live} value={v.lengthMin} onChange={(e) => setV({ ...v, lengthMin: Number(e.target.value) as VivaConfig['lengthMin'] })}>{[5, 6, 8].map((x) => <option key={x} value={x}>{x} minutes</option>)}</select></label>
           <label><span className="lbl">Questions</span>

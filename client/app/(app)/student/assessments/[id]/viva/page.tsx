@@ -32,7 +32,7 @@ function Viva({ id }: { id: string }) {
   const s = v.session;
   if (stage === 'end' || s?.status === 'done') return <main className="wrap">{back}<section className="card" data-testid="viva-done"><h1>Viva done</h1>
     <p style={{ marginBottom: 0 }}>Thank you. Your answers are saved. Two AI models mark them from the transcript, and your faculty check the marks. You’ll see your viva mark when results are published.</p></section></main>;
-  if (!s) return <main className="wrap">{back}<section className="card"><h1>AI viva</h1><p className="ms" style={{ marginBottom: 0 }}>Your viva opens 24 hours after your team submits.</p></section></main>;
+  if (!s) return <main className="wrap">{back}<section className="card"><h1>AI viva</h1><p className="ms" style={{ marginBottom: 0 }}>Your viva opens as soon as your team submits.</p></section></main>;
   if (s.status === 'scheduled') return <main className="wrap">{back}<section className="card"><h1>AI viva</h1><p style={{ marginBottom: 0 }}>Opens <b>{vivaWhen(s.opensAt)}</b> ({countdown(s.opensAt)}). You’ll get an email.</p></section></main>;
   if (s.status === 'missed' || s.status === 'superseded') return <main className="wrap">{back}<section className="card"><h1>Viva closed</h1><p className="ms" style={{ marginBottom: 0 }}>The viva window closed on {vivaWhen(s.closesAt)}.</p></section></main>;
 

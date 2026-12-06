@@ -22,7 +22,7 @@ export function VivaPanel({ assessmentId, submissionId }: { assessmentId: string
   return (
     <section className="dcol" style={{ gap: 8 }} data-testid="viva-panel">
       <div className="ch"><h3 style={{ margin: 0 }}>AI viva</h3><span className="ms">{data.weightPct}% of each student’s mark</span></div>
-      {!rows.length && <p className="ms" style={{ margin: 0 }}>The viva opens 24 hours after this submission. Check back then.</p>}
+      {!rows.length && <p className="ms" style={{ margin: 0 }}>No viva yet. It opens as soon as this team submits.</p>}
       {rows.map((r) => <VivaItem key={r.id} r={r} assessmentId={assessmentId} onChanged={reload} />)}
     </section>
   );

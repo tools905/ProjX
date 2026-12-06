@@ -1,6 +1,6 @@
 import { HttpStatus, Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
-import { DEFAULT_VIVA, VIVA_OPEN_FOR_H, VIVA_OPENS_AFTER_H, type VivaConfig, type VivaTurn } from '@projx/shared';
+import { DEFAULT_VIVA, type VivaConfig, type VivaTurn } from '@projx/shared';
 import { AiService, type Schema } from '../ai/ai.service';
 import { DB, type Db } from '../common/db';
 import { EmailService } from '../common/email.service';
@@ -19,8 +19,8 @@ const SCORE_SCHEMA: Schema = { type: 'object', properties: {
   evidence: { type: 'array', items: { type: 'object', properties: { quote: { type: 'string', description: 'The student’s words, verbatim from the transcript' }, question: { type: 'string' } } } } } };
 
 /**
- * AI viva (pilot, 6 Dec 2026). Each member of a submitting team gets a session that opens 24 h after the submission and
- * stays open 24 h (one scored attempt). A resubmission supersedes sessions not yet taken and starts a new window.
+ * AI viva (pilot, 6 Dec 2026). Each member of a submitting team gets a session that opens as soon as the submission arrives
+ * and stays open for the faculty's window (default 24 h, one scored attempt). A resubmission supersedes sessions not yet taken and starts a new window.
  * Scored from the transcript only by two models (BR-24): more than 1 point apart = red, else the mean. Missed = 0,
  * which faculty can change. Everything here is idempotent, so the 10-minute tick can run any number of times.
  */
@@ -46,10 +46,11 @@ export class VivaService implements OnModuleInit {
         const members = s.teamId ? (await this.db.teamMember.findMany({ where: { teamId: s.teamId }, select: { userId: true } })).map((m) => m.userId) : s.userId ? [s.userId] : [];
         // Not taken on an older version: replaced by the new window. A viva already taken stays as it is.
         await this.db.vivaSession.updateMany({ where: { submissionId: s.id, version: { lt: v.number }, status: { in: ['scheduled', 'open'] } }, data: { status: 'superseded' } });
-        const opensAt = new Date(v.submittedAt.getTime() + VIVA_OPENS_AFTER_H * H);
+        const opensAt = v.submittedAt;
+        const hours = vivaOf(a).windowHours ?? 24;
         for (const userId of members) {
           await this.db.vivaSession.upsert({ where: { submissionId_version_userId: { submissionId: s.id, version: v.number, userId } },
-            create: { assessmentId: a.id, submissionId: s.id, version: v.number, userId, opensAt, closesAt: new Date(opensAt.getTime() + VIVA_OPEN_FOR_H * H) }, update: {} });
+            create: { assessmentId: a.id, submissionId: s.id, version: v.number, userId, opensAt, closesAt: new Date(opensAt.getTime() + hours * H) }, update: {} });
         }
       }
     }
@@ -208,7 +209,7 @@ Give a 2-4 sentence reasoning and up to 3 short verbatim quotes of the student's
   }
 
   guard(s: { status: string; opensAt: Date; closesAt: Date } | null, allow: string[]) {
-    if (!s) throw new ApiException('NOT_FOUND', 'There is no viva for you on this assessment yet. It opens 24 hours after your team submits.', HttpStatus.NOT_FOUND);
+    if (!s) throw new ApiException('NOT_FOUND', 'There is no viva for you on this assessment yet. It opens as soon as your team submits.', HttpStatus.NOT_FOUND);
     if (!allow.includes(s.status)) throw new ApiException('CONFLICT', s.status === 'scheduled' ? 'Your viva hasn’t opened yet.' : s.status === 'done' ? 'You have already taken this viva.' : s.status === 'missed' ? 'The viva window has closed.' : 'This viva is not available.', HttpStatus.CONFLICT);
     if (s.closesAt <= new Date()) throw new ApiException('CONFLICT', 'The viva window has closed.', HttpStatus.CONFLICT);
   }

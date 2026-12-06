@@ -17,9 +17,9 @@ export function VivaCard({ assessmentId }: { assessmentId: string }) {
   const href = `/student/assessments/${assessmentId}/viva`;
   return (
     <section className="card hcard" data-testid="viva-card"><h2>AI viva</h2>
-      {!s && <p className="ms" style={{ margin: 0 }}>After your team submits, a short spoken viva opens 24 hours later and stays open for 24 hours. About {v.lengthMin} minutes, camera on, one attempt. It is {v.weightPct}% of your mark.</p>}
+      {!s && <p className="ms" style={{ margin: 0 }}>As soon as your team submits, a short spoken viva opens and stays open for a limited time. About {v.lengthMin} minutes, camera on, one attempt. It is {v.weightPct}% of your mark.</p>}
       {s?.status === 'scheduled' && <><p style={{ margin: 0 }}><b>Opens {vivaWhen(s.opensAt)}</b> <span className="ms">({countdown(s.opensAt)})</span></p>
-        <p className="ms" style={{ margin: 0 }}>Open for 24 hours after that. You get an email when it opens.</p></>}
+        <p className="ms" style={{ margin: 0 }}>You get an email when it opens.</p></>}
       {(s?.status === 'open' || s?.status === 'in_progress') && <><p style={{ margin: 0 }}><b>Open now</b> <span className="ms">until {vivaWhen(s.closesAt)} ({countdown(s.closesAt)})</span></p>
         <div className="acts" style={{ justifyContent: 'flex-start', margin: 0 }}><Link className="btn p" href={href} data-testid="viva-start">{s.status === 'in_progress' ? 'Rejoin viva' : 'Take the viva'}</Link></div></>}
       {s?.status === 'done' && <p style={{ margin: 0 }}><b>Viva done.</b> <span className="ms">{s.score != null ? `Viva mark: ${s.score} / 10.` : 'Your mark appears when your faculty publish results.'}</span></p>}
