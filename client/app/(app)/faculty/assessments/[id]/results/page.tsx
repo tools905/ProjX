@@ -198,7 +198,7 @@ function Page({ id }: { id: string }) {
 }
 
 /** One project's profile in the slider: final mark, why it needs a look, who is in it, and every criterion as a bar with a one-line reason. */
-function Profile({ id, order, go, row, of, threshold, onClose, onChanged }: { id: string; order: string[]; go: (id: string) => void; row: Row | null; of: number; threshold: number; onClose: () => void; onChanged: () => void }) {
+function Profile({ id, order, go, row, of, threshold, onClose, onChanged }: { id: string; order: string[]; go: (id: string) => void; row: Row | null; of: number; threshold: number; onClose: () => void; onChanged: () => unknown }) {
   const toast = useToast();
   const { data: d, setData, reload } = useApi<Detail>(`/v1/evaluations/${id}`);
   const [openC, setOpenC] = useState<Set<string> | null>(null);
@@ -263,7 +263,7 @@ function Profile({ id, order, go, row, of, threshold, onClose, onChanged }: { id
               {d.total !== d.final && <span className="ms">{d.total} before penalties</span>}
             </div>
           </section>
-          <Reevaluate d={d} evalId={id} onChanged={(x) => { onChanged(); if (x.id !== id) go(x.id); else setData(x); }} />
+          <Reevaluate d={d} evalId={id} onChanged={async (x) => { if (x.id !== id) { await onChanged(); go(x.id); } else { setData(x); onChanged(); } }} />
           {d.summary && <details className="psum"><summary><b>AI summary:</b> {oneLine(d.summary)}</summary><p>{readable(d.summary)}</p></details>}
 
           {/* Who: team or student profile for this project. */}

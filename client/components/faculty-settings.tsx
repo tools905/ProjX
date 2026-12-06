@@ -148,7 +148,7 @@ function RemoveCourse({ c, onClose, onDone }: { c: ManagedCourse; onClose: () =>
 export function OutcomesPanel({ course }: { course: ManagedCourse }) {
   return (
     <div className="dcol">
-      <p className="sub" style={{ margin: 0 }}>What students in {course.code} should be able to do, and how strongly each outcome maps to the programme outcomes (1 low, 3 high). Saved outcomes are live straight away and can be picked on each rubric criterion.</p>
+      <p className="sub" style={{ margin: 0 }}>What students in {course.code} should be able to do, and, optionally, what share (%) of each outcome goes to each programme outcome. Saved outcomes are live straight away and can be picked on each rubric criterion.</p>
       <CoEditor key={course.id} courseId={course.id} />
     </div>
   );
