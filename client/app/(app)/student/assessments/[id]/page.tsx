@@ -86,7 +86,7 @@ function Brief({ id }: { id: string }) {
           </section>
           <section className="card hcard" data-testid="how-marked"><h2>How your work is marked</h2>
             <ul className="rules" style={{ marginTop: 0 }}>
-              <li>After the deadline, AI marks your project against the standard your faculty set, one criterion at a time.</li>
+              <li>As soon as you submit, AI marks your project against the standard your faculty set, one criterion at a time.</li>
               <li>Every mark comes with the reason and quotes from your own work.</li>
               <li>Your faculty check the results and publish them. You get an email.</li>
               <li>If a reason looks wrong, you can raise a grievance and your faculty decide.</li>

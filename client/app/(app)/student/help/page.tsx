@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { RoleGate } from '@/components/role-gate';
 
 const FAQS: [string, string][] = [
-  ['When will I see my marks?', 'After the deadline the AI marks every project, then your faculty check the results and publish them. You get an email, and the mark shows under Grades.'],
+  ['When will I see my marks?', 'The AI marks your project as soon as you submit, then your faculty check the results and publish them. You get an email, and the mark shows under Grades.'],
   ['Can I change my work after submitting?', 'Yes, once, before the deadline: open the receipt and choose “Replace submission”. Until you submit again, your first version stays the active one.'],
   ['What if I submit late?', 'If your faculty accept late work, it is marked with the late penalty shown on the brief. The receipt says “Late”.'],
   ['A reason for my mark looks wrong. What can I do?', 'On your result, press “This reason looks wrong” under that criterion and say what was missed. Your faculty decide; if they agree, your project is marked again.'],

@@ -27,15 +27,34 @@ export class DashboardController {
     this.db.enrolment.findMany({ where: { status: 'active', section: { course: { termId: term.id } } }, distinct: ['userId'], select: { userId: true } }),
     ]);
     const overdue = !!term.gradingDueOn && term.gradingDueOn < new Date();
+    // Students per course who submitted, were marked, and have results published (they showed 0 for every course, 6 Dec 2026).
+    const subs = await this.db.submission.findMany({
+      where: { versions: { some: {} }, assessment: { courseId: { in: courses.map((c) => c.id) } } },
+      select: { id: true, userId: true, teamId: true, assessment: { select: { courseId: true, resultsPublishedAt: true } } },
+    });
+    const members = await this.db.teamMember.findMany({ where: { teamId: { in: subs.flatMap((s) => (s.teamId ? [s.teamId] : [])) } }, select: { teamId: true, userId: true } });
+    const done = new Set((await this.db.evaluation.findMany({ where: { submissionId: { in: subs.map((s) => s.id) }, current: true, state: 'done' }, select: { submissionId: true } })).map((e) => e.submissionId));
+    const count = new Map<string, { submitted: Set<string>; graded: Set<string>; published: Set<string> }>();
+    for (const s of subs) {
+      const people = s.teamId ? members.filter((m) => m.teamId === s.teamId).map((m) => m.userId) : s.userId ? [s.userId] : [];
+      const c = count.get(s.assessment.courseId) ?? { submitted: new Set<string>(), graded: new Set<string>(), published: new Set<string>() };
+      for (const p of people) {
+        c.submitted.add(p);
+        if (done.has(s.id)) c.graded.add(p);
+        if (done.has(s.id) && s.assessment.resultsPublishedAt) c.published.add(p);
+      }
+      count.set(s.assessment.courseId, c);
+    }
     const rows = courses.map((c) => {
+      const n = count.get(c.id);
       const enrolled = c.sections.reduce((s, x) => s + x._count.enrolments, 0);
       const cosPending = c.outcomes.filter((o) => o.status === 'proposed').length;
       return {
         id: c.id, code: c.code, name: c.name, archived: !!c.archivedAt, sections: c.sections.map((s) => s.name),
         faculty: c.staff.find((s) => s.isOwner)?.user.name ?? c.staff[0]?.user.name ?? null,
-        enrolled, submitted: 0, vivaDone: 0, graded: 0, published: 0, // filled by M3–M7
+        enrolled, submitted: n?.submitted.size ?? 0, vivaDone: 0, graded: n?.graded.size ?? 0, published: n?.published.size ?? 0, // viva comes later
         cos: { total: c.outcomes.length, pending: cosPending },
-        overdue: overdue && enrolled > 0, // graded < enrolled after the due date; graded is 0 until M6
+        overdue: overdue && enrolled > (n?.graded.size ?? 0), // students still ungraded after the grading due date
       };
     });
     const pct = (n: number) => (rows.length ? Math.round(n) : 0);
@@ -49,7 +68,9 @@ export class DashboardController {
     ];
     return {
       programme: p.name, term, attention,
-      kpis: { courses: rows.length, students: students.length, submittedPct: pct(0), vivaPct: pct(0), gradedPct: pct(0), overdue: rows.filter((r) => r.overdue).length,
+      kpis: { courses: rows.length, students: students.length,
+        submittedPct: pct(students.length ? (100 * rows.reduce((s, r) => s + r.submitted, 0)) / Math.max(1, rows.reduce((s, r) => s + r.enrolled, 0)) : 0), vivaPct: pct(0),
+        gradedPct: pct(students.length ? (100 * rows.reduce((s, r) => s + r.graded, 0)) / Math.max(1, rows.reduce((s, r) => s + r.enrolled, 0)) : 0), overdue: rows.filter((r) => r.overdue).length,
         cosPending: rows.filter((r) => r.cos.pending > 0).length, unstaffed: rows.filter((r) => !r.faculty).length },
       rows,
     };

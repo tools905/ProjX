@@ -60,7 +60,7 @@ function Overview() {
           <span key="s" className={`pill ${g.state === 'open' ? 'r' : g.state === 'upheld' ? 'g' : 'n'}`}>{g.state === 'open' ? `Open · ${g.daysOpen} d` : g.state === 'upheld' ? 'Upheld' : 'Not upheld'}</span>,
           <span key="r" className="ms">{g.ruling ?? '—'}</span>, when(g.raisedAt)])} />}
       {tab === 'learning' && <>
-        <p className="ms" style={{ margin: 0 }}>Each line is a rule faculty added after upholding a grievance. The AI follows it on every later marking of that assessment; it is never trained on student data.</p>
+        <p className="ms" style={{ margin: 0 }}>Each line is a rule from a faculty mark change or an upheld grievance. The AI follows it on every later marking of that assessment; it is never trained on student data.</p>
         <Table testid="learning-table" empty="No rules added yet. They appear when faculty uphold a grievance or change an AI mark." head={['Assessment', 'Criterion', 'Rule the AI now follows', 'Source', 'Added by', 'Added', 'Rules version']}
           rows={o.learning.filter((l) => l.rule).map((l) => [l.assessment, l.criterion, l.rule, l.source ?? '—', l.addedBy, when(l.addedAt), `v${l.version}`])} />
       </>}

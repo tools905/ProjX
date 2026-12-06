@@ -61,7 +61,7 @@ function Reports() {
           {tab === 'batch' && (
             <>
               <div className="xtiles rise" style={{ ['--n' as string]: 4 }} data-testid="report-kpis">
-                {([['people', String(studentCount), 'Total students'], ['layers', String(subs), 'Total submissions'], ['bars', avg10 != null ? `${avg10} / 10` : '—', 'Average mark'], ['checkc', pass != null ? `${pass}%` : '—', 'Pass rate (≥ 40%)']] as const).map(([ic, v, l]) => (
+                {([['people', String(studentCount), 'Total students'], ['layers', String(subs), 'Total submissions'], ['bars', avg10 != null ? `${Math.round(avg10 * 10)}%` : '—', 'Average mark (all assessments)'], ['checkc', pass != null ? `${pass}%` : '—', 'Pass rate (≥ 40%)']] as const).map(([ic, v, l]) => (
                   <div key={l} className="xtile" style={{ cursor: 'default' }}><span className="xico"><Icon n={ic} s={20} /></span><span><b className="mono">{v}</b><span className="lab">{l}</span></span></div>
                 ))}
               </div>
