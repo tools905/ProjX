@@ -162,8 +162,8 @@ export default function LoginPage() {
       <section style={{ background: 'var(--card)', borderRight: '1px solid var(--line)', padding: 'clamp(28px,5vw,64px)', display: 'flex', flexDirection: 'column', gap: 32 }}>
         <div className="logo" style={{ color: 'var(--ink)' }}><Logo />ProjX <span className="pill n" style={{ marginLeft: 4 }}>Assessment Studio</span></div>
         <div>
-          <h1 style={{ fontSize: 'clamp(32px,4vw,46px)', lineHeight: 1.08 }}>Every mark comes with its reason.</h1>
-          <p style={{ color: 'var(--ink2)', fontSize: 17, maxWidth: 520 }}>Faculty set the standard. AI marks each project against it, quoting the work itself. Faculty publish, and students can question any reason.</p>
+          <h1 style={{ fontSize: 'clamp(26px,3vw,34px)', lineHeight: 1.1 }}>Marks you can understand.</h1>
+          <p style={{ color: 'var(--ink2)', fontSize: 15, maxWidth: 520 }}>AI marks each project, and every mark comes with a reason.</p>
         </div>
         <div className="card" style={{ maxWidth: 460 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'start' }}>
