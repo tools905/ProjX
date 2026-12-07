@@ -14,8 +14,7 @@ interface Attain { cos: { code: string; statement: string; pct: number }[]; pos:
 interface G { id: string; scoreId: string | null; text: string; state: 'open' | 'upheld' | 'rejected'; ruling: string | null; mine: boolean }
 interface R {
   id: string; title: string; published: boolean; course?: string; pending?: { startsAt: string | null } | null;
-  result?: null | { updating: boolean; final?: number; total?: number; max?: number; latePenaltyPct?: number; penaltyPct?: number; summary?: string | null; scores?: Score[]; attainment?: Attain | null; linkChecks?: LinkCheck[];
-    viva?: null | { status: string | null; score: number | null; weightPct: number; reasoning: string | null; evidence: { quote: string; question: string }[]; projectPct: number | null; overallPct: number | null } };
+  result?: null | { updating: boolean; final?: number; total?: number; max?: number; latePenaltyPct?: number; penaltyPct?: number; summary?: string | null; scores?: Score[]; attainment?: Attain | null; linkChecks?: LinkCheck[] };
   grievances?: G[];
 }
 
@@ -54,16 +53,6 @@ function Result({ id }: { id: string }) {
               <span className="ms">Swipe through each criterion below to see why.</span>
             </div>
           </section>
-          {res.viva && <section className="card rise" data-testid="viva-result">
-            <h2 style={{ marginTop: 0 }}>AI viva and overall mark</h2>
-            <div className="facts" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))' }}>
-              <div><span>Project</span><b>{res.viva.projectPct != null ? `${res.viva.projectPct}%` : '–'}</b></div>
-              <div><span>Viva ({res.viva.weightPct}% of your mark)</span><b>{res.viva.score != null ? `${res.viva.score} / 10` : res.viva.status === 'missed' ? 'Missed' : 'Not marked yet'}</b></div>
-              <div><span>Overall</span><b>{res.viva.overallPct != null && res.viva.score != null ? `${res.viva.overallPct}%` : '–'}</b></div>
-            </div>
-            {res.viva.reasoning && <p style={{ marginBottom: 0 }}>{res.viva.reasoning}</p>}
-            {res.viva.evidence.map((e, i) => <blockquote key={i} className="quote" style={{ margin: '8px 0 0' }}>“{e.quote}”{e.question && <div className="ms">{e.question}</div>}</blockquote>)}
-          </section>}
           <section className="card rise" data-testid="breakdown" style={{ animationDelay: '60ms' }}>
             <h2 style={{ marginTop: 0 }}>How your mark adds up</h2>
             <table className="tbl"><thead><tr><th>Criterion</th><th>Weightage</th><th>Course outcome</th><th style={{ textAlign: 'right' }}>Mark</th></tr></thead>

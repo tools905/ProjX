@@ -16,11 +16,10 @@ import { SweepController } from './dev/sweep.controller';
 import { DemoLoginController } from './auth/demo-login.controller';
 import { SubmissionsModule } from './submissions/submissions.module';
 import { EvaluationModule } from './evaluation/evaluation.module';
-import { VivaModule } from './viva/viva.module';
 import { DemoSeedService } from './db/demo-seed.service';
 
 @Module({
-  imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]), DbModule, QueueModule, SetupModule, AssessmentsModule, SubmissionsModule, EvaluationModule, VivaModule],
+  imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 300 }]), DbModule, QueueModule, SetupModule, AssessmentsModule, SubmissionsModule, EvaluationModule],
   controllers: [HealthController, MeController, NotificationsController, OutboxController, SweepController, DemoLoginController],
   providers: [
     DemoSeedService,

@@ -14,29 +14,9 @@ export const vivaSchema = z.object({
   requireCamera: z.boolean(),
   /** Questions the faculty wrote (from their document or typed); the AI viva asks from these first. */
   bank: z.array(z.string().trim().min(3).max(300)).max(20).optional(),
-  /** AI viva on for this assessment (pilot, 6 Dec 2026). Opens as soon as a submission arrives; one attempt. */
-  enabled: z.boolean().optional(),
-  /** How long the viva stays open after the submission, in hours (faculty setting). */
-  windowHours: z.union([z.literal(6), z.literal(12), z.literal(24), z.literal(48), z.literal(72)]).optional(),
-  /** Share of each student's overall mark that comes from the viva (the project gives the rest). */
-  weightPct: z.number().int().min(5).max(50).optional(),
-  /** Teams: ask each member about the parts they built and the whole project, or the whole project only. */
-  teamFocus: z.enum(['own_and_project', 'project']).optional(),
 });
 export type VivaConfig = z.infer<typeof vivaSchema>;
-export const DEFAULT_VIVA: VivaConfig = { lengthMin: 8, questions: 6, focus: ['own_part', 'design', 'testing'], requireCamera: true, enabled: false, weightPct: 20, teamFocus: 'own_and_project', windowHours: 24 };
-
-/** Viva window (decision 6 Dec 2026): opens as soon as the team submits and stays open `windowHours` (default 24). A resubmission restarts it. */
-export const VIVA_WINDOW_HOURS = [6, 12, 24, 48, 72] as const;
-export type VivaStatus = 'scheduled' | 'open' | 'in_progress' | 'done' | 'missed' | 'superseded';
-export interface VivaTurn { role: 'ai' | 'student'; text: string; at: string }
-/** A student's overall mark: the project's % and the viva's % mixed by the viva weight. Null parts are left out. */
-export function overallPct(projectPct: number | null, vivaOutOf10: number | null, vivaWeightPct: number): number | null {
-  if (projectPct == null) return null;
-  if (vivaOutOf10 == null) return Math.round(projectPct * 10) / 10;
-  const w = vivaWeightPct / 100;
-  return Math.round((projectPct * (1 - w) + vivaOutOf10 * 10 * w) * 10) / 10;
-}
+export const DEFAULT_VIVA: VivaConfig = { lengthMin: 8, questions: 6, focus: ['own_part', 'design', 'testing'], requireCamera: true };
 
 export const latePolicySchema = z.object({ allowed: z.boolean(), graceDays: z.number().int().min(0).max(14), penaltyPctPerDay: z.number().min(0).max(100) });
 

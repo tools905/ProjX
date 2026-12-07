@@ -1,6 +1,6 @@
 import { Controller, Get, Inject, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
-import { DEFAULT_VIVA, lmsCsv, nbaLevel, overallPct, type VivaConfig } from '@projx/shared';
+import { DEFAULT_VIVA, lmsCsv, nbaLevel, type VivaConfig } from '@projx/shared';
 import { Can, CurrentUser } from '../auth/decorators';
 import type { AuthUser } from '../auth/request-context';
 import { DB, type Db } from '../common/db';
@@ -26,11 +26,10 @@ export class AccreditationController {
   constructor(@Inject(DB) private db: Db, @Inject(WorkService) private work: WorkService, @Inject(ReportsService) private reports: ReportsService) {}
 
   /** One row per student who submitted (team members share the project mark; the viva is their own). */
-  async students(assessmentId: string, viva: VivaConfig): Promise<{ rows: StudentRow[]; truth: Truth | null }> {
+  async students(assessmentId: string, _viva: VivaConfig): Promise<{ rows: StudentRow[]; truth: Truth | null }> {
     const evals = await this.db.evaluation.findMany({ where: { assessmentId, current: true, state: 'done' }, include: { scores: true } });
     const subs = await this.db.submission.findMany({ where: { id: { in: evals.map((e) => e.submissionId) } } });
     const members = await this.db.teamMember.findMany({ where: { teamId: { in: subs.map((s) => s.teamId).filter((x): x is string => !!x) } } });
-    const vivas = viva.enabled ? await this.db.vivaSession.findMany({ where: { assessmentId, practice: false, status: { in: ['done', 'missed'] }, scoring: 'done' } }) : [];
     const truths = new Map<number, Truth>();
     const rows: StudentRow[] = [];
     let latest: Truth | null = null;
@@ -45,9 +44,8 @@ export class AccreditationController {
       const ids = s?.teamId ? members.filter((m) => m.teamId === s.teamId).map((m) => m.userId) : s?.userId ? [s.userId] : [];
       const users = await this.db.user.findMany({ where: { id: { in: ids } } });
       for (const u of users) {
-        const v = vivas.filter((x) => x.userId === u.id).sort((a, b) => b.version - a.version)[0];
-        const vs = v ? (v.adjusted ?? v.score) : null;
-        rows.push({ email: u.email, rollNo: u.rollNo, name: u.name, projectPct: projectPct == null ? null : r1(projectPct), viva: vs, overall: overallPct(projectPct, viva.enabled ? vs : null, viva.weightPct ?? 20), cos: Object.fromEntries(at.cos.map((c) => [c.code, c.pct])) });
+        const pp = projectPct == null ? null : r1(projectPct);
+        rows.push({ email: u.email, rollNo: u.rollNo, name: u.name, projectPct: pp, viva: null, overall: pp, cos: Object.fromEntries(at.cos.map((c) => [c.code, c.pct])) });
       }
     }
     return { rows: rows.sort((a, b) => a.name.localeCompare(b.name)), truth: latest };

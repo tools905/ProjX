@@ -229,7 +229,7 @@ Viva: copy every viva or oral-exam question the document lists into vivaQuestion
     if (p.viva && (p.viva.bank.length || p.viva.lengthMin)) {
       const cur = { ...DEFAULT_VIVA, ...((await this.db.assessment.findUniqueOrThrow({ where: { id }, select: { viva: true } })).viva as Partial<VivaConfig>) };
       const len = p.viva.lengthMin ? ([5, 6, 8] as const).reduce((b, x) => (Math.abs(x - p.viva!.lengthMin!) < Math.abs(b - p.viva!.lengthMin!) ? x : b), 8) : cur.lengthMin;
-      set('viva', { ...cur, lengthMin: len, ...(p.viva.bank.length ? { bank: p.viva.bank, enabled: true } : {}) } as Prisma.InputJsonValue, p.viva.bank.length ? `Viva questions (${p.viva.bank.length})` : 'Viva length');
+      set('viva', { ...cur, lengthMin: len, ...(p.viva.bank.length ? { bank: p.viva.bank } : {}) } as Prisma.InputJsonValue, p.viva.bank.length ? `Viva questions (${p.viva.bank.length})` : 'Viva length');
     }
     set('brief', p.brief?.slice(0, 5000), 'Brief');
     set('similarityThreshold', p.similarityThreshold, 'Similarity threshold');
