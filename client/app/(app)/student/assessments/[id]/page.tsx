@@ -4,6 +4,7 @@ import { use } from 'react';
 import { DELIVERABLE_KIND_LABEL, STUDENT_STATUS_LABEL } from '@projx/shared';
 import { Journey } from '@/components/journey';
 import { TeamCard } from '@/components/team-card';
+import { VivaCard } from '@/components/viva-card';
 import { RoleGate } from '@/components/role-gate';
 import { ErrorCard, Loading } from '@/components/ui';
 import { useApi } from '@/lib/hooks';
@@ -78,6 +79,7 @@ function Brief({ id }: { id: string }) {
           </section>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <VivaCard assessmentId={b.id} />
           <section className="card hcard"><h2>Deadlines</h2>
             <div className="trail"><div><i /><p style={{ margin: 0 }}><b>Opens</b><span>{when(b.opensAt)}</span></p></div>
               {b.teamLockAt && <div><i /><p style={{ margin: 0 }}><b>Teams lock</b><span>{when(b.teamLockAt)}</span></p></div>}

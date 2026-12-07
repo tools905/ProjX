@@ -1,4 +1,5 @@
 'use client';
+import { VivaPanel } from '@/components/viva-panel';
 import { IntegrityPanel } from '@/components/integrity-panel';
 import type { IntegrityReport } from '@projx/shared';
 import Link from 'next/link';
@@ -117,6 +118,7 @@ function Page({ id }: { id: string }) {
           }}>
             <option value="">Reports…</option><option value="nba">NBA CO/PO attainment (Excel)</option><option value="naac">NAAC 2.6.2 / 2.6.3 (Excel)</option><option value="lms">LMS grades (CSV)</option>
           </select>
+          <Link className="btn" href={`/faculty/assessments/${id}/calibration`}>Viva calibration</Link>
           {/* The one thing to do now is the primary button: evaluate when there is unmarked work, publish when marked and not yet published. */}
           <button className={`btn ${needEval ? 'p' : ''}`} disabled={running || !p.submitted} onClick={evaluate}>{evalLabel}</button>
           {r.rows.some((x) => x.needsReview) && <button className="btn" onClick={() => { setFilter('check'); setOpen(r.rows.find((x) => x.needsReview)!.evaluationId); }}>Review {r.rows.filter((x) => x.needsReview).length} to check</button>}
@@ -200,7 +202,7 @@ function Page({ id }: { id: string }) {
         </>
       )}
       {cell && <InlineMark row={cell.row} i={cell.i} onClose={() => setCell(null)} onSaved={() => { setCell(null); reload(); }} />}
-      {open && <Profile key={open} id={open} order={order} go={setOpen} row={r.rows.find((x) => x.evaluationId === open) ?? null} of={r.rows.length} threshold={r.threshold} onClose={() => setOpen(null)} onChanged={reload} />}
+      {open && <Profile key={open} assessmentId={id} id={open} order={order} go={setOpen} row={r.rows.find((x) => x.evaluationId === open) ?? null} of={r.rows.length} threshold={r.threshold} onClose={() => setOpen(null)} onChanged={reload} />}
       {rule && <Rule g={rule} onClose={() => setRule(null)} onDone={(re) => { setRule(null); toast(re ? 'Upheld. The clarification is added and the project is being evaluated again.' : 'Answered. The student was emailed.'); reload(); }} />}
       {node}
     </main>
@@ -208,7 +210,7 @@ function Page({ id }: { id: string }) {
 }
 
 /** One project's profile in the slider: final mark, why it needs a look, who is in it, and every criterion as a bar with a one-line reason. */
-function Profile({ id, order, go, row, of, threshold, onClose, onChanged }: { id: string; order: string[]; go: (id: string) => void; row: Row | null; of: number; threshold: number; onClose: () => void; onChanged: () => unknown }) {
+function Profile({ assessmentId, id, order, go, row, of, threshold, onClose, onChanged }: { assessmentId: string; id: string; order: string[]; go: (id: string) => void; row: Row | null; of: number; threshold: number; onClose: () => void; onChanged: () => unknown }) {
   const toast = useToast();
   const { data: d, setData, reload } = useApi<Detail>(`/v1/evaluations/${id}`);
   const [openC, setOpenC] = useState<Set<string> | null>(null);
@@ -328,6 +330,7 @@ function Profile({ id, order, go, row, of, threshold, onClose, onChanged }: { id
             </section>
           )}
 
+          {d.submissionId && <VivaPanel assessmentId={assessmentId} submissionId={d.submissionId} />}
           <IntegrityPanel report={d.integrity ?? null} />
 
           {/* Marks by criterion: bar + Model A/B on the same scale + one-line reason; details on demand. */}

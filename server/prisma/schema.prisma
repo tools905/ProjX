@@ -1006,3 +1006,57 @@ model LinkRun {
   @@unique([submissionId, version, itemId])
   @@map("link_runs")
 }
+
+/// AI viva (pilot, 6 Dec 2026): one per student per submitted version. Opens 24 h after the submission, open 24 h, one attempt.
+/// A newer version supersedes the sessions of the older one that were not taken yet.
+model VivaSession {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  assessmentId  String    @map("assessment_id") @db.Uuid
+  submissionId  String    @map("submission_id") @db.Uuid
+  version       Int
+  userId        String    @map("user_id") @db.Uuid
+  opensAt       DateTime  @map("opens_at") @db.Timestamptz
+  closesAt      DateTime  @map("closes_at") @db.Timestamptz
+  /// scheduled | open | in_progress | done | missed | superseded
+  status        String    @default("scheduled")
+  /// [{ text, about }] written when the window opens
+  questions     Json      @default("[]")
+  consentAt     DateTime? @map("consent_at") @db.Timestamptz
+  startedAt     DateTime? @map("started_at") @db.Timestamptz
+  endedAt       DateTime? @map("ended_at") @db.Timestamptz
+  /// [{ role: ai|student, text, at }]
+  transcript    Json      @default("[]")
+  /// storage paths of camera snapshots (no video is recorded)
+  snapshots     Json      @default("[]")
+  /// null | queued | done | failed
+  scoring       String?
+  scoreA        Float?    @map("score_a")
+  scoreB        Float?    @map("score_b")
+  /// out of 10: mean of the two models, or 0 when missed
+  score         Float?
+  /// the two models differ by more than 1 point (BR-24)
+  red           Boolean   @default(false)
+  reasoning     String?
+  /// [{ quote, question }]
+  evidence      Json      @default("[]")
+  adjusted      Float?
+  adjustReason  String?   @map("adjust_reason")
+  adjustedBy    String?   @map("adjusted_by") @db.Uuid
+  /// Practice viva (BR-21): unscored, never shown to faculty. submissionId = the assessment id, version 0.
+  practice      Boolean   @default(false)
+  /// 0-100: how sure the models are that the student did and understands the work (authorship light, BR-13)
+  authorship    Float?
+  /// Faculty calibration: the faculty's own blind mark out of 10
+  calibScore    Float?    @map("calib_score")
+  calibBy       String?   @map("calib_by") @db.Uuid
+  notifiedOpen  Boolean   @default(false) @map("notified_open")
+  remindedClose Boolean   @default(false) @map("reminded_close")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@unique([submissionId, version, userId])
+  @@index([assessmentId])
+  @@index([userId])
+  @@index([status, opensAt])
+  @@map("viva_sessions")
+}

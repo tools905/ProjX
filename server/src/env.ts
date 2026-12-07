@@ -50,6 +50,9 @@ const schema = z.object({
   EMAIL_FOOTER: z.string().default('Demo University'),
   /** Two different model generations, so the cross-check is real. The free tier has no Pro quota and Flash is often overloaded; these answer in ~1-2 s. */
   GEMINI_MODEL_A: z.string().default('gemini-3.5-flash-lite'),
+  /** AI viva: Gemini Live model and the WebSocket the browser connects to with a short-lived token (needs GEMINI_API_KEY). Without a key the viva runs in browser voice mode. */
+  GEMINI_LIVE_MODEL: z.string().default('gemini-3.8-live'),
+  GEMINI_LIVE_WS: z.string().default('wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained'),
   /** Web check: Tavily search API (free plan: 1,000 searches a month, no card). Unset = the web check is skipped. */
   TAVILY_API_KEY: z.string().optional(),
   /** Searches per project for the web check (each is one Tavily credit). */
