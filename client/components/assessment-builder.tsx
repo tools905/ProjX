@@ -187,7 +187,7 @@ function Basics({ a, live, patch, reload, onSaved }: { a: A; live: boolean; patc
       )}
       <div className="grid g2">
         <Field label="Opens (empty = when you publish)" id="op"><input id="op" className="in" type="datetime-local" value={toLocal(a.opensAt)} onChange={(e) => patch({ opensAt: fromLocal(e.target.value) })} /></Field>
-        <Field label="Due (empty = 14 days later)" id="du"><input id="du" className="in" type="datetime-local" value={toLocal(a.dueAt)} onChange={(e) => patch({ dueAt: fromLocal(e.target.value) })} /></Field>
+        <Field label="Due (required)" id="du"><input id="du" className="in" type="datetime-local" value={toLocal(a.dueAt)} onChange={(e) => patch({ dueAt: fromLocal(e.target.value) })} /></Field>
       </div>
       <details className="more" data-testid="more-options">
         <summary className="lbl" style={{ cursor: 'pointer' }}>More options: brief, what to submit, late policy, weight, starter files</summary>
@@ -431,13 +431,18 @@ function PublishStep({ a, live, onPublished, beforePublish }: { a: A; live: bool
   // No section picked: publishing sends it to every section of the course.
   const chosen = a.sections.some((s) => s.chosen) ? a.sections.filter((s) => s.chosen) : a.sections;
   const students = chosen.reduce((n, s) => n + s.students, 0);
+  // Required before publishing (7 Dec 2026): a future due date and at least one section or batch chosen.
+  const blockers = [
+    !a.sections.some((s) => s.chosen) && 'Choose who gets this: at least one section or batch.',
+    !a.dueAt ? 'Set a due date.' : new Date(a.dueAt) <= new Date() ? 'The due date has passed. Pick a later one.' : a.opensAt && new Date(a.dueAt) <= new Date(a.opensAt) ? 'The due date must be after the open date.' : false,
+  ].filter((x): x is string => !!x);
   const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Not set');
   return (
     <>
       <div className="facts" data-testid="publish-summary" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))' }}>
-        <div><span>Who gets it</span><b>{chosen.length ? `${students} students · ${chosen.map((s) => s.name).join(', ')}` : 'No sections in this course'}</b></div>
+        <div><span>Who gets it</span><b>{a.sections.some((s) => s.chosen) ? `${students} students · ${chosen.map((s) => s.name).join(', ')}` : 'Not chosen yet'}</b></div>
         <div><span>Opens</span><b>{a.opensAt ? when(a.opensAt) : 'Now, when you publish'}</b></div>
-        <div><span>Due</span><b>{a.dueAt ? when(a.dueAt) : 'In 14 days (default)'}</b></div>
+        <div><span>Due</span><b>{a.dueAt ? when(a.dueAt) : 'Not set yet'}</b></div>
         <div><span>Work</span><b>{a.mode === 'team' ? `Teams of ${a.teamMax}` : 'Individual'}</b></div>
         <div><span>What they submit</span><b>{a.deliverables.map((d) => d.label).join(', ')}</b></div>
         <div><span>Marked on</span><b>{a.criteria.length} criteria, out of {a.totalMarks}</b></div>
@@ -446,12 +451,14 @@ function PublishStep({ a, live, onPublished, beforePublish }: { a: A; live: bool
       <p className="ms" style={{ margin: 0 }}>As soon as each project is submitted, the AI marks it on its own against your rubric, its course outcomes, and the project guidelines and syllabus you uploaded. Each student gets a mark and a written reason for every criterion. You review the ranking and publish results.</p>
       {!live && (
         <div className="card" style={{ background: 'var(--s2)' }} data-testid="checklist">
-          {issues.length ? (
+          {blockers.length ? (
+            <><b>Needed before you can publish</b><ul className="rules" data-testid="publish-blockers">{blockers.map((x) => <li key={x}>{x} <span className="ms">(Who and when)</span></li>)}</ul></>
+          ) : issues.length ? (
             <><b>Worth checking (optional, publishing still works)</b><ul className="rules">{issues.map((x, i) => <li key={i}>{x.message} <span className="ms">({SECTION[x.step] ?? 'above'})</span></li>)}</ul></>
           ) : <span className="t-g"><b>Ready to publish.</b> {students} students in {chosen.map((s) => s.name).join(', ')} will get an email.</span>}
         </div>
       )}
-      {!live && <div className="acts"><button className="btn p lg" disabled={busy} onClick={() => setConfirm(true)}>Publish assessment</button></div>}
+      {!live && <div className="acts"><button className="btn p lg" disabled={busy || blockers.length > 0} title={blockers.length ? blockers.join(' ') : undefined} onClick={() => setConfirm(true)}>Publish assessment</button></div>}
       {live && (
         <div className="card" style={{ background: 'var(--s2)', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }} data-testid="live-actions">
           <span><b>This assessment is live.</b> <span className="ms">After AI marking, review the ranking and publish results to students.</span></span>

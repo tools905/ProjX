@@ -35,9 +35,9 @@ export class AssessmentsService {
     const out: Issue[] = [];
     const term = a.course.term;
     if (!a.title?.trim()) out.push({ step: 1, message: 'Give the assessment a title.' });
-    if (!a.sections.length) out.push({ step: 1, message: 'No section chosen: it will go to every section of this course.' });
-    if (!a.opensAt || !a.dueAt) out.push({ step: 1, message: 'No dates set: it opens when you publish and is due 14 days later.' });
-    else {
+    if (!a.sections.length) out.push({ step: 1, message: 'Choose who gets this: at least one section or batch (required).' });
+    if (!a.dueAt) out.push({ step: 1, message: 'Set a due date (required).' });
+    else if (a.opensAt) {
       if (a.opensAt >= a.dueAt) out.push({ step: 1, message: 'The due date must be after the open date.' });
       const end = new Date(term.endsOn); end.setUTCHours(23, 59, 59, 999);
       if (a.opensAt < term.startsOn || a.dueAt > end) out.push({ step: 1, message: `Dates must fall inside the term (${term.startsOn.toISOString().slice(0, 10)} to ${term.endsOn.toISOString().slice(0, 10)}).` });

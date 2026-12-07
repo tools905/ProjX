@@ -16,7 +16,13 @@ export interface TruthCriterion {
 }
 /** A rule added to the standard: from an upheld grievance, or from a faculty mark change (5 Dec 2026). */
 export interface Clarification { criterionId: string | null; text: string; fromGrievanceId?: string; fromOverride?: { evaluationId: string; scoreId: string; from: number; to: number; max: number }; at: string }
+/** What the AI learned from the faculty's guidelines and syllabus before marking: written once per version, reused for every project. */
+export interface MarkingDigest {
+  overview: string;
+  criteria: { name: string; requirements: string[]; syllabusConcepts: string[]; strongWork: string; weakWork: string }[];
+}
 export interface Truth {
+  /** filled on first evaluation of this version (7 Dec 2026) */ digest?: MarkingDigest;
   title: string; brief: string; mode: string; understanding: Understanding;
   deliverables: { label: string; kind: string; help: string; required: boolean }[];
   criteria: TruthCriterion[]; clarifications: Clarification[];
