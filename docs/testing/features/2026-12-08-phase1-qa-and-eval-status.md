@@ -4,19 +4,23 @@ Covers the bug testing and the AI evaluation work from `docs/ai/` (viva-spec.md,
 
 ## Branches
 
-All are local, unpushed, and branch from `main`.
+Both are pushed to origin; neither is merged.
 
-| Branch | Feature ID | What it holds | State |
+| Branch | Based on | Commits |
+|---|---|---|
+| `fix/F-QA-phase1-merge-check` | `main` | F-QA-01 demo-login check and e2e harness; F-VIVA-04 viva fixes; this doc |
+| `feat/F-EVAL-11-14-ai-evaluation` | `fix/F-QA-phase1-merge-check` | One commit per gap, below |
+
+| Feature ID | Gap (ideation-ai-improvement.md) | What it does | State |
 |---|---|---|---|
-| `fix/F-QA-phase1-merge-check` | F-QA-01, F-VIVA-04 | Demo-login check, e2e harness fixes, viva fixes, this doc | Checks pass; one e2e test blocked by the dev DB (see below) |
-| `feat/F-EVAL-08-provenance` | F-EVAL-11 * | Model, prompt version and fallback stored on each criterion score | Unit tests pass, checked in-process |
-| `feat/F-EVAL-09-injection-guard` | F-EVAL-12 * | Prompt-injection check; `INJECTION_ATTEMPT` flag forces faculty review | Unit tests pass, checked in-process |
-| `feat/F-EVAL-10-coverage` | F-EVAL-13 * | Unreadable and shortened files flagged instead of silently zeroed | Unit tests pass, checked in-process |
-| `feat/F-EVAL-11-golden-harness` | F-EVAL-14 * | `pnpm --filter @projx/server eval:report`: QWK, Spearman, MAE against faculty marks | Unit tests pass; no real golden set yet |
+| F-EVAL-11 | #3 | Model, prompt version and fallback stored on each criterion score | Unit tests pass; checked in-process |
+| F-EVAL-12 | #11 | Prompt-injection check; `INJECTION_ATTEMPT` flag forces faculty review | Unit tests pass; checked in-process |
+| F-EVAL-13 | #10, #14 | Unreadable and shortened files flagged instead of silently zeroed | Unit tests pass; checked in-process |
+| F-EVAL-14 | #16 | `pnpm --filter @projx/server eval:report`: QWK, Spearman and MAE against faculty marks | Unit tests pass; no real golden set yet |
 
-\* `main` already uses F-EVAL-08 to 10. These branches and their commits have to be renamed to F-EVAL-11 to 14 before a PR.
+These were first numbered F-EVAL-08 to 11, which `main` already uses. They were renumbered and rebased onto the fix branch on 8 Dec 2026. Open the eval PR after the fix PR, or base it on the fix branch.
 
-The eval branches each add a migration (`20261208120000_score_provenance`, `20261208130000_evaluation_flags`). Both only add nullable columns, so existing rows are unchanged, and they are reversible by dropping those columns. Both are applied to the dev DB only.
+The eval branch adds two migrations (`20261208120000_score_provenance`, `20261208130000_evaluation_flags`). Both only add nullable columns, so existing rows are unchanged, and they are reversible by dropping those columns. Both are applied to the dev DB only.
 
 ## What `fix/F-QA-phase1-merge-check` changes
 
