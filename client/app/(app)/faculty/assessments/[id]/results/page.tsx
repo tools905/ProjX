@@ -32,6 +32,8 @@ interface Detail {
   submission?: { files: { label: string; name: string; size: number; url: string | null }[]; answers: { label: string; kind: string; value: string }[]; read: { source: string; chars: number; text: string }[] };
   copyingRule?: { threshold: number; penaltyPct: number };
   linkChecks?: LinkCheck[];
+  /** Why this needs a person to look (F-EVAL-12), e.g. INJECTION_ATTEMPT. Never part of the mark. */
+  flags?: { code: string; detail: string }[];
   proposal?: { id: string; state: string; note: string | null; final: number | null; total: number | null; error: string | null; scores: { name: string; score: number; max: number; reasoning: string }[] } | null;
   attainment?: { cos: { code: string; statement: string; pct: number }[]; pos: { code: string; title: string; pct: number }[] };
 }
@@ -276,6 +278,7 @@ function Profile({ assessmentId, id, order, go, row, of, threshold, onClose, onC
             </div>
           </section>
           <Reevaluate d={d} evalId={id} onChanged={async (x) => { if (x.id !== id) { await onChanged(); go(x.id); } else { setData(x); onChanged(); } }} />
+          {d.flags?.map((f, i) => <div key={i} className="banner warn" role="alert" data-testid="eval-flag"><span><b>{f.code === 'INJECTION_ATTEMPT' ? 'Possible attempt to steer the AI marker.' : f.code}</b> {f.detail} The marks were not changed for this; please check them yourself.</span></div>)}
           {d.summary && <details className="psum"><summary><b>AI summary:</b> {oneLine(d.summary)}</summary><p>{readable(d.summary)}</p></details>}
 
           {/* Who: team or student profile for this project. */}

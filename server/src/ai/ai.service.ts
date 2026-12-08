@@ -89,7 +89,7 @@ export class AiService {
 
   /**
    * json(), plus which model actually answered and whether it was a fallback (not the slot's configured model).
-   * Stored with every criterion score so a mark can be traced to its model (F-EVAL-11).
+   * Stored with every criterion score so a mark can be traced to its model (F-EVAL-14).
    */
   async jsonMeta<T>(purpose: string, slot: ModelSlot, system: string, user: string, schema: Schema, quick = false, maxOut = 1500): Promise<{ data: T; model: string; fallback: boolean }> {
     if (this.offline) throw new Error(`AI is offline (no ${this.provider === 'groq' ? 'GROQ' : 'GEMINI'}_API_KEY)`);

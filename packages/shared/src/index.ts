@@ -11,3 +11,4 @@ export * from './link-run';
 export * from './text';
 export * from './integrity';
 export * from './features';
+export * from './injection';
