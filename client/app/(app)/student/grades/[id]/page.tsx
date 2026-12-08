@@ -8,7 +8,7 @@ import { api } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
 import { LINK_STATUS_LABEL, type LinkCheck, readable } from '@projx/shared';
 
-interface Score { id: string; name: string; max: number; score: number; reasoning: string; evidence: { quote: string; source: string }[]; adjustReason: string | null;
+interface Score { id: string; name: string; max: number; score: number; reasoning: string; evidence: { quote: string; source: string; why?: string }[]; adjustReason: string | null;
   weightPct?: number | null; outcome?: { code: string; statement: string } | null }
 interface Attain { cos: { code: string; statement: string; pct: number }[]; pos: { code: string; title: string; pct: number }[] }
 interface G { id: string; scoreId: string | null; text: string; state: 'open' | 'upheld' | 'rejected'; ruling: string | null; mine: boolean }
@@ -106,7 +106,7 @@ function Criterion({ s, open, done, onAsk }: { s: Score; open?: G; done: G[]; on
       <p style={{ margin: 0 }}>{readable(s.reasoning)}</p>
       {s.evidence.length > 0 && <>
         <button className="abtn" style={{ alignSelf: 'flex-start' }} aria-expanded={show} onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'} evidence from your work ({s.evidence.length})</button>
-        <div className={`reveal ${show ? 'open' : ''}`}><div>{s.evidence.map((e, i) => <div key={i} className="quote">“{readable(e.quote)}” <span className="ms">— {e.source}</span></div>)}</div></div>
+        <div className={`reveal ${show ? 'open' : ''}`}><div>{s.evidence.map((e, i) => <div key={i} className="quote">“{readable(e.quote)}” <span className="ms">— {e.source}</span>{e.why && <div className="ms" style={{ marginTop: 4 }}>{e.why}</div>}</div>)}</div></div>
       </>}
       {s.adjustReason && <p className="ms" style={{ margin: 0 }}>Adjusted by your faculty: {s.adjustReason}</p>}
       {done.map((x, i) => <p key={i} className="ms" style={{ margin: 0 }}>Grievance {x.state}: {x.ruling}</p>)}

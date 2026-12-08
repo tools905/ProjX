@@ -16,7 +16,7 @@ import type { LinkCheck } from '@projx/shared';
 interface VFile { itemId: string; label: string; name: string; path: string }
 interface VAnswer { label: string; kind: string; value: string | { fullName: string; commit: string; url: string } }
 interface VPart { name: string; ownerId: string | null; ownerName: string | null }
-interface Judgement { score: number; reasoning: string; evidence: { quote: string; source: string }[] }
+interface Judgement { score: number; reasoning: string; evidence: { quote: string; source: string; why?: string }[] }
 
 const MAX_PROMPT_CHARS = 120_000;
 
@@ -82,18 +82,53 @@ const half = (n: number) => Math.round(n * 2) / 2;
 const squash = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
 /** Project text without the header lines we add: "=== source" per part and "--- path" per file inside a zip. */
 const ownText = (s: string) => s.replace(/^(===|---) .*$/gm, '');
-/** Evidence quotes that are really in the project, each once. */
-const realQuotes = (list: { quote: string; source: string }[] | undefined, hay: string) => {
+/**
+ * Weak evidence (7 Dec 2026): passages that only make the work look covered. Headings and contents lines, intros and
+ * abstracts, a report describing itself, students praising their own work, and the brief copied back. None of these
+ * shows why a mark was earned, so they are dropped even when the AI picks them.
+ */
+const WEAK = [
+  /\b(this|the|our) (report|document|project|section|chapter|paper|submission) (will )?(explains?|describes?|presents?|covers?|discusses|outlines?|aims?|contains?|includes?|shows?)\b/i,
+  /\bin this (report|section|chapter|document|paper)\b/i,
+  /\bwe (have )?(successfully|clearly|thoroughly|effectively|carefully)\b/i,
+  /\b(well[- ]tested|well[- ]documented|robust and scalable|user[- ]friendly|state[- ]of[- ]the[- ]art|seamless(ly)?)\b/i,
+  /^(abstract|introduction|conclusion|table of contents|contents|acknowledg)/i,
+  /\.{3,}\s*\d+\s*$/, // contents line "Design ........ 12"
+];
+const SUBSTANCE = /[{}();=<>[\]]|\d|\b(because|so that|therefore|instead|we chose|returns?|fails?|error|result|accuracy|latency|tested|query|select|function|def|class|table)\b/i;
+/** How much a quote shows: code, numbers, reasons and results count; length helps a little. */
+const weight = (q: string) => (SUBSTANCE.test(q) ? 2 : 0) + Math.min(1, q.length / 300);
+export function strongQuote(quote: string, standard: string): boolean {
+  const q = quote.trim(), sq = squash(q), words = sq.split(' ').filter(Boolean);
+  if (words.length < 6 && !/[{}();=]/.test(q)) return false; // a heading or a label, not evidence
+  if (!/[a-z]/.test(q) && words.length < 12) return false;    // ALL-CAPS headings
+  if (WEAK.some((r) => r.test(q))) return false;
+  if (sq.length > 30 && standard.includes(sq)) return false;   // the brief or guidelines copied back
+  return true;
+}
+/** Evidence quotes that are really in the project and show something, each once, strongest first. */
+const realQuotes = (list: { quote: string; source: string; why?: string }[] | undefined, hay: string, standard = '') => {
   const seen = new Set<string>();
-  return (list ?? []).filter((x) => { const q = x.quote ? squash(x.quote) : ''; if (q.length <= 8 || !hay.includes(q) || seen.has(q)) return false; seen.add(q); return true; });
+  return (list ?? []).filter((x) => {
+    const q = x.quote ? squash(x.quote) : '';
+    if (q.length <= 8 || !hay.includes(q) || seen.has(q) || !strongQuote(x.quote, standard)) return false;
+    seen.add(q); return true;
+  }).map((x) => ({ quote: x.quote, source: x.source, ...(x.why ? { why: String(x.why).slice(0, 400) } : {}) }))
+    .sort((a, b) => weight(b.quote) - weight(a.quote));
 };
+/** The faculty's own words (brief, guidelines, rubric), squashed: quotes that only repeat them are not evidence. */
+const standardText = (t: Truth) => squash([t.brief, t.understanding.guidelines, ...t.criteria.map((c) => `${c.name} ${c.description}`)].filter(Boolean).join(' '));
 
 const JUDGE_SCHEMA: Schema = {
   type: 'object', required: ['score', 'reasoning', 'evidence'],
   properties: {
     score: { type: 'number', description: 'Marks awarded for this criterion, between 0 and the maximum' },
     reasoning: { type: 'string', description: '3-5 plain sentences written to the student: what in the project meets this criterion and its course outcome, what is missing, and what would have earned more marks' },
-    evidence: { type: 'array', items: { type: 'object', required: ['quote', 'source'], properties: { quote: { type: 'string', description: 'Exact words copied from the project text' }, source: { type: 'string', description: 'The file or section the quote is from' } } } },
+    evidence: { type: 'array', items: { type: 'object', required: ['quote', 'source', 'why'], properties: {
+      quote: { type: 'string', description: 'Exact words copied from the project text that prove the mark: code, results, data, calculations, test output, design decisions with their reasons, analysis. Never a heading, contents line, introduction, abstract, the brief restated, or students describing or praising their own work.' },
+      source: { type: 'string', description: 'The file or section the quote is from' },
+      why: { type: 'string', description: 'One sentence: which requirement or level this passage meets or falls short of, and how it shows that' },
+    } } },
   },
 };
 const SYSTEM = [
@@ -107,6 +142,7 @@ const SYSTEM = [
   'Every claim you make must be backed by a quote copied exactly from the PROJECT TEXT. If there is no evidence for something, it did not happen: score it low and say what is missing.',
   'Students describing their own work ("the report explains each choice clearly", "our code is well tested") is not evidence. Quote the work itself that shows it.',
   'Quote passages that show THIS criterion. For criteria about writing, structure or clarity, quote passages that show how the work is written, not its technical results; do not reuse quotes chosen for other criteria unless they truly show this one.',
+  'EVIDENCE must be the passages that decide the mark, the ones an examiner would point to when defending it: the code that implements the feature, the query and its output, the numbers, the test result, the design decision with its reason, the analysis. Never quote headings, contents lines, introductions, abstracts, conclusions that only summarise, the brief or guidelines copied back, or sentences where students describe or praise their own work ("this report explains", "we successfully built"). If the only text for a requirement is such a description, the requirement is not evidenced: say so and mark it down. For each quote, say in "why" which requirement or level it meets or misses. Prefer 2-3 decisive quotes, including one that shows what is missing or weak when marks are lost, over many obvious ones.',
   'If FACULTY CLARIFICATIONS are given, they override your reading of the standard.',
   'The project\'s code, documents and workflow files ARE evidence: mark what they show, even when nothing could be run.',
   'LINK CHECK lines show what happened when ProjX tried to run the links the project submitted (GitHub repositories, n8n workflows, apps). Use them only to adjust: a link that ran and showed a feature broken (an error, a failed test, a 404 webhook) lowers the marks for that feature, and say so in the reasoning (e.g. "Link check: the n8n webhook returned 404"). A run that could not start or did not exercise a feature (NOT_RUN, "not shown", a mobile app that needs a phone) is neither for nor against: mark that feature from the code and documents, and mention in one short clause that it was not seen running.',
@@ -326,11 +362,12 @@ export class EvaluationService implements OnModuleInit {
         const floor = grievance && old ? (old.adjusted ?? old.score) : null;
         const fresh = round((a.score + b.score) / 2);
         const red = Math.abs(a.score - b.score) > 1;
-        const lean = a.evidence.length >= b.evidence.length ? a : b;
+        // Both models' quotes, each once, strongest first: the 3 that best show why this mark was given.
+        const lean = { evidence: [...new Map([...a.evidence, ...b.evidence].map((x) => [squash(x.quote), x])).values()].sort((x, y) => weight(y.quote) - weight(x.quote)) };
         if (red || (!lean.evidence.length && (a.score + b.score) / 2 > 0)) needsReview = true;
         await this.db.criterionScore.create({ data: {
           evaluationId: e.id, criterionId: c.id, position: i, name: c.name, max: c.marks, scoreA: a.score, scoreB: b.score, score: round((a.score + b.score) / 2), red,
-          reasoning: a.reasoning, evidence: lean.evidence.slice(0, 4),
+          reasoning: a.reasoning, evidence: lean.evidence.slice(0, 3),
           ...(() => {
             if (floor != null && fresh < floor) return { adjusted: floor, adjustReason: 'Kept at the earlier mark: an upheld grievance never lowers a mark.', adjustedBy: grievance!.ruledBy };
             const k = kept.find((x) => x.criterionId === c.id); return k ? { adjusted: k.adjusted, adjustReason: k.adjustReason, adjustedBy: k.adjustedBy } : {};
@@ -372,7 +409,7 @@ export class EvaluationService implements OnModuleInit {
     return truth.criteria.map((c, i) => {
       const j = r.criteria?.find((x) => x?.name && squash(x.name) === squash(c.name)) ?? r.criteria?.[i];
       if (!j) throw new Error(`The AI did not mark “${c.name}”.`);
-      const evidence = realQuotes(j.evidence, hay);
+      const evidence = realQuotes(j.evidence, hay, standardText(truth));
       return { score: Math.max(0, Math.min(c.marks, Number(j.score) || 0)), reasoning: String(j.reasoning ?? ''), evidence, summary: i === 0 && r.summary ? String(r.summary) : undefined };
     });
   }
@@ -391,7 +428,7 @@ export class EvaluationService implements OnModuleInit {
         withSummary ? { ...JUDGE_SCHEMA, properties: { ...JUDGE_SCHEMA.properties, summary: { type: 'string' } } } : JUDGE_SCHEMA);
     }
     const hay = squash(ownText(project)); // quotes must come from the student's work, not the "=== file" headers we add
-    const evidence = realQuotes(j.evidence, hay);
+    const evidence = realQuotes(j.evidence, hay, standardText(truth));
     return { score: Math.max(0, Math.min(c.marks, Number(j.score) || 0)), reasoning: String(j.reasoning ?? ''), evidence, summary: j.summary ? String(j.summary) : undefined };
   }
 

@@ -20,7 +20,7 @@ interface Results {
   queue: { running: number; queued: number; runningAll: number; queuedAll: number; cap: number; autoStartAt: string | null };
   criteria: { name: string; max: number }[]; rows: Row[]; failed: { evaluationId: string; name: string; error: string }[]; grievances: Gr[];
 }
-type Score = { id: string; name: string; max: number; score: number; scoreA: number; scoreB: number; red: boolean; reasoning: string; evidence: { quote: string; source: string }[]; adjusted: number | null; adjustReason: string | null; standard: Record<string, string>; weightPct?: number | null; outcome?: string | null };
+type Score = { id: string; name: string; max: number; score: number; scoreA: number; scoreB: number; red: boolean; reasoning: string; evidence: { quote: string; source: string; why?: string }[]; adjusted: number | null; adjustReason: string | null; standard: Record<string, string>; weightPct?: number | null; outcome?: string | null };
 type DGr = { id: string; scoreId: string | null; who: string; text: string; state: string; ruling: string | null; clarification: string | null; createdAt?: string };
 interface Detail {
   id: string; submissionId?: string; integrity?: IntegrityReport | null; name: string; members: string[]; people?: Person[]; team?: boolean; roll: string | null; final: number; total: number; summary: string | null; truthVersion: number; needsReview?: boolean; version?: number;
@@ -398,7 +398,7 @@ function Criterion({ s, evalId, open, toggle, grievances, onChanged, onRuled }: 
       {open && (
         <div className="cbody">
           <p style={{ margin: 0 }}>{readable(s.reasoning)}</p>
-          {s.evidence.length ? s.evidence.map((e, i) => <blockquote key={i} className="quote">“{readable(e.quote)}”<cite>{e.source}</cite></blockquote>)
+          {s.evidence.length ? s.evidence.map((e, i) => <blockquote key={i} className="quote">“{readable(e.quote)}”<cite>{e.source}</cite>{e.why && <div className="ms" data-testid="evidence-why" style={{ marginTop: 4 }}>{e.why}</div>}</blockquote>)
             : <div className="ms t-r">No quote from the project supports this mark.</div>}
           <div className="ms">Model A gave {s.scoreA}, Model B gave {s.scoreB}{s.red ? `: they differ by ${Math.abs(s.scoreA - s.scoreB)} marks, so this needs your eye.` : '. The mark is their average.'}</div>
           {s.adjusted != null && <div className="ms">You changed this from {s.score}: {s.adjustReason}</div>}
