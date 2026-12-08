@@ -1,7 +1,7 @@
 # Ideation: improving AI evaluation
 
 **Purpose:** make AI marks closer to what careful faculty would give, provably, without rewriting the engine. Keep what works; audit it against the design principles below; fix gaps one at a time, measured.
-**Status:** Step A (audit) and Step B (report) done on 8 Dec 2026, below. **Step C (fixing) waits for a priority call.**
+**Status:** Step A (audit) and Step B (report) done on 8 Dec 2026. **Step C started 8 Dec 2026:** #3, #10, #11, #14 fixed and #16's harness built (see section 7). #12 waits for a client decision; #16's metrics wait for the faculty-marked golden set.
 **Code audited:** `server/src/evaluation/evaluation.service.ts` (cited as `eval:<line>`), `server/src/evaluation/truth.service.ts` (`truth:<line>`), `server/src/ai/ai.service.ts` (`ai:<line>`), `server/prisma/schema.prisma`. Line numbers are from the working tree on 8 Dec 2026, including the uncommitted changes from that session.
 
 ---
@@ -188,3 +188,34 @@ README-only claims; boilerplate/starter code only; prompt injection in a README;
 **Targets before go-live** (to agree with the client): AI-vs-faculty QWK within 0.1 of the faculty-vs-faculty ceiling; MAE ≤ 0.75 on a 5-mark criterion; every adversarial case passes; red rate under 20%.
 
 **One command** produces the report; it runs in CI on every change to `server/src/evaluation/` or `server/src/ai/`.
+
+---
+
+## 7. Step C progress (8 Dec 2026)
+
+| # | Gap | Status | Where |
+|---|---|---|---|
+| 3 | Provenance on every score | **Done** (F-EVAL-11). `criterion_scores` stores `model_a`, `model_b`, `prompt_version` (hash of the prompt and schema), `fallback_used`. | `ai.service.ts` `jsonMeta()`, `evaluation.service.ts` |
+| 11 | Prompt injection | **Done** (F-EVAL-12). Project text is untrusted in the prompt; the model reports attempts; `findInjection()` is a code backstop. `INJECTION_ATTEMPT` goes to `evaluations.flags` and Check, and never changes a mark. | `packages/shared/src/injection.ts` |
+| 10, 14 | Unreadable / truncated material | **Done** (F-EVAL-13). Every cut is marked in the text; the 120k hard cut is replaced by a fair per-file share; `UNREADABLE_FILE` and `SHORTENED` (AI saw < 60%) flags go to Check and show in the review panel. | `packages/shared/src/coverage.ts`, `ai/extract.ts` |
+| 16 | Golden set + harness + metrics | **Harness built** (F-EVAL-14). Needs the golden set. | `server/src/scripts/eval-report.ts`, `packages/shared/src/golden.ts` |
+| 12 | Copying penalty | Faculty can already clear it (main, 6 Dec). Whether it should apply automatically at all is a client decision. | — |
+
+### Running the golden-set report
+
+1. Create an ordinary assessment with the rubric to test, and submit the 20–30 dummy projects through the app (so they go through the real extraction and link checks). Include the adversarial cases in section 6.
+2. Two faculty mark every project independently, outside ProjX. Fill [golden-set-template.csv](golden-set-template.csv): one row per project and criterion. `project` is a student email, roll number or team name; `group` is any subgroup to break results down by; `expect` (once per project) is an adversarial case's expected outcome: `check`, `flag:CODE`, `max:N`, `min:N`, joined with `;`.
+3. Run:
+   ```
+   pnpm --filter @projx/server eval:report --assessment <id> --marks golden.csv --out report.md            # current AI marks
+   pnpm --filter @projx/server eval:report --assessment <id> --marks golden.csv --rerun --out report.md    # mark again now, e.g. after a prompt change
+   ```
+   `--rerun` marks each project again in-process (queue workers off) into throwaway evaluations and deletes them; real marks never change. The AI's own marks are compared, never faculty adjustments.
+4. The report gives, per criterion and for project totals: AI-vs-faculty QWK, Spearman and MAE; the same for faculty vs faculty (the ceiling); the red rate; a subgroup table with mean AI − faculty (bias); adversarial PASS/FAIL; and the targets in section 6. It exits 1 when a target is missed, so it can gate CI.
+
+Notes: QWK uses half-mark steps and runs high on wide scales (a /35 criterion has 71 steps), so read MAE alongside it. Fewer than 20 projects gives a warning: the numbers are not trustworthy yet.
+
+### Found while testing (8 Dec 2026)
+- **Another worker shares the dev database's job queue** and ran evaluations with older code on Groq. Test marking changes in-process (as `eval:report --rerun` does), not through the queue, until the dev DB has one worker.
+- That worker's Groq config used **the same model for A and B** (`openai/gpt-oss-120b`), which makes the BR-24 cross-check one model checking itself. Check the deployed `GROQ_MODEL_A` / `GROQ_MODEL_B`.
+- The dev database's session pool (30) fills up; runs failed with `EMAXCONNSESSION` until a local API was stopped.

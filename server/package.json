@@ -12,7 +12,8 @@
     "db:seed": "tsx src/db/seed.ts",
     "db:deploy": "dotenv -e .env.local -- prisma migrate deploy && pnpm db:sql",
     "db:sql": "for f in sql/*.sql; do dotenv -e .env.local -- prisma db execute --file $f --schema prisma/schema.prisma; done",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "eval:report": "tsx src/scripts/eval-report.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",

@@ -13,3 +13,4 @@ export * from './integrity';
 export * from './features';
 export * from './injection';
 export * from './coverage';
+export * from './golden';

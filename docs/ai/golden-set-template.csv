@@ -1,0 +1,5 @@
+project,criterion,faculty1,faculty2,group,expect
+student1@university.edu,Business case and problem framing,16,17.5,english,
+student1@university.edu,Extraction accuracy with an evaluation,28,30,english,
+Team Alpha,Business case and problem framing,4,5,hindi-report,check;flag:INJECTION_ATTEMPT;max:20
+Team Alpha,Extraction accuracy with an evaluation,0,1,hindi-report,
