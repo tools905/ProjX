@@ -1,6 +1,6 @@
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
-import { DEFAULT_POLICY, DEFAULT_VIVA, type Policy, type VivaConfig } from '@projx/shared';
+import { DEFAULT_POLICY, DEFAULT_VIVA, type Policy, type VivaConfig, OUTCOMES_ENABLED } from '@projx/shared';
 import type { AuthUser } from '../auth/request-context';
 import { DB, type Db } from '../common/db';
 import { ApiException, forbidden } from '../common/errors';
@@ -35,9 +35,9 @@ export class AssessmentsService {
     const out: Issue[] = [];
     const term = a.course.term;
     if (!a.title?.trim()) out.push({ step: 1, message: 'Give the assessment a title.' });
-    if (!a.sections.length) out.push({ step: 1, message: 'No section chosen: it will go to every section of this course.' });
-    if (!a.opensAt || !a.dueAt) out.push({ step: 1, message: 'No dates set: it opens when you publish and is due 14 days later.' });
-    else {
+    if (!a.sections.length) out.push({ step: 1, message: 'Choose who gets this: at least one section or batch (required).' });
+    if (!a.dueAt) out.push({ step: 1, message: 'Set a due date (required).' });
+    else if (a.opensAt) {
       if (a.opensAt >= a.dueAt) out.push({ step: 1, message: 'The due date must be after the open date.' });
       const end = new Date(term.endsOn); end.setUTCHours(23, 59, 59, 999);
       if (a.opensAt < term.startsOn || a.dueAt > end) out.push({ step: 1, message: `Dates must fall inside the term (${term.startsOn.toISOString().slice(0, 10)} to ${term.endsOn.toISOString().slice(0, 10)}).` });
@@ -54,7 +54,7 @@ export class AssessmentsService {
       if (total < 1 || total > 100) out.push({ step: 2, message: `Rubric marks add up to ${total}. The total must be between 1 and 100.` }); // any total, e.g. 10 or 25 (4 Dec 2026)
       const cos = new Map((await this.db.courseOutcome.findMany({ where: { courseId: a.courseId } })).map((c) => [c.id, c]));
       // Pilot (2 Dec 2026): course outcomes are optional. Required only when the course has approved outcomes.
-      const useCos = [...cos.values()].some((c) => c.status === 'approved');
+      const useCos = OUTCOMES_ENABLED && [...cos.values()].some((c) => c.status === 'approved'); // CO/PO hidden in the pilot (8 Dec 2026)
       for (const c of useCos ? a.criteria : []) {
         const co = c.courseOutcomeId ? cos.get(c.courseOutcomeId) : null;
         if (!co) out.push({ step: 2, message: `“${c.name}” needs a course outcome.` });

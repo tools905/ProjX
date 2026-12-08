@@ -269,24 +269,26 @@ export class AssessmentsController {
   async publish(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     let a = await this.svc.own(u, id);
     if (a.status !== 'draft') throw new ApiException('CONFLICT', 'This assessment is already published.', HttpStatus.CONFLICT);
-    // Anything left empty gets a working default, so students are notified and can submit (4 Dec 2026):
-    // every section of the course, opens now, due in 14 days (within the term), teams lock a day before the deadline.
+    // Required (7 Dec 2026): a due date and at least one section or batch of the course. Never filled in for the faculty.
+    {
+      const missing: { step: number; message: string }[] = [];
+      if (!a.sections.length) missing.push({ step: 1, message: 'Choose who gets this: at least one section or batch of the course.' });
+      if (!a.dueAt) missing.push({ step: 1, message: 'Set a due date.' });
+      else if (a.dueAt <= new Date()) missing.push({ step: 1, message: 'The due date has passed. Pick a later one.' });
+      else if (a.opensAt && a.dueAt <= a.opensAt) missing.push({ step: 1, message: 'The due date must be after the open date.' });
+      if (missing.length) throw new ApiException('VALIDATION', 'Set a due date and choose who gets this before publishing.', HttpStatus.BAD_REQUEST, { issues: missing });
+    }
+    // Anything else left empty gets a working default: opens now, teams lock a day before the deadline.
     {
       const fill: Prisma.AssessmentUpdateInput = {};
       const now = new Date(), end = new Date(a.course.term.endsOn); end.setUTCHours(23, 59, 59, 999);
       const opens = a.opensAt ?? now;
       // A due date that is missing, already past, or before the open date (e.g. read from an old brief) becomes 14 days after opening.
-      const badDue = !a.dueAt || a.dueAt <= opens || a.dueAt <= now;
-      const due = badDue ? new Date(Math.min(Math.max(opens.getTime(), now.getTime()) + 14 * 864e5, end.getTime())) : a.dueAt!;
+      const due = a.dueAt!; // checked above: a due date is required
       if (!a.opensAt) fill.opensAt = opens;
-      if (badDue) fill.dueAt = due;
       if (a.mode === 'team' && a.teamLockAt && a.teamLockAt >= due) fill.teamLockAt = new Date(Math.max(opens.getTime(), due.getTime() - 864e5));
       if (a.mode === 'team' && !a.teamMax) Object.assign(fill, { teamMin: 4, teamMax: 4 });
       if (a.mode === 'team' && !a.teamLockAt) fill.teamLockAt = new Date(Math.max(opens.getTime(), due.getTime() - 864e5));
-      if (!a.sections.length) {
-        const all = await this.db.section.findMany({ where: { courseId: a.courseId }, select: { id: true } });
-        if (all.length) fill.sections = { create: all.map((x) => ({ sectionId: x.id })) };
-      }
       if (Object.keys(fill).length) { await this.db.assessment.update({ where: { id }, data: fill }); a = await this.svc.own(u, id); }
     }
     // Nothing is mandatory (4 Dec 2026): the checklist is advice shown to faculty, it never blocks publishing.

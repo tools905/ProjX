@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { autoOutcomes, type VivaConfig } from '@projx/shared';
+import { autoOutcomes, type VivaConfig, OUTCOMES_ENABLED } from '@projx/shared';
 import { api, ApiFailure } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
 import { DeliverablesEditor, type Item as Deliverable } from './deliverables-editor';
@@ -188,7 +188,7 @@ function Basics({ a, live, patch, reload, onSaved }: { a: A; live: boolean; patc
       )}
       <div className="grid g2">
         <Field label="Opens (empty = when you publish)" id="op"><input id="op" className="in" type="datetime-local" value={toLocal(a.opensAt)} onChange={(e) => patch({ opensAt: fromLocal(e.target.value) })} /></Field>
-        <Field label="Due (empty = 14 days later)" id="du"><input id="du" className="in" type="datetime-local" value={toLocal(a.dueAt)} onChange={(e) => patch({ dueAt: fromLocal(e.target.value) })} /></Field>
+        <Field label="Due (required)" id="du"><input id="du" className="in" type="datetime-local" value={toLocal(a.dueAt)} onChange={(e) => patch({ dueAt: fromLocal(e.target.value) })} /></Field>
       </div>
       <details className="more" data-testid="more-options">
         <summary className="lbl" style={{ cursor: 'pointer' }}>More options: brief, what to submit, late policy, weight, starter files</summary>
@@ -322,7 +322,7 @@ function Rubric({ a, live, onSaved, register }: { a: A; live: boolean; onSaved: 
   return (
     <>
       {live && <div className="banner warn"><span>Students can already see this rubric. Changes need a reason and are recorded{a.revisions ? ` (${a.revisions} change${a.revisions > 1 ? 's' : ''} so far)` : ''}.</span></div>}
-      {!a.cos.length && <div className="banner warn" role="alert"><span>This course has no course outcomes yet. Rubric criteria are tied to course outcomes: <a className="lnk" href={`/faculty/settings?tab=outcomes&course=${a.course.id}`}>set them up with their PO weightages in Settings</a>.</span></div>}
+      {OUTCOMES_ENABLED && !a.cos.length && <div className="banner warn" role="alert"><span>This course has no course outcomes yet. Rubric criteria are tied to course outcomes: <a className="lnk" href={`/faculty/settings?tab=outcomes&course=${a.course.id}`}>set them up with their PO weightages in Settings</a>.</span></div>}
       <div className="grid g2" style={{ alignItems: 'end' }}>
         <Field label="Total marks" id="tot"><input id="tot" className="in mono" type="number" min={1} max={100} step={1} value={totalMarks}
           onChange={(e) => { setTotalMarks(Number(e.target.value)); setDirty(true); }} /></Field>
@@ -339,28 +339,28 @@ function Rubric({ a, live, onSaved, register }: { a: A; live: boolean; onSaved: 
         </div>
         <span className="ms">{Math.abs(weightSum - 100) < 0.05 ? `${rows.length} criteria · ${totalMarks} marks` : weightSum > 100 ? `${r2(weightSum - 100)}% over. Lower a slider.` : `${r2(100 - weightSum)}% left to give.`}</span>
       </div>
-      <p className="sub" style={{ margin: 0 }}>Give each criterion a weightage. Weightages add up to 100%; marks follow from the total. Tie each criterion to the course outcome it assesses.</p>
+      <p className="sub" style={{ margin: 0 }}>Give each criterion a weightage. Weightages add up to 100%; marks follow from the total.{OUTCOMES_ENABLED ? ' Tie each criterion to the course outcome it assesses.' : ''}</p>
       {err && <div className="banner warn" role="alert"><span>{err}</span></div>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {rows.map((r, i) => {
           const c = co(r.courseOutcomeId);
           return (
             <div key={i} data-testid="criterion" style={{ borderTop: i ? '1px solid var(--line)' : 0, paddingTop: i ? 12 : 0 }}>
-              <div className="grid" style={{ gridTemplateColumns: 'minmax(0,2.4fr) minmax(0,2fr) minmax(0,1.2fr) 44px', gap: 8, alignItems: 'end' }}>
+              <div className="grid" style={{ gridTemplateColumns: OUTCOMES_ENABLED ? 'minmax(0,2.4fr) minmax(0,2fr) minmax(0,1.2fr) 44px' : 'minmax(0,2.4fr) minmax(0,2fr) 44px', gap: 8, alignItems: 'end' }}>
                 <Field label="Criterion" id={`rn${i}`}><input id={`rn${i}`} className="in" value={r.name} onChange={(e) => set(i, { name: e.target.value })} /></Field>
                 <Field label={`Weightage · ${r.weightPct}%`} id={`rw${i}`}><div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <input id={`rw${i}`} aria-label={`Weightage for ${r.name || `criterion ${i + 1}`}`} type="range" step={1} min={0} max={100} value={r.weightPct}
                     style={{ flex: 1, accentColor: `hsl(${(i * 67) % 360} 55% 50%)` }} onChange={(e) => set(i, { weightPct: Number(e.target.value) })} />
                   <input aria-label={`Weightage % for ${r.name || `criterion ${i + 1}`}`} className="in mono" type="number" step={0.5} min={0} max={100} value={r.weightPct}
                     style={{ width: 64, padding: '0 6px' }} onChange={(e) => set(i, { weightPct: Number(e.target.value) })} /></div></Field>
-                <Field label="Course outcome" id={`rc${i}`}><select id={`rc${i}`} aria-label={`Course outcome for ${r.name || `criterion ${i + 1}`}`} className="in" value={r.courseOutcomeId ?? ''} onChange={(e) => set(i, { courseOutcomeId: e.target.value || null })}>
+                {OUTCOMES_ENABLED && <Field label="Course outcome" id={`rc${i}`}><select id={`rc${i}`} aria-label={`Course outcome for ${r.name || `criterion ${i + 1}`}`} className="in" value={r.courseOutcomeId ?? ''} onChange={(e) => set(i, { courseOutcomeId: e.target.value || null })}>
                   <option value="">Choose</option>{a.cos.map((o) => <option key={o.id} value={o.id}>{o.code}{o.status !== 'approved' ? ' (not approved)' : ''}</option>)}
-                </select></Field>
+                </select></Field>}
                 <button className="ib" aria-label={`Remove criterion ${i + 1}`} disabled={rows.length === 1} onClick={() => { setRows(rows.filter((_, j) => j !== i)); setDirty(true); }}>×</button>
               </div>
               <div className="ch" style={{ marginTop: 6 }}>
                 <span className="ms"><b className="mono">{r2((totalMarks * (Number(r.weightPct) || 0)) / 100)} marks</b>
-                  {' · '}{c ? <>{autoIds.has(i) && <span className="pill b" style={{ marginRight: 6 }}>Auto-mapped</span>}{c.statement}{c.pos.length ? <> · {c.pos.map((p) => `${p.code} ${p.weightPct}%`).join(', ')}</> : null}</> : 'Pick the course outcome this criterion assesses.'}</span>
+                  {OUTCOMES_ENABLED && <>{' · '}{c ? <>{autoIds.has(i) && <span className="pill b" style={{ marginRight: 6 }}>Auto-mapped</span>}{c.statement}{c.pos.length ? <> · {c.pos.map((p) => `${p.code} ${p.weightPct}%`).join(', ')}</> : null}</> : 'Pick the course outcome this criterion assesses.'}</>}</span>
                 <button type="button" className="lnk" style={{ background: 'none', border: 0, fontSize: 13 }} onClick={() => setOpenLevels(openLevels === i ? null : i)}>{r.levels?.length ? `${r.levels.length} levels` : 'Add levels (optional)'}</button>
               </div>
               {openLevels === i && <Levels levels={r.levels ?? []} max={r2((totalMarks * r.weightPct) / 100)} onChange={(levels) => set(i, { levels: levels.length ? levels : null })} />}
@@ -375,7 +375,7 @@ function Rubric({ a, live, onSaved, register }: { a: A; live: boolean; onSaved: 
         </span>
         <span data-testid="rubric-total" className="ms">Weightage <b className={`mono ${Math.abs(weightSum - 100) < 0.05 ? 't-g' : 't-r'}`}>{weightSum}%</b> of 100% · <b className="mono">{totalMarks}</b> marks</span>
       </div>
-      {poShare.size > 0 && <p className="ms" data-testid="po-share" style={{ margin: 0 }}>Programme outcomes covered: {[...poShare.entries()].sort(([x], [y]) => x.localeCompare(y, undefined, { numeric: true })).map(([k, v]) => `${k} ${r2(v)}%`).join(' · ')}</p>}
+      {OUTCOMES_ENABLED && poShare.size > 0 && <p className="ms" data-testid="po-share" style={{ margin: 0 }}>Programme outcomes covered: {[...poShare.entries()].sort(([x], [y]) => x.localeCompare(y, undefined, { numeric: true })).map(([k, v]) => `${k} ${r2(v)}%`).join(' · ')}</p>}
       <div className="acts"><button className="btn p" disabled={!dirty || !ok} onClick={() => (live ? setAsk(true) : save())}>{live ? 'Save rubric change' : 'Save rubric'}</button></div>
       {ask && <ReasonModal onClose={() => setAsk(false)} onSubmit={save} />}
     </>
@@ -432,27 +432,34 @@ function PublishStep({ a, live, onPublished, beforePublish }: { a: A; live: bool
   // No section picked: publishing sends it to every section of the course.
   const chosen = a.sections.some((s) => s.chosen) ? a.sections.filter((s) => s.chosen) : a.sections;
   const students = chosen.reduce((n, s) => n + s.students, 0);
+  // Required before publishing (7 Dec 2026): a future due date and at least one section or batch chosen.
+  const blockers = [
+    !a.sections.some((s) => s.chosen) && 'Choose who gets this: at least one section or batch.',
+    !a.dueAt ? 'Set a due date.' : new Date(a.dueAt) <= new Date() ? 'The due date has passed. Pick a later one.' : a.opensAt && new Date(a.dueAt) <= new Date(a.opensAt) ? 'The due date must be after the open date.' : false,
+  ].filter((x): x is string => !!x);
   const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Not set');
   return (
     <>
       <div className="facts" data-testid="publish-summary" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))' }}>
-        <div><span>Who gets it</span><b>{chosen.length ? `${students} students · ${chosen.map((s) => s.name).join(', ')}` : 'No sections in this course'}</b></div>
+        <div><span>Who gets it</span><b>{a.sections.some((s) => s.chosen) ? `${students} students · ${chosen.map((s) => s.name).join(', ')}` : 'Not chosen yet'}</b></div>
         <div><span>Opens</span><b>{a.opensAt ? when(a.opensAt) : 'Now, when you publish'}</b></div>
-        <div><span>Due</span><b>{a.dueAt ? when(a.dueAt) : 'In 14 days (default)'}</b></div>
+        <div><span>Due</span><b>{a.dueAt ? when(a.dueAt) : 'Not set yet'}</b></div>
         <div><span>Work</span><b>{a.mode === 'team' ? `Teams of ${a.teamMax}` : 'Individual'}</b></div>
         <div><span>What they submit</span><b>{a.deliverables.map((d) => d.label).join(', ')}</b></div>
         <div><span>Marked on</span><b>{a.criteria.length} criteria, out of {a.totalMarks}</b></div>
         <div><span>Judged against</span><b>{[a.understanding.guidelinesFile && 'Project guidelines', a.understanding.syllabusFile && 'Syllabus', 'Rubric'].filter(Boolean).join(', ')}</b></div>
       </div>
-      <p className="ms" style={{ margin: 0 }}>As soon as each project is submitted, the AI marks it on its own against your rubric, its course outcomes, and the project guidelines and syllabus you uploaded. Each student gets a mark and a written reason for every criterion. You review the ranking and publish results.</p>
+      <p className="ms" style={{ margin: 0 }}>As soon as each project is submitted, the AI marks it on its own against your rubric{OUTCOMES_ENABLED ? ', its course outcomes,' : ''} and the project guidelines and syllabus you uploaded. Each student gets a mark and a written reason for every criterion. You review the ranking and publish results.</p>
       {!live && (
         <div className="card" style={{ background: 'var(--s2)' }} data-testid="checklist">
-          {issues.length ? (
+          {blockers.length ? (
+            <><b>Needed before you can publish</b><ul className="rules" data-testid="publish-blockers">{blockers.map((x) => <li key={x}>{x} <span className="ms">(Who and when)</span></li>)}</ul></>
+          ) : issues.length ? (
             <><b>Worth checking (optional, publishing still works)</b><ul className="rules">{issues.map((x, i) => <li key={i}>{x.message} <span className="ms">({SECTION[x.step] ?? 'above'})</span></li>)}</ul></>
           ) : <span className="t-g"><b>Ready to publish.</b> {students} students in {chosen.map((s) => s.name).join(', ')} will get an email.</span>}
         </div>
       )}
-      {!live && <div className="acts"><button className="btn p lg" disabled={busy} onClick={() => setConfirm(true)}>Publish assessment</button></div>}
+      {!live && <div className="acts"><button className="btn p lg" disabled={busy || blockers.length > 0} title={blockers.length ? blockers.join(' ') : undefined} onClick={() => setConfirm(true)}>Publish assessment</button></div>}
       {live && (
         <div className="card" style={{ background: 'var(--s2)', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }} data-testid="live-actions">
           <span><b>This assessment is live.</b> <span className="ms">After AI marking, review the ranking and publish results to students.</span></span>

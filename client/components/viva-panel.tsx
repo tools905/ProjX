@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import type { VivaTurn } from '@projx/shared';
+import { authorshipLight, type VivaTurn } from '@projx/shared';
 import { api } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
 import { errText, useToast } from '@/components/ui';
@@ -8,7 +8,7 @@ import { errText, useToast } from '@/components/ui';
 interface VivaRow {
   id: string; submissionId: string; userId: string; name: string; rollNo: string | null; status: string; opensAt: string; closesAt: string;
   startedAt: string | null; endedAt: string | null; scoring: string | null; scoreA: number | null; scoreB: number | null; score: number | null;
-  adjusted: number | null; adjustReason: string | null; final: number | null; red: boolean; reasoning: string | null;
+  adjusted: number | null; adjustReason: string | null; final: number | null; red: boolean; reasoning: string | null; authorship: number | null;
   evidence: { quote: string; question: string }[]; questions: { text: string }[]; transcript: VivaTurn[]; snapshots: (string | null)[];
 }
 const STATUS: Record<string, string> = { scheduled: 'Opens later', open: 'Open, not taken yet', in_progress: 'In progress', done: 'Taken', missed: 'Missed' };
@@ -41,6 +41,7 @@ function VivaItem({ r, assessmentId, onChanged }: { r: VivaRow; assessmentId: st
         <span style={{ textAlign: 'right' }}>
           {shown != null ? <b className="mono" style={{ fontSize: 20 }}>{shown}<span className="ms"> / 10{r.adjusted != null ? '*' : ''}</span></b> : r.scoring === 'queued' ? <span className="ms">Marking…</span> : r.scoring === 'failed' ? <span className="pill r">Needs your mark</span> : null}
           {r.scoreA != null && r.scoreB != null && <div className={`ms ${r.red ? 't-r' : ''}`}>A {r.scoreA} · B {r.scoreB}{r.red ? ' · models disagree' : ''}</div>}
+          {authorshipLight(r.authorship) && <div data-testid="authorship-light"><span className={`pill ${({ green: 'g', amber: 'a', red: 'r' } as const)[authorshipLight(r.authorship)!]}`} title="How sure the AI is that this student did and understands the work (green ≥ 80, amber 65-79, red below 65)">Authorship {r.authorship}%</span></div>}
         </span>
       </div>
       {r.reasoning && <p style={{ margin: 0 }}>{r.reasoning}</p>}

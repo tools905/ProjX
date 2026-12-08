@@ -1,4 +1,5 @@
 'use client';
+import { OUTCOMES_ENABLED } from '@projx/shared';
 import { useState } from 'react';
 import { CoEditor } from '@/components/co-editor';
 import { Icon } from '@/components/icons';
@@ -39,20 +40,21 @@ function Dashboard() {
     try { await fn(); toast(done); await reload(); } catch (e) { toast(errText(e)); } finally { setBusy(''); }
   }
   const k = data.kpis!;
+  const attention = data.attention.filter((a) => OUTCOMES_ENABLED || a.kind !== 'co_approval');
   return (
     <main className="wrap">
       <div className="head"><div><h1>{data.programme}</h1><p className="sub">{data.term.name}{data.term.gradingDueOn ? ` · grading due ${new Date(data.term.gradingDueOn).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : ''}</p></div></div>
-      <div className="grid g4">
+      <div className={`grid ${OUTCOMES_ENABLED ? 'g4' : 'g3'}`}>
         <Kpi icon="tpl" label="Courses" value={k.courses} sub={`${k.unstaffed} without faculty`} tone={k.unstaffed ? 'r' : ''} />
         <Kpi icon="people" label="Students" value={k.students} sub="Enrolled this term" tone="b" />
-        <Kpi icon="outcome" label="Outcomes to approve" value={k.cosPending} sub="Courses waiting on you" tone={k.cosPending ? 'a' : 'g'} />
+        {OUTCOMES_ENABLED && <Kpi icon="outcome" label="Outcomes to approve" value={k.cosPending} sub="Courses waiting on you" tone={k.cosPending ? 'a' : 'g'} />}
         <Kpi icon="queue" label="Grading overdue" value={k.overdue} sub="Courses past the due date" tone={k.overdue ? 'r' : 'g'} />
       </div>
 
       <section className="card" style={{ padding: 0 }} aria-labelledby="att-h">
-        <div className="cardhead"><h2 id="att-h">Needs your attention</h2><span className="pill n">{data.attention.length}</span></div>
-        {data.attention.length === 0 && <div className="lrow" data-testid="all-clear"><span className="pill g">All clear</span><span className="sub" style={{ margin: 0 }}>Nothing is waiting on you.</span></div>}
-        {data.attention.map((a, i) => {
+        <div className="cardhead"><h2 id="att-h">Needs your attention</h2><span className="pill n">{attention.length}</span></div>
+        {attention.length === 0 && <div className="lrow" data-testid="all-clear"><span className="pill g">All clear</span><span className="sub" style={{ margin: 0 }}>Nothing is waiting on you.</span></div>}
+        {attention.map((a, i) => {
           const [ic, tone] = ICON[a.kind];
           return (
             <div className="lrow" key={i} data-testid="attention-item" style={{ flexWrap: 'wrap' }}>
@@ -81,7 +83,7 @@ function Dashboard() {
         <div className="cardhead"><h2 id="crs-h">Courses</h2><span className="ms">Submissions, vivas and grades fill in as the term runs</span></div>
         <div style={{ overflowX: 'auto' }}>
           <table className="tbl t2">
-            <thead><tr><th>Course</th><th>Faculty</th><th>Enrolled</th><th>Submitted</th><th>Viva done</th><th>Graded</th><th>Published</th><th>Outcomes</th></tr></thead>
+            <thead><tr><th>Course</th><th>Faculty</th><th>Enrolled</th><th>Submitted</th><th>Viva done</th><th>Graded</th><th>Published</th>{OUTCOMES_ENABLED && <th>Outcomes</th>}</tr></thead>
             <tbody>
               {data.rows.map((r) => (
                 <tr key={r.id} className={r.overdue ? 'lt-flag' : ''}>
@@ -91,7 +93,7 @@ function Dashboard() {
                   {[r.submitted, r.vivaDone, r.graded, r.published].map((n, i) => (
                     <td key={i}><div className="pbar"><div className="bar" style={{ width: 60 }}><i style={{ width: `${r.enrolled ? (n / r.enrolled) * 100 : 0}%` }} /></div><span className="mono">{n}</span></div></td>
                   ))}
-                  <td>{r.cos.pending ? <span className="pill a">{r.cos.pending} to approve</span> : r.cos.total ? <span className="pill g">{r.cos.total} approved</span> : <span className="pill n">None yet</span>}</td>
+                  {OUTCOMES_ENABLED && <td>{r.cos.pending ? <span className="pill a">{r.cos.pending} to approve</span> : r.cos.total ? <span className="pill g">{r.cos.total} approved</span> : <span className="pill n">None yet</span>}</td>}
                 </tr>
               ))}
             </tbody>

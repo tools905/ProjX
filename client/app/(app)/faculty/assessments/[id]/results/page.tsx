@@ -1,12 +1,14 @@
 'use client';
 import { VivaPanel } from '@/components/viva-panel';
+import { IntegrityPanel } from '@/components/integrity-panel';
+import type { IntegrityReport } from '@projx/shared';
 import Link from 'next/link';
 import { use, useEffect, useMemo, useState } from 'react';
 import { RoleGate } from '@/components/role-gate';
 import { Drawer, ErrorCard, Loading, Modal, errText, useConfirm, useToast } from '@/components/ui';
 import { api } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
-import { LINK_STATUS_LABEL, pct, readable, type LinkCheck } from '@projx/shared';
+import { LINK_STATUS_LABEL, pct, readable, type LinkCheck, OUTCOMES_ENABLED } from '@projx/shared';
 import { json, useApi } from '@/lib/hooks';
 
 interface Person { id: string; name: string; roll: string | null }
@@ -18,10 +20,10 @@ interface Results {
   queue: { running: number; queued: number; runningAll: number; queuedAll: number; cap: number; autoStartAt: string | null };
   criteria: { name: string; max: number }[]; rows: Row[]; failed: { evaluationId: string; name: string; error: string }[]; grievances: Gr[];
 }
-type Score = { id: string; name: string; max: number; score: number; scoreA: number; scoreB: number; red: boolean; reasoning: string; evidence: { quote: string; source: string }[]; adjusted: number | null; adjustReason: string | null; standard: Record<string, string>; weightPct?: number | null; outcome?: string | null };
+type Score = { id: string; name: string; max: number; score: number; scoreA: number; scoreB: number; red: boolean; reasoning: string; evidence: { quote: string; source: string; why?: string }[]; adjusted: number | null; adjustReason: string | null; standard: Record<string, string>; weightPct?: number | null; outcome?: string | null };
 type DGr = { id: string; scoreId: string | null; who: string; text: string; state: string; ruling: string | null; clarification: string | null; createdAt?: string };
 interface Detail {
-  id: string; submissionId?: string; name: string; members: string[]; people?: Person[]; team?: boolean; roll: string | null; final: number; total: number; summary: string | null; truthVersion: number; needsReview?: boolean; version?: number;
+  id: string; submissionId?: string; integrity?: IntegrityReport | null; name: string; members: string[]; people?: Person[]; team?: boolean; roll: string | null; final: number; total: number; summary: string | null; truthVersion: number; needsReview?: boolean; version?: number;
   late: { days: number; pct: number } | null; similarityPct: number | null; penaltyPct: number; copyingCleared?: { reason: string } | null; receipt: string; submittedAt: string;
   scores: Score[];
   contributions: { userId: string | null; name: string; parts: string[]; commits: number | null }[];
@@ -108,6 +110,15 @@ function Page({ id }: { id: string }) {
         <div className="acts">
           <Link className="btn" href={`/faculty/assessments/${id}/students`}>Students</Link>
           <button className="btn" disabled={!r.rows.length} onClick={() => downloadFile(`/v1/assessments/${id}/results/export`, 'projx-ranking.xlsx').then(() => toast('Ranking downloaded')).catch((e) => toast(errText(e)))}>Download Excel</button>
+          {/* Accreditation and LMS exports (Phase 1): NBA CO/PO attainment, NAAC 2.6.2/2.6.3, and a Moodle/Canvas grade CSV. */}
+          <select className="in" style={{ width: 'auto' }} aria-label="Download a report" value="" disabled={!r.rows.length} data-testid="report-menu" onChange={(e) => {
+            const k = e.target.value; e.target.value = '';
+            const f: Record<string, [string, string]> = { nba: [`/v1/assessments/${id}/reports/nba`, 'projx-nba.xlsx'], naac: [`/v1/assessments/${id}/reports/naac`, 'projx-naac.xlsx'], lms: [`/v1/assessments/${id}/reports/lms`, 'projx-lms.csv'] };
+            if (f[k]) downloadFile(...f[k]).then(() => toast('Report downloaded')).catch((x) => toast(errText(x)));
+          }}>
+            <option value="">Reports…</option>{OUTCOMES_ENABLED && <option value="nba">NBA CO/PO attainment (Excel)</option>}<option value="naac">NAAC 2.6.2 / 2.6.3 (Excel)</option><option value="lms">LMS grades (CSV)</option>
+          </select>
+          <Link className="btn" href={`/faculty/assessments/${id}/calibration`}>Viva calibration</Link>
           {/* The one thing to do now is the primary button: evaluate when there is unmarked work, publish when marked and not yet published. */}
           <button className={`btn ${needEval ? 'p' : ''}`} disabled={running || !p.submitted} onClick={evaluate}>{evalLabel}</button>
           {r.rows.some((x) => x.needsReview) && <button className="btn" onClick={() => { setFilter('check'); setOpen(r.rows.find((x) => x.needsReview)!.evaluationId); }}>Review {r.rows.filter((x) => x.needsReview).length} to check</button>}
@@ -320,6 +331,7 @@ function Profile({ assessmentId, id, order, go, row, of, threshold, onClose, onC
           )}
 
           {d.submissionId && <VivaPanel assessmentId={assessmentId} submissionId={d.submissionId} />}
+          <IntegrityPanel report={d.integrity ?? null} />
 
           {/* Marks by criterion: bar + Model A/B on the same scale + one-line reason; details on demand. */}
           <section className="dcol" style={{ gap: 8 }}>
@@ -367,7 +379,7 @@ function Criterion({ s, evalId, open, toggle, grievances, onChanged, onRuled }: 
   return (
     <section className={`crit ${open ? 'open' : ''} ${s.red ? 'dis' : ''}`} data-testid="score">
       <button className="crow" onClick={toggle} aria-expanded={open}>
-        <span className="cname"><b>{s.name}</b>{(s.weightPct != null || s.outcome) && <span className="ms mono"> {[s.weightPct != null ? `${s.weightPct}%` : '', s.outcome ?? ''].filter(Boolean).join(' · ')}</span>}<span className="ms">{oneLine(s.reasoning) || 'No reason given.'}</span></span>
+        <span className="cname"><b>{s.name}</b>{(s.weightPct != null || (OUTCOMES_ENABLED && s.outcome)) && <span className="ms mono"> {[s.weightPct != null ? `${s.weightPct}%` : '', OUTCOMES_ENABLED ? s.outcome ?? '' : ''].filter(Boolean).join(' · ')}</span>}<span className="ms">{oneLine(s.reasoning) || 'No reason given.'}</span></span>
         <span className="ctrack" aria-hidden>
           <i className="cfill" style={{ width: `${p}%`, background: TONE[tone(p)] }} />
           <i className="cdot a" style={{ left: `${pctOf(s.scoreA, s.max)}%` }} title={`Model A ${s.scoreA}`} />
@@ -386,7 +398,7 @@ function Criterion({ s, evalId, open, toggle, grievances, onChanged, onRuled }: 
       {open && (
         <div className="cbody">
           <p style={{ margin: 0 }}>{readable(s.reasoning)}</p>
-          {s.evidence.length ? s.evidence.map((e, i) => <blockquote key={i} className="quote">“{readable(e.quote)}”<cite>{e.source}</cite></blockquote>)
+          {s.evidence.length ? s.evidence.map((e, i) => <blockquote key={i} className="quote">“{readable(e.quote)}”<cite>{e.source}</cite>{e.why && <div className="ms" data-testid="evidence-why" style={{ marginTop: 4 }}>{e.why}</div>}</blockquote>)
             : <div className="ms t-r">No quote from the project supports this mark.</div>}
           <div className="ms">Model A gave {s.scoreA}, Model B gave {s.scoreB}{s.red ? `: they differ by ${Math.abs(s.scoreA - s.scoreB)} marks, so this needs your eye.` : '. The mark is their average.'}</div>
           {s.adjusted != null && <div className="ms">You changed this from {s.score}: {s.adjustReason}</div>}

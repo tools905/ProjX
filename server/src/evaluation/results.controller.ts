@@ -176,7 +176,7 @@ export class ResultsController {
       scores: pr.scores.map((s) => ({ name: s.name, score: s.score, max: s.max, reasoning: s.reasoning, evidence: s.evidence })) } : null;
     const people = new Map((await this.db.user.findMany({ where: { id: { in: history.map((g) => g.raisedBy) } } })).map((x) => [x.id, x.name]));
     return {
-      id: e.id, submissionId: e.submissionId, ...owners.get(e.submissionId)!, state: e.state, final: e.final, total: e.total, summary: e.summary, truthVersion: e.truthVersion,
+      id: e.id, submissionId: e.submissionId, integrity: e.integrity ?? null, ...owners.get(e.submissionId)!, state: e.state, final: e.final, total: e.total, summary: e.summary, truthVersion: e.truthVersion,
       needsReview: e.needsReview, version: e.version,
       late: v.late ? { days: v.lateDays, pct: e.latePenaltyPct } : null, similarityPct: e.similarityPct, penaltyPct: e.penaltyPct, copyingCleared: e.copyingClearedBy ? { reason: e.copyingClearedReason ?? '' } : null, receipt: v.receiptCode, submittedAt: iso(v.submittedAt),
       scores: e.scores.map((s) => ({ id: s.id, name: s.name, max: s.max, score: s.score, scoreA: s.scoreA, scoreB: s.scoreB, red: s.red, reasoning: s.reasoning, evidence: s.evidence,
@@ -381,7 +381,7 @@ export class StudentGradesController {
   private async vivaResult(assessmentId: string, userId: string, viva: unknown, final: number | null, max: number) {
     const cfg = { ...DEFAULT_VIVA, ...((viva ?? {}) as Partial<VivaConfig>) };
     if (!cfg.enabled) return null;
-    const v = await this.db.vivaSession.findFirst({ where: { assessmentId, userId, status: { not: 'superseded' } }, orderBy: { version: 'desc' } });
+    const v = await this.db.vivaSession.findFirst({ where: { assessmentId, userId, practice: false, status: { not: 'superseded' } }, orderBy: { version: 'desc' } });
     const score = v && v.scoring === 'done' ? (v.adjusted ?? v.score) : null;
     const projectPct = final != null && max ? (100 * final) / max : null;
     return { status: v?.status ?? null, score, weightPct: cfg.weightPct ?? 20, reasoning: v?.scoring === 'done' ? (v.adjusted != null ? v.adjustReason : v.reasoning) : null,

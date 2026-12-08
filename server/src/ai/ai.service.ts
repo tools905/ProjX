@@ -46,7 +46,6 @@ export class AiService {
     for (const re of prefer) { const id = ids.find((x) => re.test(x) && !not.includes(x)); if (id) return id; }
     return ids.find((x) => !not.includes(x)) ?? null;
   }
-  private get fallbackModel() { return this.provider === 'groq' ? env.GROQ_MODEL_FALLBACK : env.GEMINI_MODEL_FALLBACK; }
 
   /** One Groq call (OpenAI-compatible chat completions, JSON mode). The schema goes in the prompt. */
   private async groq<T>(model: string, system: string, user: string, schema: Schema, quick: boolean, maxOut: number) {
@@ -89,11 +88,12 @@ export class AiService {
     let model = this.model(slot);
     model = this.groqSwap.get(model) ?? model; // remember a swap so later calls skip the dead model
     let unavailableCount = 0;
+    let viaGroq = this.provider === 'groq';
     for (let attempt = 1; ; attempt++) {
       const t0 = Date.now();
       try {
         const out = await this.slot(model, async () => {
-          if (this.provider === 'groq') return this.groq<T>(model, system, user, schema, quick, maxOut);
+          if (viaGroq) return this.groq<T>(model, system, user, schema, quick, maxOut);
           const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
             method: 'POST', signal: AbortSignal.timeout(quick ? 12_000 : 60_000),
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY! },
@@ -120,12 +120,21 @@ export class AiService {
         const quota = err.status === 429;
         const unavailable = !location && (err.status === 404 || (err.status ?? 0) >= 500 || err.name === 'TimeoutError' || /timeout|aborted/i.test(err.message));
         // Groq retires models often: a model that doesn't exist is swapped at once for one this key can use.
-        if (this.provider === 'groq' && (err.status === 404 || /does not exist|decommissioned|not found/i.test(err.message))) {
+        if (viaGroq && (err.status === 404 || /does not exist|decommissioned|not found/i.test(err.message))) {
           const tried = [...(this.groqTried ??= new Set()).add(model)];
           const next = await this.groqPick(tried);
           if (next && attempt < 6) { this.log.warn(`${model} unavailable on Groq, using ${next}`); this.groqSwap.set(model, next); model = next; continue; }
         }
-        if (unavailable && ++unavailableCount >= 2 && model !== this.fallbackModel) { this.log.warn(`${model} unavailable, falling back to ${this.fallbackModel}`); model = this.fallbackModel; continue; }
+        const down = unavailable && ++unavailableCount >= 2; // twice unavailable: stop waiting on this model
+        // Gemini down and a Groq key is set: move this slot to its own Groq model, so models A and B stay two
+        // different models and the cross-check (BR-24) still means something. Falling both slots back to the one
+        // Gemini fallback model would have the model check itself.
+        if (down && !viaGroq && env.GROQ_API_KEY) {
+          const next = slot === 'a' ? env.GROQ_MODEL_A : env.GROQ_MODEL_B;
+          this.log.warn(`${model} unavailable, falling back to Groq ${next} for model ${slot.toUpperCase()}`); viaGroq = true; unavailableCount = 0; model = this.groqSwap.get(next) ?? next; continue;
+        }
+        if (down && viaGroq && model !== env.GROQ_MODEL_FALLBACK) { this.log.warn(`${model} unavailable, falling back to ${env.GROQ_MODEL_FALLBACK}`); model = env.GROQ_MODEL_FALLBACK; continue; }
+        if (down && !viaGroq && model !== env.GEMINI_MODEL_FALLBACK) { this.log.warn(`${model} unavailable, falling back to ${env.GEMINI_MODEL_FALLBACK}`); model = env.GEMINI_MODEL_FALLBACK; continue; }
         const retry = attempt < (location ? 10 : 6) && (location || quota || unavailable || !err.status || err.name === 'SyntaxError');
         if (!retry) throw err;
         // Flaky errors: try again almost at once. Quota (429): wait for the per-minute window to move on.

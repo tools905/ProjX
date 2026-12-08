@@ -872,6 +872,8 @@ model Evaluation {
   copyingClearedReason String?    @map("copying_cleared_reason")
   /// Set when this evaluation re-marks a project after an upheld grievance: only that criterion changes, never downward.
   grievanceId          String?    @map("grievance_id") @db.Uuid
+  /// Integrity checks (packages/shared IntegrityReport): citations, web matches, code similarity. Null until checked.
+  integrity            Json?
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz
   finishedAt     DateTime?        @map("finished_at") @db.Timestamptz
   scores         CriterionScore[]
@@ -1040,6 +1042,13 @@ model VivaSession {
   adjusted      Float?
   adjustReason  String?   @map("adjust_reason")
   adjustedBy    String?   @map("adjusted_by") @db.Uuid
+  /// Practice viva (BR-21): unscored, never shown to faculty. submissionId = the assessment id, version 0.
+  practice      Boolean   @default(false)
+  /// 0-100: how sure the models are that the student did and understands the work (authorship light, BR-13)
+  authorship    Float?
+  /// Faculty calibration: the faculty's own blind mark out of 10
+  calibScore    Float?    @map("calib_score")
+  calibBy       String?   @map("calib_by") @db.Uuid
   notifiedOpen  Boolean   @default(false) @map("notified_open")
   remindedClose Boolean   @default(false) @map("reminded_close")
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz

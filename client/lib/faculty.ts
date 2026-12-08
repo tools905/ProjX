@@ -21,6 +21,7 @@ export interface FacultyCourse {
 export const STAGES = [
   ['draft', 'Draft', 'n'], ['open', 'Open', 'b'], ['marking', 'AI marking', 'b'],
   ['ready', 'Ready to publish', 'a'], ['grievances', 'Grievances', 'r'], ['published', 'Published', 'g'],
+  ['closed', 'Closed', 'n'],
 ] as const;
 export type StageKey = (typeof STAGES)[number][0];
 export const isStage = (s: string | null): s is StageKey => STAGES.some(([k]) => k === s);
@@ -32,7 +33,10 @@ export function bucket(b: Batch): StageKey {
   const released = !!b.resultsPublishedAt && b.unreleased === 0;
   if (released && b.grievancesOpen) return 'grievances';
   if (released) return 'published';
-  if (b.dueAt && new Date(b.dueAt).getTime() > Date.now()) return 'open';
+  // No deadline yet: students can still submit, and AI marking only starts at a deadline.
+  if (!b.dueAt || new Date(b.dueAt).getTime() > Date.now()) return 'open';
+  // Past the deadline with nothing handed in: there is nothing for the AI to mark.
+  if (!b.submitted && !b.marked) return 'closed';
   if (!b.resultsPublishedAt || b.unreleased > 0) return b.marked ? 'ready' : 'marking';
   if (b.grievancesOpen) return 'grievances';
   return 'published';
@@ -45,9 +49,9 @@ export function stage(b: Batch): { pill: [string, string]; line: string; cta: [s
   if (b.status === 'draft') return { pill: ['n', 'Draft'], line: 'Not visible to students yet', cta: ['Continue editing', base, false] };
   const due = b.dueAt ? new Date(b.dueAt).getTime() : null;
   if (b.marking > 0) return { pill: ['b', 'AI marking'], line: `${b.marked} of ${b.marked + b.marking} marked`, cta: ['Watch', `${base}/insights?tab=ai`, false] };
-  if (due && due > Date.now() && !(b.resultsPublishedAt && b.unreleased === 0)) {
+  if ((!due || due > Date.now()) && !(b.resultsPublishedAt && b.unreleased === 0)) {
     const ai = b.marked ? ` · ${b.marked} marked by AI${b.check ? `, ${b.check} to check` : ''}` : '';
-    return { pill: ['b', 'Open'], line: `${subs} · closes ${countdown(b.dueAt)}${ai}`, cta: b.check ? ['Review “Check”', `${base}/results`, true] : ['Track & nudge', `${base}/students`, false] };
+    return { pill: ['b', 'Open'], line: `${subs} · ${b.dueAt ? `closes ${countdown(b.dueAt)}` : 'no due date set'}${ai}`, cta: b.check ? ['Review “Check”', `${base}/results`, true] : ['Track & nudge', `${base}/students`, false] };
   }
   if (!b.resultsPublishedAt || b.unreleased > 0) {
     if (!b.marked) return { pill: ['n', 'Closed'], line: `${subs} · nothing marked yet`, cta: ['Open', `${base}/insights?tab=ai`, false] };
