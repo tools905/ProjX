@@ -4,12 +4,7 @@ Covers the bug testing and the AI evaluation work from `docs/ai/` (viva-spec.md,
 
 ## Branches
 
-Both are pushed to origin; neither is merged.
-
-| Branch | Based on | Commits |
-|---|---|---|
-| `fix/F-QA-phase1-merge-check` | `main` | F-QA-01 demo-login check and e2e harness; F-VIVA-04 viva fixes; this doc |
-| `feat/F-EVAL-11-14-ai-evaluation` | `fix/F-QA-phase1-merge-check` | One commit per gap, below |
+All work is on one branch, `fix/F-QA-phase1-merge-check`, based on `main`. It is pushed to origin and not merged. It holds the F-QA-01 demo-login check and e2e harness, the F-VIVA-04 viva fixes, the four AI evaluation changes below, and this doc.
 
 | Feature ID | Gap (ideation-ai-improvement.md) | What it does | State |
 |---|---|---|---|
@@ -18,9 +13,9 @@ Both are pushed to origin; neither is merged.
 | F-EVAL-13 | #10, #14 | Unreadable and shortened files flagged instead of silently zeroed | Unit tests pass; checked in-process |
 | F-EVAL-14 | #16 | `pnpm --filter @projx/server eval:report`: QWK, Spearman and MAE against faculty marks | Unit tests pass; no real golden set yet |
 
-These were first numbered F-EVAL-08 to 11, which `main` already uses. They were renumbered and rebased onto the fix branch on 8 Dec 2026. Open the eval PR after the fix PR, or base it on the fix branch.
+These were first numbered F-EVAL-08 to 11, which `main` already uses. They were renumbered on 8 Dec 2026.
 
-The eval branch adds two migrations (`20261208120000_score_provenance`, `20261208130000_evaluation_flags`). Both only add nullable columns, so existing rows are unchanged, and they are reversible by dropping those columns. Both are applied to the dev DB only.
+The evaluation commits add two migrations (`20261208120000_score_provenance`, `20261208130000_evaluation_flags`). Both only add nullable columns, so existing rows are unchanged, and they are reversible by dropping those columns. Both are applied to the dev DB only.
 
 ## What `fix/F-QA-phase1-merge-check` changes
 
