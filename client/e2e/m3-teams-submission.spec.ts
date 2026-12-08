@@ -81,11 +81,11 @@ test('students form a team: invite a classmate from the same section, accept', a
   await kiran.goto(`/student/assessments/${A.id}`);
 
   await card.getByRole('button', { name: '+ Invite a classmate' }).click();
-  const dlg = kiran.getByRole('dialog', { name: 'Invite a classmate' });
-  await dlg.getByLabel('Search classmates').fill('Vikram Singh'); // Sec B: not offered (same-section rule)
-  await expect(dlg.getByText('No one matches.')).toBeVisible();
-  await dlg.getByLabel('Search classmates').fill('Meera');
-  await dlg.getByTestId('classmate').filter({ hasText: 'Meera Krishnan' }).getByRole('button', { name: 'Invite' }).click();
+  const inv = kiran.getByRole('dialog', { name: 'Invite a classmate' });
+  await inv.getByLabel('Search classmates').fill('Vikram Singh'); // Sec B: not offered (same-section rule)
+  await expect(inv.getByText('No one matches.')).toBeVisible();
+  await inv.getByLabel('Search classmates').fill('Meera');
+  await inv.getByTestId('classmate').filter({ hasText: 'Meera Krishnan' }).getByRole('button', { name: 'Invite' }).click();
   await expect(card.getByTestId('pending-invite')).toContainText('Meera Krishnan');
   expect((await mail('meera.krishnan', `Kiran Patel invited you to join “${TEAM}”`)).length).toBe(1);
 
