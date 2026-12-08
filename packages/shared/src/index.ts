@@ -10,3 +10,4 @@ export * from './pilot';
 export * from './link-run';
 export * from './text';
 export * from './integrity';
+export * from './features';

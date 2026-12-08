@@ -1,4 +1,5 @@
 'use client';
+import { OUTCOMES_ENABLED } from '@projx/shared';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { CoursesTab, OutcomesPanel, StudentsPanel, useManagedCourses } from '@/components/faculty-settings';
 import { Icon } from '@/components/icons';
@@ -15,7 +16,7 @@ function Settings() {
   const router = useRouter();
   const params = useSearchParams();
   const t = params.get('tab');
-  const tab: Tab = t === 'outcomes' || t === 'students' ? t : 'courses';
+  const tab: Tab = (t === 'outcomes' && OUTCOMES_ENABLED) || t === 'students' ? t : 'courses';
   const courses = useManagedCourses();
   const active = (courses.data?.items ?? []).filter((c) => !c.archivedAt);
   const picked = active.find((c) => c.id === params.get('course')) ?? active[0] ?? null;
@@ -29,7 +30,7 @@ function Settings() {
     <main className="wrap">
       <div className="xhero rise"><div><h1>Settings</h1><p className="sub">Manage your courses, course outcomes, and student access.</p></div></div>
       <nav className="xptabs rise" aria-label="Settings sections" style={{ animationDelay: '40ms' }}>
-        {TABS.map(([k, l, ic]) => <a key={k} href={`?tab=${k}`} className={tab === k ? 'on' : ''} aria-current={tab === k ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go(k); }}><Icon n={ic} s={18} />{l}</a>)}
+        {TABS.filter(([k]) => OUTCOMES_ENABLED || k !== 'outcomes').map(([k, l, ic]) => <a key={k} href={`?tab=${k}`} className={tab === k ? 'on' : ''} aria-current={tab === k ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go(k); }}><Icon n={ic} s={18} />{l}</a>)}
       </nav>
       <div className="xrule" aria-hidden />
       {tab === 'courses' && <CoursesTab courses={courses} go={(k, id) => go(k, id)} />}

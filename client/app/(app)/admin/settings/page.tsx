@@ -1,4 +1,5 @@
 'use client';
+import { OUTCOMES_ENABLED } from '@projx/shared';
 import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { RoleGate } from '@/components/role-gate';
@@ -21,13 +22,13 @@ function Settings() {
       <div className="settop">
         <h1>Settings</h1>
         <nav className="stabs" aria-label="Settings sections">
-          {TABS.map(([k, l]) => <a key={k} href={`?tab=${k}`} className={tab === k ? 'on' : ''} aria-current={tab === k ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go(k); }}>{l}</a>)}
+          {TABS.filter(([k]) => OUTCOMES_ENABLED || k !== 'outcomes').map(([k, l]) => <a key={k} href={`?tab=${k}`} className={tab === k ? 'on' : ''} aria-current={tab === k ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go(k); }}>{l}</a>)}
         </nav>
       </div>
       {tab === 'term' && <TermTab />}
       {tab === 'people' && <PeopleTab />}
       {tab === 'policies' && <PoliciesTab />}
-      {tab === 'outcomes' && <OutcomesTab />}
+      {tab === 'outcomes' && OUTCOMES_ENABLED && <OutcomesTab />}
       {tab === 'templates' && <TemplatesTab />}
     </main>
   );

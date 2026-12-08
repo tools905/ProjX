@@ -1,4 +1,5 @@
 'use client';
+import { OUTCOMES_ENABLED } from '@projx/shared';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -129,7 +130,7 @@ function Dashboard() {
                     <div key={c.id} className="arow" data-testid="course-row">
                       <button className="amain lnkrow" onClick={() => setCourse(c.id)} aria-label={`Open the ${c.code} dashboard`}>
                         <b>{c.code} {c.name}</b>
-                        <span className="ms">{c.students} students · {liveN} live assessment{liveN === 1 ? '' : 's'} · {c.cos.total ? `${c.cos.total} outcomes` : 'no outcomes yet'}</span>
+                        <span className="ms">{c.students} students · {liveN} live assessment{liveN === 1 ? '' : 's'}{OUTCOMES_ENABLED ? ` · ${c.cos.total ? `${c.cos.total} outcomes` : 'no outcomes yet'}` : ''}</span>
                       </button>
                       {pub > 0 && <span className="pill a">{pub} to publish</span>}
                       {gr > 0 && <span className="pill r">{gr} grievance{gr > 1 ? 's' : ''}</span>}
@@ -143,7 +144,7 @@ function Dashboard() {
                 <div className="xph">
                   <div><h2>Assessments in {one.code}</h2><span className="ms">{one.students} students · {one.sections.map((s) => s.name).join(', ') || 'no batch yet'}</span></div>
                   <div className="acts">
-                    <Link className="btn" href={`/faculty/settings?tab=outcomes&course=${one.id}`}>{one.cos.total ? 'Course outcomes' : 'Set up outcomes'}</Link>
+                    {OUTCOMES_ENABLED && <Link className="btn" href={`/faculty/settings?tab=outcomes&course=${one.id}`}>{one.cos.total ? 'Course outcomes' : 'Set up outcomes'}</Link>}
                     <button className="btn p" onClick={() => setCreate(one.id)}>+ Assessment</button>
                   </div>
                 </div>

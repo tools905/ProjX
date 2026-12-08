@@ -1,4 +1,5 @@
 'use client';
+import { OUTCOMES_ENABLED } from '@projx/shared';
 import Link from 'next/link';
 import { useState } from 'react';
 import { api } from '@/lib/api';
@@ -42,8 +43,8 @@ export function CoursesTab({ courses, go }: { courses: ReturnType<typeof useMana
             <h2>{c.code} {c.name}</h2>
             <span className="xmeta">
               <span><Icon n="people" s={15} />{plural(c.students, 'student')}</span><i>·</i>
-              <span><Icon n="doc" s={15} />{plural(c.assessments.total, 'assessment')}</span><i>·</i>
-              <span><Icon n="target" s={15} />{c.outcomes ? plural(c.outcomes, 'outcome') : 'No outcomes yet'}</span>
+              <span><Icon n="doc" s={15} />{plural(c.assessments.total, 'assessment')}</span>
+              {OUTCOMES_ENABLED && <><i>·</i><span><Icon n="target" s={15} />{c.outcomes ? plural(c.outcomes, 'outcome') : 'No outcomes yet'}</span></>}
             </span>
             {!c.canConfigure && <p className="ms" style={{ margin: '6px 0 0' }}>Only the course owner can edit, archive or delete this course.</p>}
           </div>

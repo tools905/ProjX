@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { autoOutcomes, type VivaConfig } from '@projx/shared';
+import { autoOutcomes, type VivaConfig, OUTCOMES_ENABLED } from '@projx/shared';
 import { api, ApiFailure } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
 import { DeliverablesEditor, type Item as Deliverable } from './deliverables-editor';
@@ -322,7 +322,7 @@ function Rubric({ a, live, onSaved, register }: { a: A; live: boolean; onSaved: 
   return (
     <>
       {live && <div className="banner warn"><span>Students can already see this rubric. Changes need a reason and are recorded{a.revisions ? ` (${a.revisions} change${a.revisions > 1 ? 's' : ''} so far)` : ''}.</span></div>}
-      {!a.cos.length && <div className="banner warn" role="alert"><span>This course has no course outcomes yet. Rubric criteria are tied to course outcomes: <a className="lnk" href={`/faculty/settings?tab=outcomes&course=${a.course.id}`}>set them up with their PO weightages in Settings</a>.</span></div>}
+      {OUTCOMES_ENABLED && !a.cos.length && <div className="banner warn" role="alert"><span>This course has no course outcomes yet. Rubric criteria are tied to course outcomes: <a className="lnk" href={`/faculty/settings?tab=outcomes&course=${a.course.id}`}>set them up with their PO weightages in Settings</a>.</span></div>}
       <div className="grid g2" style={{ alignItems: 'end' }}>
         <Field label="Total marks" id="tot"><input id="tot" className="in mono" type="number" min={1} max={100} step={1} value={totalMarks}
           onChange={(e) => { setTotalMarks(Number(e.target.value)); setDirty(true); }} /></Field>
@@ -339,28 +339,28 @@ function Rubric({ a, live, onSaved, register }: { a: A; live: boolean; onSaved: 
         </div>
         <span className="ms">{Math.abs(weightSum - 100) < 0.05 ? `${rows.length} criteria · ${totalMarks} marks` : weightSum > 100 ? `${r2(weightSum - 100)}% over. Lower a slider.` : `${r2(100 - weightSum)}% left to give.`}</span>
       </div>
-      <p className="sub" style={{ margin: 0 }}>Give each criterion a weightage. Weightages add up to 100%; marks follow from the total. Tie each criterion to the course outcome it assesses.</p>
+      <p className="sub" style={{ margin: 0 }}>Give each criterion a weightage. Weightages add up to 100%; marks follow from the total.{OUTCOMES_ENABLED ? ' Tie each criterion to the course outcome it assesses.' : ''}</p>
       {err && <div className="banner warn" role="alert"><span>{err}</span></div>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {rows.map((r, i) => {
           const c = co(r.courseOutcomeId);
           return (
             <div key={i} data-testid="criterion" style={{ borderTop: i ? '1px solid var(--line)' : 0, paddingTop: i ? 12 : 0 }}>
-              <div className="grid" style={{ gridTemplateColumns: 'minmax(0,2.4fr) minmax(0,2fr) minmax(0,1.2fr) 44px', gap: 8, alignItems: 'end' }}>
+              <div className="grid" style={{ gridTemplateColumns: OUTCOMES_ENABLED ? 'minmax(0,2.4fr) minmax(0,2fr) minmax(0,1.2fr) 44px' : 'minmax(0,2.4fr) minmax(0,2fr) 44px', gap: 8, alignItems: 'end' }}>
                 <Field label="Criterion" id={`rn${i}`}><input id={`rn${i}`} className="in" value={r.name} onChange={(e) => set(i, { name: e.target.value })} /></Field>
                 <Field label={`Weightage · ${r.weightPct}%`} id={`rw${i}`}><div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <input id={`rw${i}`} aria-label={`Weightage for ${r.name || `criterion ${i + 1}`}`} type="range" step={1} min={0} max={100} value={r.weightPct}
                     style={{ flex: 1, accentColor: `hsl(${(i * 67) % 360} 55% 50%)` }} onChange={(e) => set(i, { weightPct: Number(e.target.value) })} />
                   <input aria-label={`Weightage % for ${r.name || `criterion ${i + 1}`}`} className="in mono" type="number" step={0.5} min={0} max={100} value={r.weightPct}
                     style={{ width: 64, padding: '0 6px' }} onChange={(e) => set(i, { weightPct: Number(e.target.value) })} /></div></Field>
-                <Field label="Course outcome" id={`rc${i}`}><select id={`rc${i}`} aria-label={`Course outcome for ${r.name || `criterion ${i + 1}`}`} className="in" value={r.courseOutcomeId ?? ''} onChange={(e) => set(i, { courseOutcomeId: e.target.value || null })}>
+                {OUTCOMES_ENABLED && <Field label="Course outcome" id={`rc${i}`}><select id={`rc${i}`} aria-label={`Course outcome for ${r.name || `criterion ${i + 1}`}`} className="in" value={r.courseOutcomeId ?? ''} onChange={(e) => set(i, { courseOutcomeId: e.target.value || null })}>
                   <option value="">Choose</option>{a.cos.map((o) => <option key={o.id} value={o.id}>{o.code}{o.status !== 'approved' ? ' (not approved)' : ''}</option>)}
-                </select></Field>
+                </select></Field>}
                 <button className="ib" aria-label={`Remove criterion ${i + 1}`} disabled={rows.length === 1} onClick={() => { setRows(rows.filter((_, j) => j !== i)); setDirty(true); }}>×</button>
               </div>
               <div className="ch" style={{ marginTop: 6 }}>
                 <span className="ms"><b className="mono">{r2((totalMarks * (Number(r.weightPct) || 0)) / 100)} marks</b>
-                  {' · '}{c ? <>{autoIds.has(i) && <span className="pill b" style={{ marginRight: 6 }}>Auto-mapped</span>}{c.statement}{c.pos.length ? <> · {c.pos.map((p) => `${p.code} ${p.weightPct}%`).join(', ')}</> : null}</> : 'Pick the course outcome this criterion assesses.'}</span>
+                  {OUTCOMES_ENABLED && <>{' · '}{c ? <>{autoIds.has(i) && <span className="pill b" style={{ marginRight: 6 }}>Auto-mapped</span>}{c.statement}{c.pos.length ? <> · {c.pos.map((p) => `${p.code} ${p.weightPct}%`).join(', ')}</> : null}</> : 'Pick the course outcome this criterion assesses.'}</>}</span>
                 <button type="button" className="lnk" style={{ background: 'none', border: 0, fontSize: 13 }} onClick={() => setOpenLevels(openLevels === i ? null : i)}>{r.levels?.length ? `${r.levels.length} levels` : 'Add levels (optional)'}</button>
               </div>
               {openLevels === i && <Levels levels={r.levels ?? []} max={r2((totalMarks * r.weightPct) / 100)} onChange={(levels) => set(i, { levels: levels.length ? levels : null })} />}
@@ -375,7 +375,7 @@ function Rubric({ a, live, onSaved, register }: { a: A; live: boolean; onSaved: 
         </span>
         <span data-testid="rubric-total" className="ms">Weightage <b className={`mono ${Math.abs(weightSum - 100) < 0.05 ? 't-g' : 't-r'}`}>{weightSum}%</b> of 100% · <b className="mono">{totalMarks}</b> marks</span>
       </div>
-      {poShare.size > 0 && <p className="ms" data-testid="po-share" style={{ margin: 0 }}>Programme outcomes covered: {[...poShare.entries()].sort(([x], [y]) => x.localeCompare(y, undefined, { numeric: true })).map(([k, v]) => `${k} ${r2(v)}%`).join(' · ')}</p>}
+      {OUTCOMES_ENABLED && poShare.size > 0 && <p className="ms" data-testid="po-share" style={{ margin: 0 }}>Programme outcomes covered: {[...poShare.entries()].sort(([x], [y]) => x.localeCompare(y, undefined, { numeric: true })).map(([k, v]) => `${k} ${r2(v)}%`).join(' · ')}</p>}
       <div className="acts"><button className="btn p" disabled={!dirty || !ok} onClick={() => (live ? setAsk(true) : save())}>{live ? 'Save rubric change' : 'Save rubric'}</button></div>
       {ask && <ReasonModal onClose={() => setAsk(false)} onSubmit={save} />}
     </>
@@ -449,7 +449,7 @@ function PublishStep({ a, live, onPublished, beforePublish }: { a: A; live: bool
         <div><span>Marked on</span><b>{a.criteria.length} criteria, out of {a.totalMarks}</b></div>
         <div><span>Judged against</span><b>{[a.understanding.guidelinesFile && 'Project guidelines', a.understanding.syllabusFile && 'Syllabus', 'Rubric'].filter(Boolean).join(', ')}</b></div>
       </div>
-      <p className="ms" style={{ margin: 0 }}>As soon as each project is submitted, the AI marks it on its own against your rubric, its course outcomes, and the project guidelines and syllabus you uploaded. Each student gets a mark and a written reason for every criterion. You review the ranking and publish results.</p>
+      <p className="ms" style={{ margin: 0 }}>As soon as each project is submitted, the AI marks it on its own against your rubric{OUTCOMES_ENABLED ? ', its course outcomes,' : ''} and the project guidelines and syllabus you uploaded. Each student gets a mark and a written reason for every criterion. You review the ranking and publish results.</p>
       {!live && (
         <div className="card" style={{ background: 'var(--s2)' }} data-testid="checklist">
           {blockers.length ? (

@@ -11,7 +11,7 @@ import { WorkService } from '../submissions/work.service';
 import { TruthService, type MarkingDigest, type Truth, type TruthCriterion } from './truth.service';
 import { LinkCheckService } from './link-check.service';
 import { LinkRunService } from '../linkrun/link-run.service';
-import type { LinkCheck } from '@projx/shared';
+import { OUTCOMES_ENABLED, type LinkCheck } from '@projx/shared';
 
 interface VFile { itemId: string; label: string; name: string; path: string }
 interface VAnswer { label: string; kind: string; value: string | { fullName: string; commit: string; url: string } }
@@ -163,7 +163,7 @@ function criterionStandard(c: TruthCriterion) {
   const g = c.guide ?? {};
   return {
     name: c.name, description: c.description, maxMarks: c.marks, ...(c.weightPct != null ? { weightagePct: c.weightPct } : {}),
-    ...(c.outcome ? { courseOutcome: `${c.outcome.code}: ${c.outcome.statement}`, programmeOutcomes: c.outcome.pos.map((p) => `${p.code} ${p.title} (${p.weightPct}%)`) } : {}),
+    ...(OUTCOMES_ENABLED && c.outcome ? { courseOutcome: `${c.outcome.code}: ${c.outcome.statement}`, programmeOutcomes: c.outcome.pos.map((p) => `${p.code} ${p.title} (${p.weightPct}%)`) } : {}),
     ...(c.levels?.length ? { levels: c.levels } : {}),
     ...Object.fromEntries(Object.entries({ whatExcellentLooksLike: g.excellent, whatAverageLooksLike: g.average, whatWeakLooksLike: g.weak, mustHave: g.mustHave, commonMistakes: g.mistakes, ignore: g.ignore }).filter(([, v]) => v)),
   };
