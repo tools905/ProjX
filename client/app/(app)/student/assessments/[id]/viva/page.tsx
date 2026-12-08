@@ -168,7 +168,9 @@ function BrowserViva({ id, q: qs, start, stream, onEnd }: { id: string; q: strin
     try {
       const r = await api<{ done: boolean; index: number; question: string | null }>(`/v1/student/assessments/${id}/viva/answer${qs}`, json('POST', { index: q.index, text }));
       if (r.done) { onEnd(); return; }
-      setQ(r);
+      // Clear the box in the same update that shows the next question. Clearing it in an effect after the render
+      // wiped anything typed in between, and that answer was saved as "(no answer)" (8 Dec 2026).
+      setTyped(''); setQ(r);
     } catch (e) { toast(errText(e)); } finally { setBusy(false); }
   }
   useEffect(() => { snap(id, stream); }, [id, stream]);
@@ -177,7 +179,7 @@ function BrowserViva({ id, q: qs, start, stream, onEnd }: { id: string; q: strin
   // Ask the question aloud, then listen.
   useEffect(() => {
     if (!q.question) return;
-    finalText.current = ''; setSaid(''); setTyped(''); setSecs(75);
+    finalText.current = ''; setSaid(''); setSecs(75); // the typed box is cleared in submit()
     const u = new SpeechSynthesisUtterance(q.question); u.lang = 'en-IN'; u.rate = 0.95;
     let r: any = null; let stopped = false;
     const listen = () => {
@@ -201,7 +203,7 @@ function BrowserViva({ id, q: qs, start, stream, onEnd }: { id: string; q: strin
       {SR
         ? <div className="card" style={{ background: 'var(--s2)', minHeight: 70 }} aria-live="polite">{said || <span className="ms">Your words appear here as you speak…</span>}</div>
         : <><div className="banner warn"><span>This browser can’t hear you, so type your answer. Chrome or Edge works best.</span></div>
-          <textarea className="in" rows={4} value={typed} onChange={(e) => setTyped(e.target.value)} onPaste={(e) => e.preventDefault()} aria-label="Your answer" /></>}
+          <textarea className="in" rows={4} disabled={busy} value={typed} onChange={(e) => setTyped(e.target.value)} onPaste={(e) => e.preventDefault()} aria-label="Your answer" /></>}
       <div className="acts" style={{ justifyContent: 'flex-start', margin: 0 }}>
         <button className="btn" onClick={() => { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(q.question ?? ''); u.lang = 'en-IN'; speechSynthesis.speak(u); }}>Repeat question</button>
         <button className="btn p" disabled={busy} onClick={submit} data-testid="viva-next">{q.index + 1 >= start.total ? 'Finish' : 'Next question'}</button>

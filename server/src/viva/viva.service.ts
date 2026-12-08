@@ -34,14 +34,19 @@ export class VivaService implements OnModuleInit {
   async onModuleInit() {
     await this.q.register('viva.tick', () => this.tick());
     await this.q.register<{ sessionId: string }>('viva.score', (d) => this.score(d.sessionId));
+    await this.q.register<{ sessionId: string }>('viva.questions', (d) => this.writeQuestions(d.sessionId));
     await this.q.schedule('viva.tick', '*/10 * * * *').catch((e) => this.log.warn(`viva.tick schedule: ${(e as Error).message}`));
   }
 
   /** Creates the sessions for every member of every latest submitted version of one assessment (or all with the viva on). */
-  async ensure(assessmentId?: string) {
+  async ensure(assessmentId?: string, userId?: string) {
     const as = await this.db.assessment.findMany({ where: { status: { in: ['published', 'closed'] }, ...(assessmentId ? { id: assessmentId } : {}) }, select: { id: true, viva: true } });
     for (const a of as.filter((x) => vivaOf(x).enabled)) {
-      const subs = await this.db.submission.findMany({ where: { assessmentId: a.id, versions: { some: {} } }, include: { versions: { orderBy: { number: 'desc' }, take: 1 } } });
+      // For one student (their page loading), only their own submission: looping every submission of the assessment
+      // cost ~3 database round trips each on every page load (8 Dec 2026).
+      const team = userId ? await this.db.teamMember.findFirst({ where: { assessmentId: a.id, userId }, select: { teamId: true } }) : null;
+      const own = userId ? { OR: [{ userId }, ...(team ? [{ teamId: team.teamId }] : [])] } : {};
+      const subs = await this.db.submission.findMany({ where: { assessmentId: a.id, versions: { some: {} }, ...own }, include: { versions: { orderBy: { number: 'desc' }, take: 1 } } });
       for (const s of subs) {
         const v = s.versions[0]!;
         const members = s.teamId ? (await this.db.teamMember.findMany({ where: { teamId: s.teamId }, select: { userId: true } })).map((m) => m.userId) : s.userId ? [s.userId] : [];
@@ -70,17 +75,31 @@ export class VivaService implements OnModuleInit {
     return { ok: true };
   }
 
-  /** Writes the questions when the window opens and tells the student. */
+  /**
+   * Opens the window and tells the student. The questions are written by a job (viva.questions), not here: this runs
+   * inside the student's page request, and waiting on the AI there left the viva card blank for 15 s or more (8 Dec 2026).
+   * Each step is claimed with a conditional update, so two requests at once open it, and email, only once.
+   */
   async open(sessionId: string) {
+    const claimed = await this.db.vivaSession.updateMany({ where: { id: sessionId, status: 'scheduled' }, data: { status: 'open' } });
+    if (!claimed.count) return;
     const s = await this.db.vivaSession.findUniqueOrThrow({ where: { id: sessionId } });
-    if (s.status !== 'scheduled') return;
-    const questions = (s.questions as unknown as VivaQuestion[]).length ? (s.questions as unknown as VivaQuestion[]) : await this.questions(s);
-    await this.db.vivaSession.update({ where: { id: s.id }, data: { questions: questions as unknown as Prisma.InputJsonValue, status: 'open' } });
-    if (!s.notifiedOpen) {
-      await this.db.vivaSession.update({ where: { id: s.id }, data: { notifiedOpen: true } });
+    if (!(s.questions as unknown as VivaQuestion[]).length) await this.q.send('viva.questions', { sessionId: s.id, ownerId: s.userId });
+    if ((await this.db.vivaSession.updateMany({ where: { id: s.id, notifiedOpen: false }, data: { notifiedOpen: true } })).count) {
       const until = s.closesAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
       await this.mail(s.userId, s.assessmentId, 'viva.open', 'Your AI viva is open', `Your AI viva is open until ${until}. It takes about 8 minutes: you answer spoken questions about your project with your camera on. You get one attempt, so use a quiet place with a working mic and camera.`);
     }
+  }
+
+  /** Writes this session's questions if it has none yet (idempotent). Returns them. */
+  async writeQuestions(sessionId: string): Promise<VivaQuestion[]> {
+    const s = await this.db.vivaSession.findUniqueOrThrow({ where: { id: sessionId } });
+    const have = s.questions as unknown as VivaQuestion[];
+    if (have.length) return have;
+    const questions = await this.questions(s);
+    // Only fill an empty list: if the job and a start() raced, the first set of questions stays.
+    await this.db.vivaSession.updateMany({ where: { id: s.id, questions: { equals: [] } }, data: { questions: questions as unknown as Prisma.InputJsonValue } });
+    return (await this.db.vivaSession.findUniqueOrThrow({ where: { id: s.id } })).questions as unknown as VivaQuestion[];
   }
 
   /** The window closed: a viva with answers is scored; one never taken is missed and scores 0 (faculty can change it). */
@@ -225,7 +244,7 @@ Give a 2-4 sentence reasoning and up to 3 short verbatim quotes of the student's
   /** The student's own latest session for an assessment (not superseded); `practice` = their practice viva. */
   async mine(assessmentId: string, userId: string, practice = false) {
     if (practice) return this.practice(assessmentId, userId);
-    await this.ensure(assessmentId);
+    await this.ensure(assessmentId, userId);
     const s = await this.db.vivaSession.findFirst({ where: { assessmentId, userId, practice: false, status: { not: 'superseded' } }, orderBy: { version: 'desc' } });
     // A window that opened between ticks opens now, so the student never waits for the cron.
     if (s?.status === 'scheduled' && s.opensAt <= new Date()) { await this.open(s.id); return this.db.vivaSession.findUnique({ where: { id: s.id } }); }

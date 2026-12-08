@@ -60,6 +60,7 @@ export class StudentVivaController {
     const s = await this.viva.mine(id, u.id, pq === '1');
     this.viva.guard(s, ['open', 'in_progress']);
     if (!s!.consentAt) throw new ApiException('CONFLICT', 'Please agree to the viva terms first.', HttpStatus.CONFLICT);
+    await this.viva.writeQuestions(s!.id); // usually written already by the viva.questions job
     const up = await this.db.vivaSession.update({ where: { id: s!.id }, data: { status: 'in_progress', startedAt: s!.startedAt ?? new Date() } });
     const qs = up.questions as unknown as VivaQuestion[];
     const live = await this.viva.liveToken(qs, cfg.lengthMin);
