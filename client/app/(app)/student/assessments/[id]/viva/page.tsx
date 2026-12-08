@@ -203,7 +203,7 @@ function BrowserViva({ id, q: qs, start, stream, onEnd }: { id: string; q: strin
       {SR
         ? <div className="card" style={{ background: 'var(--s2)', minHeight: 70 }} aria-live="polite">{said || <span className="ms">Your words appear here as you speak…</span>}</div>
         : <><div className="banner warn"><span>This browser can’t hear you, so type your answer. Chrome or Edge works best.</span></div>
-          <textarea className="in" rows={4} disabled={busy} value={typed} onChange={(e) => setTyped(e.target.value)} onPaste={(e) => e.preventDefault()} aria-label="Your answer" /></>}
+          <textarea className="in" rows={4} readOnly={busy} value={typed} onChange={(e) => setTyped(e.target.value)} onPaste={(e) => e.preventDefault()} aria-label="Your answer" /></>}
       <div className="acts" style={{ justifyContent: 'flex-start', margin: 0 }}>
         <button className="btn" onClick={() => { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(q.question ?? ''); u.lang = 'en-IN'; speechSynthesis.speak(u); }}>Repeat question</button>
         <button className="btn p" disabled={busy} onClick={submit} data-testid="viva-next">{q.index + 1 >= start.total ? 'Finish' : 'Next question'}</button>

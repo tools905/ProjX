@@ -34,7 +34,8 @@ export class VivaService implements OnModuleInit {
   async onModuleInit() {
     await this.q.register('viva.tick', () => this.tick());
     await this.q.register<{ sessionId: string }>('viva.score', (d) => this.score(d.sessionId));
-    await this.q.register<{ sessionId: string }>('viva.questions', (d) => this.writeQuestions(d.sessionId));
+    // Several at once: a batch opening together must not leave students waiting at Start (code review, 8 Dec 2026).
+    await this.q.register<{ sessionId: string }>('viva.questions', (d) => this.writeQuestions(d.sessionId), { workers: 3 });
     await this.q.schedule('viva.tick', '*/10 * * * *').catch((e) => this.log.warn(`viva.tick schedule: ${(e as Error).message}`));
   }
 
@@ -67,6 +68,8 @@ export class VivaService implements OnModuleInit {
     await this.ensure();
     const now = new Date();
     for (const s of await this.db.vivaSession.findMany({ where: { practice: false, status: 'scheduled', opensAt: { lte: now } }, take: 50 })) await this.open(s.id).catch((e) => this.log.error(`open ${s.id}: ${(e as Error).message}`));
+    // Open but its email or its questions job never went out (a failed send or queue call): try again.
+    for (const s of await this.db.vivaSession.findMany({ where: { practice: false, status: 'open', closesAt: { gt: now }, OR: [{ notifiedOpen: false }, { questions: { equals: [] } }] }, take: 50 })) await this.afterOpen(s.id).catch((e) => this.log.error(`afterOpen ${s.id}: ${(e as Error).message}`));
     for (const s of await this.db.vivaSession.findMany({ where: { practice: false, status: 'open', remindedClose: false, closesAt: { lte: new Date(now.getTime() + 3 * H), gt: now } }, take: 50 })) {
       await this.db.vivaSession.update({ where: { id: s.id }, data: { remindedClose: true } });
       await this.mail(s.userId, s.assessmentId, 'viva.closing', 'Your viva closes in 3 hours', 'You haven’t taken your AI viva yet. It closes in about 3 hours, and it can’t be taken after that.');
@@ -79,23 +82,47 @@ export class VivaService implements OnModuleInit {
    * Opens the window and tells the student. The questions are written by a job (viva.questions), not here: this runs
    * inside the student's page request, and waiting on the AI there left the viva card blank for 15 s or more (8 Dec 2026).
    * Each step is claimed with a conditional update, so two requests at once open it, and email, only once.
+   * The questions job and the email are not awaited here (the page would wait on the queue and the mail server); if
+   * either fails, tick() retries it.
    */
   async open(sessionId: string) {
     const claimed = await this.db.vivaSession.updateMany({ where: { id: sessionId, status: 'scheduled' }, data: { status: 'open' } });
     if (!claimed.count) return;
+    void this.afterOpen(sessionId).catch((e) => this.log.error(`afterOpen ${sessionId}: ${(e as Error).message}`));
+  }
+
+  /** Queues the questions (if none yet) and sends the "viva open" email once. Safe to repeat. */
+  async afterOpen(sessionId: string) {
     const s = await this.db.vivaSession.findUniqueOrThrow({ where: { id: sessionId } });
     if (!(s.questions as unknown as VivaQuestion[]).length) await this.q.send('viva.questions', { sessionId: s.id, ownerId: s.userId });
     if ((await this.db.vivaSession.updateMany({ where: { id: s.id, notifiedOpen: false }, data: { notifiedOpen: true } })).count) {
       const until = s.closesAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-      await this.mail(s.userId, s.assessmentId, 'viva.open', 'Your AI viva is open', `Your AI viva is open until ${until}. It takes about 8 minutes: you answer spoken questions about your project with your camera on. You get one attempt, so use a quiet place with a working mic and camera.`);
+      try {
+        await this.mail(s.userId, s.assessmentId, 'viva.open', 'Your AI viva is open', `Your AI viva is open until ${until}. It takes about 8 minutes: you answer spoken questions about your project with your camera on. You get one attempt, so use a quiet place with a working mic and camera.`);
+      } catch (e) {
+        await this.db.vivaSession.update({ where: { id: s.id }, data: { notifiedOpen: false } }); // tick() sends it again
+        throw e;
+      }
     }
   }
 
-  /** Writes this session's questions if it has none yet (idempotent). Returns them. */
-  async writeQuestions(sessionId: string): Promise<VivaQuestion[]> {
+  /**
+   * Writes this session's questions if it has none yet (idempotent). Returns them. The job and a student pressing
+   * Start share one generation per session (both run in the API process), so the AI is asked once.
+   */
+  private writing = new Map<string, Promise<VivaQuestion[]>>();
+  writeQuestions(sessionId: string): Promise<VivaQuestion[]> {
+    const busy = this.writing.get(sessionId);
+    if (busy) return busy;
+    const p = this.writeOnce(sessionId).finally(() => this.writing.delete(sessionId));
+    this.writing.set(sessionId, p);
+    return p;
+  }
+  private async writeOnce(sessionId: string): Promise<VivaQuestion[]> {
     const s = await this.db.vivaSession.findUniqueOrThrow({ where: { id: sessionId } });
     const have = s.questions as unknown as VivaQuestion[];
     if (have.length) return have;
+    if (!['open', 'in_progress'].includes(s.status)) return have; // superseded or closed: nobody will take it
     const questions = await this.questions(s);
     // Only fill an empty list: if the job and a start() raced, the first set of questions stays.
     await this.db.vivaSession.updateMany({ where: { id: s.id, questions: { equals: [] } }, data: { questions: questions as unknown as Prisma.InputJsonValue } });
