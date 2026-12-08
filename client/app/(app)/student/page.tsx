@@ -25,7 +25,10 @@ function Home() {
   const [sort, setSort] = useState<Sort>('soon');
 
   const live = waiting.some((a) => a.evaluation && ['waiting', 'queued', 'running'].includes(a.evaluation.state));
-  useEffect(() => { if (!live) return; const t = setInterval(() => { list.reload(); grades.reload(); }, 5000); return () => clearInterval(t); }, [live, list.reload, grades.reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Poll only once the last round has answered: a newer request discards the older one's answer, so a poll faster
+  // than the API would keep cancelling itself and grades would never load ("Results out" stuck at 0).
+  const busy = list.loading || grades.loading;
+  useEffect(() => { if (!live || busy) return; const t = setTimeout(() => { list.reload(); grades.reload(); }, 5000); return () => clearTimeout(t); }, [live, busy, list.reload, grades.reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const order = useMemo(() => {
     const due = (a: { dueAt?: string | null }) => (a.dueAt ? +new Date(a.dueAt) : Infinity);
