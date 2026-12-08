@@ -516,15 +516,15 @@ function VivaSettings({ a, live, onSaved }: { a: A; live: boolean; onSaved: (d: 
       {v.enabled && <>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(160px,1fr))', gap: 12 }}>
           <label><span className="lbl">Share of each student’s mark</span>
-            <select className="in" disabled={live} value={v.weightPct} onChange={(e) => setV({ ...v, weightPct: Number(e.target.value) })}>{[10, 15, 20, 25, 30, 40, 50].map((x) => <option key={x} value={x}>{x}%</option>)}</select></label>
+            <select aria-label="Share of each student’s mark" className="in" disabled={live} value={v.weightPct} onChange={(e) => setV({ ...v, weightPct: Number(e.target.value) })}>{[10, 15, 20, 25, 30, 40, 50].map((x) => <option key={x} value={x}>{x}%</option>)}</select></label>
           <label><span className="lbl">Open for (after submitting)</span>
-            <select className="in" disabled={live} value={v.windowHours ?? 24} onChange={(e) => setV({ ...v, windowHours: Number(e.target.value) as VivaConfig['windowHours'] })}>{[6, 12, 24, 48, 72].map((x) => <option key={x} value={x}>{x} hours</option>)}</select></label>
+            <select aria-label="Open for (after submitting)" className="in" disabled={live} value={v.windowHours ?? 24} onChange={(e) => setV({ ...v, windowHours: Number(e.target.value) as VivaConfig['windowHours'] })}>{[6, 12, 24, 48, 72].map((x) => <option key={x} value={x}>{x} hours</option>)}</select></label>
           <label><span className="lbl">Length</span>
-            <select className="in" disabled={live} value={v.lengthMin} onChange={(e) => setV({ ...v, lengthMin: Number(e.target.value) as VivaConfig['lengthMin'] })}>{[5, 6, 8].map((x) => <option key={x} value={x}>{x} minutes</option>)}</select></label>
+            <select aria-label="Length" className="in" disabled={live} value={v.lengthMin} onChange={(e) => setV({ ...v, lengthMin: Number(e.target.value) as VivaConfig['lengthMin'] })}>{[5, 6, 8].map((x) => <option key={x} value={x}>{x} minutes</option>)}</select></label>
           <label><span className="lbl">Questions</span>
-            <select className="in" disabled={live} value={v.questions} onChange={(e) => setV({ ...v, questions: Number(e.target.value) as VivaConfig['questions'] })}>{[4, 6, 8].map((x) => <option key={x} value={x}>{x}</option>)}</select></label>
+            <select aria-label="Questions" className="in" disabled={live} value={v.questions} onChange={(e) => setV({ ...v, questions: Number(e.target.value) as VivaConfig['questions'] })}>{[4, 6, 8].map((x) => <option key={x} value={x}>{x}</option>)}</select></label>
           {a.mode === 'team' && <label><span className="lbl">Team members are asked about</span>
-            <select className="in" disabled={live} value={v.teamFocus} onChange={(e) => setV({ ...v, teamFocus: e.target.value as VivaConfig['teamFocus'] })}>
+            <select aria-label="Team members are asked about" className="in" disabled={live} value={v.teamFocus} onChange={(e) => setV({ ...v, teamFocus: e.target.value as VivaConfig['teamFocus'] })}>
               <option value="own_and_project">The parts they built + the whole project</option><option value="project">The whole project only</option></select></label>}
         </div>
         <label><span className="lbl">Your own viva questions (optional, one per line). The AI asks these first, then writes the rest from each submission.</span>

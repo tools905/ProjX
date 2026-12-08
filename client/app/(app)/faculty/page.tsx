@@ -170,7 +170,7 @@ function Dashboard() {
       )}
 
       {create && courses.data && <CreateModal courses={all} initial={create} onClose={() => setCreate(null)} onCreated={(id) => router.push(`/faculty/assessments/${id}`)} />}
-      {batch && courses.data && <BatchUpload courses={one ? [one, ...all.filter((c) => c.id !== one.id)] : all} onClose={() => setBatch(false)} onDone={(n) => { setBatch(false); toast(`${n} students added and emailed`); courses.reload(); }} />}
+      {batch && courses.data && <BatchUpload courses={one ? [one, ...all.filter((c) => c.id !== one.id)] : all} onClose={() => setBatch(false)} onDone={(n) => { setBatch(false); toast(`${n} ${n === 1 ? 'student' : 'students'} added and emailed`); courses.reload(); }} />}
     </main>
   );
 }

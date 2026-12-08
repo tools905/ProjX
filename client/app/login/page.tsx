@@ -60,7 +60,14 @@ function LoginForm() {
     if (account) setEmail(account);
     setErr('');
     // Demo accounts use the fixed demo code: no email is sent.
-    if (isDemo(addr)) { setCode(account ? demoCode : ''); setStep('code'); return; }
+    if (isDemo(addr)) {
+      // Still say at once when the demo address has no account, as for real addresses.
+      setBusy(true);
+      const known = await api<{ registered: boolean }>('/v1/auth/demo/check', { method: 'POST', body: JSON.stringify({ email: addr }) }).then((r) => r.registered).catch(() => true); // unreachable: let Verify report it
+      setBusy(false);
+      if (!known) { setErr(NOT_REGISTERED); return; }
+      setCode(account ? demoCode : ''); setStep('code'); return;
+    }
     setBusy(true);
     const { error } = await supabase().auth.signInWithOtp({ email: addr, options: { shouldCreateUser: false } });
     setBusy(false);
