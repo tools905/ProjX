@@ -49,7 +49,9 @@ function List() {
   const pillOf = (i: Item): [string, string] => {
     const st = stats.get(i.id);
     if (i.status === 'draft') return ['n', 'Draft'];
-    const k = st ? bucket(st) : 'open';
+    if (!st) return ['n', ov.loading ? '…' : '—']; // stage numbers still loading: don't guess "Open"
+    const k = bucket(st);
+    if (k === 'closed') return ['n', 'Closed · nothing submitted'];
     if (k === 'marking') return ['b', 'AI marking'];
     if (k === 'open') return ['b', 'Open for submissions'];
     if (k === 'ready') return ['a', st?.marked ? `${st.unreleased || st.marked} ready to publish` : 'Waiting for AI marking'];
