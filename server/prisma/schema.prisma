@@ -903,6 +903,12 @@ model CriterionScore {
   adjusted     Float?
   adjustReason String?     @map("adjust_reason")
   adjustedBy   String?     @map("adjusted_by") @db.Uuid
+  /// Provenance (F-EVAL-11): the models that actually gave scoreA/scoreB (after any fallback), the prompt version
+  /// (hash of the system prompt and schema), and whether either slot fell back from its configured model.
+  modelA        String?    @map("model_a")
+  modelB        String?    @map("model_b")
+  promptVersion String?    @map("prompt_version")
+  fallbackUsed  Boolean    @default(false) @map("fallback_used")
   grievances   Grievance[]
 
   @@index([evaluationId])

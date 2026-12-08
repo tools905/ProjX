@@ -84,6 +84,14 @@ export class AiService {
    * things a page waits on (suggestions).
    */
   async json<T>(purpose: string, slot: ModelSlot, system: string, user: string, schema: Schema, quick = false, maxOut = 1500): Promise<T> {
+    return (await this.jsonMeta<T>(purpose, slot, system, user, schema, quick, maxOut)).data;
+  }
+
+  /**
+   * json(), plus which model actually answered and whether it was a fallback (not the slot's configured model).
+   * Stored with every criterion score so a mark can be traced to its model (F-EVAL-11).
+   */
+  async jsonMeta<T>(purpose: string, slot: ModelSlot, system: string, user: string, schema: Schema, quick = false, maxOut = 1500): Promise<{ data: T; model: string; fallback: boolean }> {
     if (this.offline) throw new Error(`AI is offline (no ${this.provider === 'groq' ? 'GROQ' : 'GEMINI'}_API_KEY)`);
     let model = this.model(slot);
     model = this.groqSwap.get(model) ?? model; // remember a swap so later calls skip the dead model
@@ -109,7 +117,7 @@ export class AiService {
           return { data: JSON.parse(text) as T, usage: body.usageMetadata };
         });
         await this.record(purpose, model, Date.now() - t0, true, null, out.usage?.promptTokenCount, out.usage?.candidatesTokenCount);
-        return out.data;
+        return { data: out.data, model, fallback: model !== this.model(slot) };
       } catch (e) {
         const err = e as Error & { status?: number };
         this.lastError.set(purpose, `${model} attempt ${attempt}: ${err.message.slice(0, 200)}`);
