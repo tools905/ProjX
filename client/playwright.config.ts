@@ -4,6 +4,6 @@ export default defineConfig({
   timeout: 90_000,
   expect: { timeout: 15_000 }, // the Supabase project is in Seoul; first queries can take a few seconds
   workers: 1,
-  use: { baseURL: 'http://localhost:3000', trace: 'retain-on-failure' },
+  use: { baseURL: process.env.E2E_BASE_URL || 'http://localhost:3000', trace: 'retain-on-failure' },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
 });

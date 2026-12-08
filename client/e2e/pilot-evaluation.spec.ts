@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import * as XLSX from 'xlsx';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { loggedIn, sessionFor, useRole } from './helpers';
+import { API, loggedIn, sessionFor, useRole } from './helpers';
 
 /**
  * Pilot journey (capstone-pilot-plan.md): faculty add a batch, create an assessment from our Word template,
@@ -9,7 +9,6 @@ import { loggedIn, sessionFor, useRole } from './helpers';
  * with reasons, publish; a student raises a grievance; faculty uphold it and the project is re-evaluated.
  * Runs with or without GEMINI_API_KEY (offline stand-in marking without it).
  */
-const API = 'http://localhost:4000';
 const RUN = Date.now().toString(36);
 const BATCH = `Pilot E2E ${RUN}`;
 const S1 = `pe1.${RUN}`, S2 = `pe2.${RUN}`;
@@ -92,7 +91,7 @@ test('two students submit (one nearly copies the other)', async ({ browser }) =>
     await p.getByTestId('primary-action').click();
     await p.getByLabel('Report').fill(text);
     await p.getByLabel('Report').blur();
-    await p.getByRole('checkbox', { name: /own work/ }).check();
+    await expect(p.getByText(/By submitting, you confirm this is (your|your team’s) own work/)).toBeVisible(); // Submit records the declaration (F-SUB-01, 5 Dec 2026)
     await p.getByRole('button', { name: 'Submit', exact: true }).click();
     await expect(p.getByTestId('receipt-code')).toBeVisible();
   }

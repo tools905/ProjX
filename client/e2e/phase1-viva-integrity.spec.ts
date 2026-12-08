@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import * as XLSX from 'xlsx';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { loggedIn, sessionFor, useRole } from './helpers';
+import { API, loggedIn, sessionFor, useRole } from './helpers';
 
 /**
  * Phase 1 rest (6 Dec 2026), end to end on localhost (API :4000, web :3000):
@@ -10,7 +10,6 @@ import { loggedIn, sessionFor, useRole } from './helpers';
  * viva marking + authorship light → faculty calibration → NBA / NAAC / LMS exports → the student's viva + overall mark.
  * Works with or without AI keys: offline, viva marking falls back to "needs your mark" and faculty give one.
  */
-const API = 'http://localhost:4000';
 const RUN = Date.now().toString(36);
 const BATCH = `Viva E2E ${RUN}`;
 const S1 = `ve1.${RUN}`;
@@ -87,7 +86,7 @@ test('faculty set up an assessment with the AI viva on (opens at submit, 24 h wi
   const vs = fac.getByTestId('viva-settings');
   await vs.getByRole('checkbox').check();
   await vs.getByLabel('Open for (after submitting)').selectOption('24');
-  await vs.getByLabel('Questions').selectOption('4');
+  await vs.getByLabel('Questions', { exact: true }).selectOption('4');
   await vs.getByLabel(/Your own viva questions/).fill('Why did you check totals against line items?');
   await vs.getByRole('button', { name: 'Save viva settings' }).click();
   await expect(fac.getByRole('status').filter({ hasText: 'Viva settings saved' })).toBeVisible();
@@ -102,7 +101,7 @@ test('the student submits; the viva opens straight away with a practice option',
   await p.getByTestId('primary-action').click();
   await p.getByLabel('Report').fill(REPORT);
   await p.getByLabel('Report').blur();
-  await p.getByRole('checkbox', { name: /own work/ }).check();
+  await expect(p.getByText(/By submitting, you confirm this is (your|your team’s) own work/)).toBeVisible(); // Submit records the declaration (F-SUB-01, 5 Dec 2026)
   await p.getByRole('button', { name: 'Submit', exact: true }).click();
   await expect(p.getByTestId('receipt-code')).toBeVisible();
   await p.goto(`/student/assessments/${assessmentId}`);

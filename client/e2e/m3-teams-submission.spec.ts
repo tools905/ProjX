@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { loggedIn, sessionFor, useRole } from './helpers';
+import { API, loggedIn, sessionFor, useRole } from './helpers';
 
-const API = 'http://localhost:4000';
 const RUN = Date.now().toString(36);
 const TITLE = `E2E Team project ${RUN}`;
 const TEAM = `Alpha ${RUN}`;
@@ -34,7 +33,9 @@ async function makeAssessment(o: { title: string; mode: 'team' | 'individual'; o
     ...(o.mode === 'team' ? { teamMin: 2, teamMax: 3, teamLockAt: o.teamLockAt } : {}) });
   const t = a.templates.find((x: { name: string }) => x.name.startsWith('Capstone'));
   const cos = a.cos.filter((c: { status: string }) => c.status === 'approved');
-  await call('r.menon', 'PUT', `/v1/assessments/${id}/rubric`, { criteria: t.criteria.map((c: { name: string; marks: number; description: string }, i: number) => ({ ...c, courseOutcomeId: cos[i % cos.length].id, levels: null })) });
+  // Weightage-based rubric (F-RUB-01): total marks plus a weightage per criterion, as pilot-evaluation.spec.ts does.
+  const totalMarks = t.criteria.reduce((n: number, c: { marks: number }) => n + c.marks, 0);
+  await call('r.menon', 'PUT', `/v1/assessments/${id}/rubric`, { totalMarks, criteria: t.criteria.map((c: { name: string; marks: number; description: string }, i: number) => ({ name: c.name, description: c.description, weightPct: (c.marks / totalMarks) * 100, courseOutcomeId: cos[i % cos.length].id, levels: null })) });
   if (o.items) await call('r.menon', 'PUT', `/v1/assessments/${id}/deliverables`, { items: o.items });
   await call('r.menon', 'PUT', `/v1/assessments/${id}/judging`, { understanding: { summary: 'Students build something useful and explain the design choices they made.' }, guides: [], similarityThreshold: 40, similarityPenaltyPct: 20 });
   a = await call('r.menon', 'POST', `/v1/assessments/${id}/publish`);
@@ -239,7 +240,7 @@ test('individual work after the due date is accepted as late with the penalty on
   await expect(rahul.getByTestId('checklist')).toContainText('Essay is 25 words. The limit is 20.');
   await rahul.getByLabel('Essay').fill('A short essay about databases and why indexes matter.');
   await rahul.getByLabel('Essay').blur();
-  await rahul.getByRole('checkbox', { name: /own work/ }).check();
+  await expect(rahul.getByText(/By submitting, you confirm this is (your|your team’s) own work/)).toBeVisible(); // Submit records the declaration (F-SUB-01, 5 Dec 2026)
   await rahul.getByRole('button', { name: 'Submit', exact: true }).click();
   await expect(rahul.getByTestId('receipt')).toContainText('Late · 1 day · 10% off');
   await rahul.goto('/student');
