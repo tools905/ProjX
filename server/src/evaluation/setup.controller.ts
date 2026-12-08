@@ -214,7 +214,9 @@ Viva: copy every viva or oral-exam question the document lists into vivaQuestion
     const warnings: string[] = [];
     const data: Prisma.AssessmentUpdateInput = {};
     const set = <K extends keyof Prisma.AssessmentUpdateInput>(k: K, v: Prisma.AssessmentUpdateInput[K] | undefined | null, label: string) => { if (v != null && v !== '') { data[k] = v; filled.push(label); } };
-    set('title', p.title?.slice(0, 120), 'Title');
+    // A title the faculty typed when creating wins over the document's (faculty changes always win).
+    const cur = await this.db.assessment.findUniqueOrThrow({ where: { id }, select: { title: true, course: { select: { code: true } } } });
+    if (cur.title === `${cur.course.code} assessment`) set('title', p.title?.slice(0, 120), 'Title');
     if (p.mode) { set('mode', p.mode, 'Who submits'); if (p.mode === 'team') { const size = Math.min(8, Math.max(1, Math.round(p.teamMax ?? p.teamMin ?? 4))); data.teamMin = size; data.teamMax = size; filled.push('Team size'); } }
     const fmt = (d: Date) => d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
     for (const [k, l] of [['opensAt', 'Opens'], ['dueAt', 'Due'], ['teamLockAt', 'Team lock date']] as const) {
