@@ -1069,3 +1069,17 @@ model VivaSession {
   @@index([status, opensAt])
   @@map("viva_sessions")
 }
+
+/// F-VIVA-06 (9 Dec 2026): a student's dummy viva on Viva setup. Allowed once per day (Asia/Kolkata); nothing is recorded
+/// beyond when it was taken: no audio, no transcript, no mark.
+model VivaRehearsal {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  /// the day it was taken, in India time (YYYY-MM-DD)
+  day         String
+  startedAt   DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  completedAt DateTime? @map("completed_at") @db.Timestamptz
+
+  @@unique([userId, day])
+  @@map("viva_rehearsals")
+}

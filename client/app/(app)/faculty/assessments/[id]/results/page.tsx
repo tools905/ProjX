@@ -334,7 +334,7 @@ function Profile({ assessmentId, id, order, go, row, of, threshold, onClose, onC
           )}
 
           {d.submissionId && <VivaPanel assessmentId={assessmentId} submissionId={d.submissionId} />}
-          <IntegrityPanel report={d.integrity ?? null} />
+          <IntegrityPanel report={d.integrity ?? null} copyingPct={d.similarityPct} threshold={d.copyingRule?.threshold ?? 30} />
 
           {/* Marks by criterion: bar + Model A/B on the same scale + one-line reason; details on demand. */}
           <section className="dcol" style={{ gap: 8 }}>

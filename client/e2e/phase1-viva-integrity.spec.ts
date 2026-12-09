@@ -54,7 +54,7 @@ test('login page: university SSO is off until configured, codes still work', asy
   await expect(page.getByLabel('University email')).toBeVisible();
 });
 
-test('faculty set up an assessment with the AI viva on (opens at submit, 24 h window)', async () => {
+test('faculty set up an assessment with the AI viva on: question types, evaluation follow-ups, difficulty, guidance', async () => {
   const file = `test-results/students-${RUN}.xlsx`;
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Name', 'Email', 'University ID', 'Admission number', 'Gender'], [`Vani Viva ${RUN}`, `${S1}@demo.projx.in`, `VE${RUN}1`, 'ADM1', 'Female']]), 'Students');
@@ -88,28 +88,59 @@ test('faculty set up an assessment with the AI viva on (opens at submit, 24 h wi
   await vs.getByLabel('Open for (after submitting)').selectOption('24');
   await vs.getByLabel('Questions', { exact: true }).selectOption('4');
   await vs.getByLabel(/Your own viva questions/).fill('Why did you check totals against line items?');
+  // F-VIVA-05: question types, follow-ups on what the evaluation found unclear, difficulty and guidance.
+  await vs.getByTestId('viva-focus').getByLabel('Underlying concepts').check();
+  await vs.getByTestId('viva-focus').getByLabel('Sources and AI tools used').uncheck();
+  await expect(vs.getByTestId('viva-clarify')).toBeChecked();
+  await vs.getByLabel('Difficulty').selectOption('probing');
+  await vs.getByLabel('Follow-ups after a vague answer').selectOption('2');
+  await vs.getByLabel('Guidance for the AI examiner').fill('Focus on how the totals check works. Keep the English simple.');
   await vs.getByRole('button', { name: 'Save viva settings' }).click();
   await expect(fac.getByRole('status').filter({ hasText: 'Viva settings saved' })).toBeVisible();
   const saved = await call('r.menon', 'GET', `/v1/assessments/${assessmentId}`);
-  expect(saved.viva).toMatchObject({ enabled: true, windowHours: 24, questions: 4, bank: ['Why did you check totals against line items?'] });
+  expect(saved.viva).toMatchObject({ enabled: true, windowHours: 24, questions: 4, bank: ['Why did you check totals against line items?'], difficulty: 'probing', followUps: 2, instructions: 'Focus on how the totals check works. Keep the English simple.' });
+  expect(saved.viva.focus).toContain('concepts');
+  expect(saved.viva.focus).not.toContain('sources');
   await call('r.menon', 'POST', `/v1/assessments/${assessmentId}/publish`);
 });
 
-test('the student submits; the viva opens straight away with a practice option', async ({ browser }) => {
+test('the student submits, waits on the viva page while the AI evaluates, then "Take up your viva" pops up', async ({ browser }) => {
+  test.setTimeout(600_000);
   const p = await loggedIn(browser, S1, `/student/assessments/${assessmentId}`);
-  await expect(p.getByTestId('viva-card')).toContainText('As soon as your team submits');
+  await expect(p.getByTestId('viva-card')).toContainText('As soon as your work is submitted and the AI has read it');
   await p.getByTestId('primary-action').click();
   await p.getByLabel('Report').fill(REPORT);
   await p.getByLabel('Report').blur();
   await expect(p.getByText(/By submitting, you confirm this is (your|your team’s) own work/)).toBeVisible(); // Submit records the declaration (F-SUB-01, 5 Dec 2026)
   await p.getByRole('button', { name: 'Submit', exact: true }).click();
-  await expect(p.getByTestId('receipt-code')).toBeVisible();
+  // F-VIVA-05: straight to the viva page, which waits for the AI evaluation and then pops up the viva.
+  await expect(p).toHaveURL(new RegExp(`/student/assessments/${assessmentId}/viva`));
+  await expect(p.getByTestId('viva-waiting').or(p.getByTestId('viva-popup'))).toBeVisible({ timeout: 60_000 }); // the first load can compile the page in dev
+  const popup = p.getByTestId('viva-popup');
+  await expect(popup).toBeVisible({ timeout: 480_000 });
+  await expect(popup).toContainText(`Take up your viva for Viva E2E ${RUN}`);
+  const ev = await call('r.menon', 'GET', `/v1/assessments/${assessmentId}/results`);
+  expect(ev.rows.length).toBe(1); // the evaluation ran before the viva opened
+  await p.getByTestId('viva-later').click(); // taken later in this run, after the practice
+  await expect(popup).toBeHidden();
+  // The AI viva is a step of every flow: home card and assessment page show Submit → AI evaluation → AI viva → Results.
+  await p.goto('/student');
+  const card = p.getByTestId('assessment-card').filter({ hasText: `Viva E2E ${RUN}` });
+  await expect(card.getByTestId('journey')).toContainText('AI viva');
+  await expect(card.getByTestId('card-viva')).toHaveText(/Take AI viva/);
+  await p.goto(`/student/assessments/${assessmentId}/submit`);
+  await expect(p.getByText(/^AI viva/).first()).toBeVisible();
+  await expect(p.getByText(/Ready: take it before/)).toBeVisible();
+  await expect(p.getByTestId('receipt-viva')).toBeVisible();
   await p.goto(`/student/assessments/${assessmentId}`);
   await expect(p.getByTestId('viva-card')).toContainText('Open now');
   await expect(p.getByTestId('viva-practice')).toBeVisible();
   const v = await call(S1, 'GET', `/v1/student/assessments/${assessmentId}/viva`);
   expect(v.session.status).toBe('open');
-  expect(new Date(v.session.closesAt).getTime() - new Date(v.session.opensAt).getTime()).toBe(24 * 36e5);
+  expect(new Date(v.session.closesAt).getTime() - new Date(v.session.opensAt).getTime()).toBe(24 * 36e5); // from when it opened, not from submitting
+  const fv = await until(async () => (await call<{ items: { questions: { text: string; about?: string }[] }[] }>('r.menon', 'GET', `/v1/assessments/${assessmentId}/vivas`)).items.find((x) => x.questions.length));
+  expect(fv.questions[0]!.text).toBe('Why did you check totals against line items?'); // the faculty's own question first
+  for (const q of fv.questions) expect(q.text).not.toMatch(/\b(marks?|score[sd]?|evaluation|rubric)\b|\d+\s*\/\s*\d+/i); // nothing about marks
 });
 
 test('practice viva: unmarked, separate from the real one', async ({ browser }) => {
@@ -128,6 +159,39 @@ test('practice viva: unmarked, separate from the real one', async ({ browser }) 
   const real = await call(S1, 'GET', `/v1/student/assessments/${assessmentId}/viva`);
   expect(real.session.status).toBe('open'); // the real viva is untouched
   expect(real.practiceStatus).toBe('done');
+});
+
+test('viva setup from the top bar: meet-style lobby, dummy viva, "completed" pop-up, then paused for the day', async ({ browser }) => {
+  const p = await loggedIn(browser, S1, '/student');
+  await noSpeech(p);
+  await p.getByTestId('topbar-viva-setup').click();
+  await expect(p).toHaveURL(/\/student\/viva-setup/);
+  await expect(p.getByRole('navigation', { name: 'Main' })).not.toContainText('Viva setup'); // top bar, not the side bar
+  await expect(p.getByTestId('you-tile')).toBeVisible();
+  await expect(p.getByTestId('setup-join')).toContainText('AI Examiner');
+  await expect(p.getByTestId('examiner-mic-lobby')).toBeVisible();
+  await p.getByRole('button', { name: 'Settings' }).click();
+  await p.getByTestId('setup-settings').getByLabel('I answer by').selectOption('type');
+  await p.getByTestId('dummy-start').click();
+  await expect(p.getByTestId('dummy-call')).toBeVisible();
+  await expect(p.getByTestId('examiner-tile')).toContainText('AI Examiner');
+  for (let i = 0; i < 3; i++) {
+    await expect(p.getByTestId('dummy-question')).toBeVisible();
+    await p.getByLabel('Your answer').fill(`Dummy answer ${i + 1}`);
+    await p.getByTestId('dummy-next').click();
+  }
+  const pop = p.getByTestId('dummy-done-popup');
+  await expect(pop).toBeVisible({ timeout: 30_000 });
+  await expect(pop).toContainText('Hop on to your actual viva');
+  await expect(pop.getByTestId('open-vivas')).toContainText(`Viva E2E ${RUN}`);
+  await expect(pop.getByTestId('popup-go-viva')).toHaveAttribute('href', `/student/assessments/${assessmentId}/viva`);
+  await p.getByRole('button', { name: 'Close' }).click();
+  await expect(p.getByTestId('setup-paused')).toBeVisible();
+  await p.reload();
+  await expect(p.getByTestId('setup-paused')).toContainText('Dummy viva done for today'); // kept on the server
+  await expect(p.getByTestId('dummy-start')).toHaveCount(0);
+  const again = await fetch(`${API}/v1/student/viva-setup/start`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${(await sessionFor(S1)).access_token}` }, body: '{}' });
+  expect(again.status).toBe(409); // once a day
 });
 
 test('the real viva: consent, device check, four questions (the faculty’s own first), then done', async ({ browser }) => {
@@ -159,7 +223,7 @@ test('faculty see the viva, the integrity checks, and can change the viva mark',
   const row = await until(async () => (await call<{ items: any[] }>('r.menon', 'GET', `/v1/assessments/${assessmentId}/vivas`)).items.find((x) => x.scoring === 'done' || x.scoring === 'failed'));
   await fac.getByTestId('rank-row').first().getByRole('button', { name: 'Why?' }).click();
   const panel = fac.getByTestId('viva-panel');
-  await expect(panel).toContainText(`Vani Viva ${RUN}`);
+  await expect(panel).toContainText(`Vani Viva ${RUN}`, { timeout: 45_000 }); // the viva list can take a few seconds
   await panel.getByText(/Transcript \(4 answers\)/).click();
   await expect(panel).toContainText('twenty seven');
   if (row.scoring === 'done') {
@@ -173,7 +237,7 @@ test('faculty see the viva, the integrity checks, and can change the viva mark',
   await expect(fac.getByRole('status').filter({ hasText: 'Viva mark changed' })).toBeVisible();
   // Integrity: the real DOI resolves, the invented one doesn't (needs internet from the API).
   const integ = fac.getByTestId('integrity-panel');
-  await expect(integ).toContainText(/of 2 verified|Running after marking/, { timeout: 120_000 });
+  await expect(integ).toContainText(/of 2 references found|Running after marking/, { timeout: 120_000 });
   const ev = await until(async () => { const d = await call('r.menon', 'GET', `/v1/evaluations/${row ? (await call('r.menon', 'GET', `/v1/assessments/${assessmentId}/results`)).rows[0].evaluationId : ''}`); return d.integrity ? d : null; }, 180_000);
   expect(ev.integrity.citations.total).toBe(2);
   expect(ev.integrity.citations.items.find((i: { doi?: string }) => i.doi === '10.1038/nature14539')?.status).toBe('verified');

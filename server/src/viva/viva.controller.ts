@@ -1,6 +1,6 @@
 import { Body, Controller, Get, HttpStatus, Inject, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
-import { calibrationStats, overallPct, type VivaTurn } from '@projx/shared';
+import { calibrationStats, istDay, overallPct, type VivaTurn } from '@projx/shared';
 import { z } from 'zod';
 import { Can, CurrentUser } from '../auth/decorators';
 import type { AuthUser } from '../auth/request-context';
@@ -27,12 +27,14 @@ export class StudentVivaController {
     const { a } = await this.work.forStudent(u, id);
     const cfg = vivaOf(a);
     if (!cfg.enabled) return { enabled: false };
-    const s = await this.viva.mine(id, u.id, pq === '1');
+    const [s, prac] = await Promise.all([this.viva.mine(id, u.id, pq === '1'),
+      this.db.vivaSession.findFirst({ where: { assessmentId: id, userId: u.id, practice: true }, select: { status: true } })]);
     const turns = (s?.transcript ?? []) as unknown as VivaTurn[];
-    const prac = await this.db.vivaSession.findFirst({ where: { assessmentId: id, userId: u.id, practice: true }, select: { status: true } });
     return {
-      practice: pq === '1', practiceStatus: prac?.status ?? null,
-      enabled: true, lengthMin: cfg.lengthMin, questions: cfg.questions, requireCamera: cfg.requireCamera, weightPct: cfg.weightPct,
+      practice: pq === '1', practiceStatus: prac?.status ?? null, title: a.title,
+      // F-VIVA-05: submitted, and the viva is waiting for the AI evaluation to finish (the page polls until it opens).
+      waiting: s?.status === 'scheduled' && !s.practice ? 'evaluation' as const : null,
+      enabled: true, lengthMin: cfg.lengthMin, questions: cfg.questions, requireCamera: cfg.requireCamera, weightPct: cfg.weightPct, windowHours: cfg.windowHours ?? 24,
       mode: env.GEMINI_API_KEY ? 'live' : 'browser',
       session: s && { status: s.status, opensAt: s.opensAt, closesAt: s.closesAt, consented: !!s.consentAt, startedAt: s.startedAt, endedAt: s.endedAt,
         answered: turns.filter((t) => t.role === 'student').length,
@@ -63,7 +65,7 @@ export class StudentVivaController {
     await this.viva.writeQuestions(s!.id); // usually written already by the viva.questions job
     const up = await this.db.vivaSession.update({ where: { id: s!.id }, data: { status: 'in_progress', startedAt: s!.startedAt ?? new Date() } });
     const qs = up.questions as unknown as VivaQuestion[];
-    const live = await this.viva.liveToken(qs, cfg.lengthMin);
+    const live = await this.viva.liveToken(qs, cfg);
     if (live) return { mode: 'live' as const, ...live, lengthMin: cfg.lengthMin, total: qs.length, startedAt: up.startedAt };
     return { mode: 'browser' as const, lengthMin: cfg.lengthMin, total: qs.length, startedAt: up.startedAt, ...this.next(qs, up.transcript as unknown as VivaTurn[]) };
   }
@@ -204,3 +206,51 @@ export class FacultyVivaController {
 }
 
 export { overallPct };
+
+/**
+ * F-VIVA-06 (9 Dec 2026): Viva setup's dummy viva. Once per student per day (India time), kept on the server so a new
+ * browser or a cleared cache doesn't reset it. Only when it was taken is stored: no audio, transcript or mark.
+ */
+@Controller('v1/student/viva-setup')
+export class StudentVivaSetupController {
+  constructor(@Inject(DB) private db: Db, @Inject(VivaService) private viva: VivaService) {}
+
+  @Get()
+  @Can('submission.create')
+  async status(@CurrentUser() u: AuthUser) {
+    const { day, nextAt } = istDay();
+    const [today, last] = await Promise.all([
+      this.db.vivaRehearsal.findUnique({ where: { userId_day: { userId: u.id, day } } }),
+      this.db.vivaRehearsal.findFirst({ where: { userId: u.id, completedAt: { not: null } }, orderBy: { completedAt: 'desc' } }),
+    ]);
+    // Real vivas open now, for "Hop on to your actual viva" once the dummy is done.
+    const open = await this.db.vivaSession.findMany({ where: { userId: u.id, practice: false, status: { in: ['open', 'in_progress'] }, closesAt: { gt: new Date() } }, orderBy: { closesAt: 'asc' }, select: { assessmentId: true, status: true, closesAt: true } });
+    const titles = await this.db.assessment.findMany({ where: { id: { in: open.map((o) => o.assessmentId) } }, select: { id: true, title: true } });
+    return {
+      doneToday: !!today?.completedAt, startedToday: !!today, nextAt: nextAt.toISOString(), lastDoneAt: last?.completedAt ?? null,
+      openVivas: open.map((o) => ({ assessmentId: o.assessmentId, title: titles.find((t) => t.id === o.assessmentId)?.title ?? 'Assessment', status: o.status, closesAt: o.closesAt })),
+    };
+  }
+
+  /** Claims today's dummy viva. Starting again the same day (a reload mid-way) is fine until it has been completed. */
+  @Post('start')
+  @Can('submission.create')
+  async start(@CurrentUser() u: AuthUser, @Body() body: unknown) {
+    parse(z.object({}).strict(), body ?? {});
+    const { day, nextAt } = istDay();
+    const r = await this.db.vivaRehearsal.upsert({ where: { userId_day: { userId: u.id, day } }, create: { userId: u.id, day }, update: {} });
+    if (r.completedAt) throw new ApiException('CONFLICT', `You’ve done today’s dummy viva. You can take another from ${nextAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', hour: 'numeric', minute: '2-digit' })}.`, HttpStatus.CONFLICT);
+    return { ok: true };
+  }
+
+  @Post('complete')
+  @Can('submission.create')
+  async complete(@CurrentUser() u: AuthUser, @Body() body: unknown) {
+    parse(z.object({}).strict(), body ?? {});
+    const { day } = istDay();
+    const r = await this.db.vivaRehearsal.findUnique({ where: { userId_day: { userId: u.id, day } } });
+    if (!r) throw new ApiException('CONFLICT', 'Start the dummy viva first.', HttpStatus.CONFLICT);
+    if (!r.completedAt) await this.db.vivaRehearsal.update({ where: { id: r.id }, data: { completedAt: new Date() } });
+    return this.status(u);
+  }
+}

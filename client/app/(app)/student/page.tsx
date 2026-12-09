@@ -112,11 +112,11 @@ function Home() {
   );
 }
 
-/** Submit → AI evaluation → Results, with the current step highlighted. */
-function Steps({ at, team }: { at: number; team: boolean }) {
-  // `at`: 0 team, 1 submit, 2 evaluation, 3 results (from the API's `step`).
+/** Submit → AI evaluation → AI viva → Results, with the current step highlighted. */
+function Steps({ at, team, viva }: { at: number; team: boolean; viva: boolean }) {
+  // `at`: 0 team, 1 submit, 2 evaluation, 3 viva, 4 results (from the API's `step`).
   const cur = Math.max(1, at);
-  const steps: [string, string, number][] = [['Submit', 'pencil', 1], ['AI evaluation', 'sparkle', 2], ['Results', 'bars', 3]];
+  const steps: [string, string, number][] = [['Submit', 'pencil', 1], ['AI evaluation', 'sparkle', 2], ...(viva ? [['AI viva', 'mic', 3] as [string, string, number]] : []), ['Results', 'bars', 4]];
   return (
     <ol className="xsteps" aria-label="Progress" data-testid="journey">
       {team && at === 0 && <li className="c" aria-current="step"><Icon n="people" s={14} />Team</li>}
@@ -145,7 +145,7 @@ function TodoCard({ a }: { a: StudentItem }) {
       <div className="mid">
         <div><span className="eye">{a.course}</span>
           <h2 className="t"><Link href={`/student/assessments/${a.id}`} className="stretch-title">{a.title}</Link></h2>
-          <Steps at={a.step} team={a.mode === 'team'} /></div>
+          <Steps at={a.step} team={a.mode === 'team'} viva={!!a.viva} /></div>
         <div className="xprog" aria-hidden><i style={{ width: `${used * 100}%`, background: urgent ? 'var(--a)' : 'var(--g)' }} /></div>
         <span className="meta">{a.mode === 'team' ? (a.team ?? 'Team work') : 'Individual'}<i>·</i>Due {when(a.dueAt)}</span>
         {!actionable && <span className="ms" data-testid="next" style={{ marginTop: -4 }}>{a.next}</span>}
@@ -172,12 +172,14 @@ function WaitCard({ a }: { a: StudentItem }) {
       <div className="mid">
         <div><span className="eye">{a.course}</span>
           <h2 className="t"><Link href={`/student/assessments/${a.id}`} className="stretch-title">{a.title}</Link></h2>
-          <Steps at={a.step} team={false} /></div>
+          <Steps at={a.step} team={false} viva={!!a.viva} /></div>
         <span className="meta" data-testid="next">Submitted{a.late ? ' late' : ''}<i>·</i>Receipt {a.receipt}<i>·</i>{a.next === 'Results are out' ? 'Results are out' : status}</span>
       </div>
       <div className="right" style={{ position: 'relative', zIndex: 2 }}>
         <span className={`xpill ${a.late ? 'a' : ''}`}>Submitted{a.late ? ' late' : ''}</span>
-        <Link className="btn" href={`/student/assessments/${a.id}/submit`}>Open receipt <Icon n="ext" s={16} /></Link>
+        {a.viva && (a.viva.status === 'open' || a.viva.status === 'in_progress')
+          ? <Link className="btn p" href={`/student/assessments/${a.id}/viva`} data-testid="card-viva">{a.viva.status === 'open' ? 'Take AI viva' : 'Rejoin viva'} <Icon n="mic" s={16} /></Link>
+          : <Link className="btn" href={`/student/assessments/${a.id}/submit`}>Open receipt <Icon n="ext" s={16} /></Link>}
       </div>
     </article>
   );

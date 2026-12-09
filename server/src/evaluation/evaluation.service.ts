@@ -260,6 +260,15 @@ export class EvaluationService implements OnModuleInit {
     return { queued, truthVersion: t.version };
   }
 
+  /**
+   * F-VIVA-05: the AI viva opens once the submission's evaluation is finished, so its questions can follow up what the
+   * evaluation found unclear. Sent as a job (viva.service.ts handles it) so the two services don't depend on each other.
+   * Never fails the evaluation.
+   */
+  private async vivaReady(submissionId: string) {
+    await this.q.send('viva.afterEval', { submissionId, ownerId: 'system' }).catch((x) => this.log.warn(`viva.afterEval queue: ${(x as Error).message}`));
+  }
+
   /** Queue one evaluation (e.g. a re-evaluation with a faculty comment). */
   async queue(evaluationId: string, userId: string) { await this.q.send('eval.project', { evaluationId, ownerId: userId }); }
 
@@ -420,6 +429,7 @@ export class EvaluationService implements OnModuleInit {
       const summary = judged[0]?.[0]?.summary || null;
       await this.db.evaluation.update({ where: { id: e.id }, data: { state: 'done', needsReview, contributions, summary, flags: flags as unknown as Prisma.InputJsonValue, finishedAt: new Date() } });
       const done = await this.recompute(e.id);
+      if (!e.proposal) await this.vivaReady(sub.id);
       if (e.proposal) { await this.notifyReevaluated(e.assessmentId, done.final, people.map((p) => p.name), (await this.db.evaluation.findFirst({ where: { submissionId: sub.id, current: true } }))?.id ?? e.id); return { ok: true }; }
       await this.notifyEvaluated(e.assessmentId, done.final, truth.criteria.reduce((n, c) => n + c.marks, 0), people.map((p) => p.name), needsReview, e.id);
       await this.maybeSimilarity(e.assessmentId);
@@ -429,6 +439,8 @@ export class EvaluationService implements OnModuleInit {
     } catch (err) {
       this.log.error(`evaluation ${e.id} failed: ${(err as Error).message}`);
       await this.db.evaluation.update({ where: { id: e.id }, data: { state: 'failed', error: (err as Error).message.slice(0, 300) } });
+      // The viva still opens (its questions then come from the work alone); a stuck viva is worse than a less targeted one.
+      if (!e.proposal) await this.vivaReady(e.submissionId);
       await this.maybeSimilarity(e.assessmentId);
       throw err;
     }

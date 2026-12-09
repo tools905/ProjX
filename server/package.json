@@ -13,7 +13,8 @@
     "db:deploy": "dotenv -e .env.local -- prisma migrate deploy && pnpm db:sql",
     "db:sql": "for f in sql/*.sql; do dotenv -e .env.local -- prisma db execute --file $f --schema prisma/schema.prisma; done",
     "postinstall": "prisma generate",
-    "eval:report": "tsx src/scripts/eval-report.ts"
+    "eval:report": "tsx src/scripts/eval-report.ts",
+    "viva:enable-all": "tsx --env-file=.env.local src/scripts/enable-viva.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   authorshipLight, calibrationStats, codeFingerprints, codeSections, codeSimilarityPct, csvField, extractDois, extractReferences,
-  lmsCsv, nbaLevel, overlap, probeSentences, referenceTitle, titleSimilarity,
+  integritySummary, lmsCsv, nbaLevel, overlap, probeSentences, referenceTitle, titleSimilarity,
 } from './integrity';
 
 describe('citations', () => {
@@ -98,5 +98,20 @@ describe('reports', () => {
     expect(csv.split('\r\n')[0]).toBe('Email address,ID number,Full name,Invoice project,Invoice project feedback');
     expect(csv.split('\r\n')[1]).toBe('a@x.in,GA1,"Asha, K",72.5,');
     expect(csv.split('\r\n')[2]).toBe('b@x.in,,Ben,,');
+  });
+});
+
+describe('integritySummary (always shown, 0% when clean)', () => {
+  it('shows 0% for a clean project and keeps every check', () => {
+    const s = integritySummary({ citations: { total: 0, verified: 0, items: [] }, web: { checked: 20, matches: [] }, code: { matches: [] }, checkedAt: '' }, 0);
+    expect(s.map((x) => [x.key, x.pct, x.state])).toEqual([['copying', 0, 'clear'], ['web', 0, 'clear'], ['code', 0, 'clear'], ['references', null, 'clear']]);
+  });
+  it('flags copying over the threshold, web matches and code matches', () => {
+    const s = integritySummary({ citations: { total: 4, verified: 3, items: [{ ref: 'x', status: 'not_found' }] }, web: { checked: 10, matches: [{ sentence: 's', url: 'u', title: 't', overlap: 0.9 }] }, code: { matches: [{ with: 'Team B', withSubmissionId: 'b', pct: 62 }] }, checkedAt: '' }, 41.26);
+    expect(s.map((x) => [x.pct, x.state])).toEqual([[41.3, 'flag'], [10, 'flag'], [62, 'flag'], [75, 'flag']]);
+  });
+  it('says a check is off or still running rather than hiding it', () => {
+    expect(integritySummary({ citations: null, web: { checked: 0, matches: [], note: 'Web check is off.' }, code: null, checkedAt: '' }, 0)[1]).toMatchObject({ state: 'off', pct: null });
+    expect(integritySummary(null, null).every((x) => x.state === 'pending')).toBe(true);
   });
 });

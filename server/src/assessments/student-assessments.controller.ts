@@ -19,7 +19,7 @@ export class StudentAssessmentsController {
   }
 
   /** Where the student stands and the one thing to do next (journey: brief → team → submit → checks → viva → graded). */
-  private async progress(u: AuthUser, a: { id: string; mode: string; teamsLocked: boolean; resultsPublishedAt: Date | null; dueAt: Date | null; deliverables?: { id: string; required: boolean }[] }) {
+  private async progress(u: AuthUser, a: { id: string; mode: string; teamsLocked: boolean; resultsPublishedAt: Date | null; dueAt: Date | null; viva?: unknown; deliverables?: { id: string; required: boolean }[] }) {
     // One round of queries in parallel (the database is far away; sequential calls made pages feel slow).
     const subInclude = { versions: { orderBy: { number: 'desc' as const }, take: 1 }, _count: { select: { files: true } }, files: { select: { itemId: true } } };
     const [team, invites] = await Promise.all([
@@ -34,8 +34,14 @@ export class StudentAssessmentsController {
       : released ? 'Results are out' : sub?.needsUpdate ? 'Update needed' : sub?.processing === 'failed' ? 'Upload again' : v ? (sub!.status === 'draft' ? 'Replacing: submit again' : 'Submitted') : 'Submit your work';
     // AI evaluation progress (no marks): scheduled at the deadline → queued → evaluating % → done.
     const evaluation = v && sub ? await this.subs.evaluationProgress(a.id, sub.id, released, a.dueAt) : null;
+    // F-VIVA-05: the AI viva is a step of every flow that has it: Submit → AI evaluation → AI viva → Results.
+    const vivaOn = !!(a.viva as { enabled?: boolean } | null)?.enabled;
+    const vs = vivaOn && v ? await this.db.vivaSession.findFirst({ where: { assessmentId: a.id, userId: u.id, practice: false, status: { not: 'superseded' } }, orderBy: { version: 'desc' }, select: { status: true, closesAt: true } }) : null;
+    const viva = vivaOn ? { status: !v ? 'not_submitted' : vs?.status === 'scheduled' || !vs ? 'pending' : vs.status, closesAt: vs?.closesAt?.toISOString() ?? null } : null;
+    const vivaDone = !viva || viva.status === 'done' || viva.status === 'missed';
     const nextText = next === 'Submitted' && evaluation && !released
-      ? (evaluation.state === 'done' ? 'AI evaluation done · waiting for faculty to publish'
+      ? (evaluation.state === 'done' && viva && !vivaDone ? (viva.status === 'open' ? 'AI viva ready · take it now' : viva.status === 'in_progress' ? 'AI viva started · rejoin' : 'AI evaluation done · your viva is opening')
+        : evaluation.state === 'done' ? `${viva?.status === 'done' ? 'AI viva done · ' : ''}waiting for faculty to publish`
         : evaluation.state === 'running' ? `AI evaluating · ${evaluation.pct}%`
         : evaluation.state === 'queued' ? `In the AI queue · #${evaluation.position}`
         : evaluation.state === 'failed' ? 'AI evaluation will be retried' : 'Waiting for AI evaluation')
@@ -45,8 +51,9 @@ export class StudentAssessmentsController {
     const answers = (sub?.answers ?? {}) as Record<string, unknown>;
     const filled = items.filter((d) => sub?.files.some((f) => f.itemId === d.id) || (answers[d.id] != null && answers[d.id] !== '')).length;
     const complete = v ? 100 : items.length ? Math.round((filled / items.length) * 100) : 0;
-    return { status, next: nextText, complete, submittedAt: v ? v.submittedAt.toISOString() : null, team: team?.name ?? null, receipt: v?.receiptCode ?? null, late: v?.late ?? false, evaluation,
-      step: !v ? (a.mode === 'team' && !team ? 0 : 1) : released ? 3 : evaluation?.state === 'done' ? 3 : 2 };
+    return { status, next: nextText, complete, viva, submittedAt: v ? v.submittedAt.toISOString() : null, team: team?.name ?? null, receipt: v?.receiptCode ?? null, late: v?.late ?? false, evaluation,
+      // 0 team · 1 submit · 2 AI evaluation · 3 AI viva (only with the viva on) · 4 results.
+      step: !v ? (a.mode === 'team' && !team ? 0 : 1) : released ? 4 : evaluation?.state !== 'done' ? 2 : vivaDone ? 4 : 3 };
   }
 
   @Get()

@@ -6,7 +6,8 @@ import { Bar, ScoreRing, Swipe } from '@/components/swipe';
 import { ErrorCard, Loading, Modal, errText, useToast } from '@/components/ui';
 import { api } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
-import { LINK_STATUS_LABEL, type LinkCheck, readable, OUTCOMES_ENABLED } from '@projx/shared';
+import { LINK_STATUS_LABEL, type IntegrityCheck, type LinkCheck, readable, OUTCOMES_ENABLED } from '@projx/shared';
+import { IntegrityChecks } from '@/components/integrity-checks';
 
 interface Score { id: string; name: string; max: number; score: number; reasoning: string; evidence: { quote: string; source: string; why?: string }[]; adjustReason: string | null;
   weightPct?: number | null; outcome?: { code: string; statement: string } | null }
@@ -15,7 +16,7 @@ interface G { id: string; scoreId: string | null; text: string; state: 'open' | 
 interface R {
   id: string; title: string; published: boolean; course?: string; pending?: { startsAt: string | null } | null;
   result?: null | { updating: boolean; final?: number; total?: number; max?: number; latePenaltyPct?: number; penaltyPct?: number; summary?: string | null; scores?: Score[]; attainment?: Attain | null; linkChecks?: LinkCheck[];
-    viva?: null | { status: string | null; score: number | null; weightPct: number; reasoning: string | null; evidence: { quote: string; question: string }[]; projectPct: number | null; overallPct: number | null } };
+    viva?: null | { status: string | null; score: number | null; weightPct: number; reasoning: string | null; evidence: { quote: string; question: string }[]; projectPct: number | null; overallPct: number | null } | null; integrity?: IntegrityCheck[] };
   grievances?: G[];
 }
 
@@ -54,6 +55,11 @@ function Result({ id }: { id: string }) {
               <span className="ms">Swipe through each criterion below to see why.</span>
             </div>
           </section>
+          {res.integrity && <section className="card rise" data-testid="integrity-result">
+            <h2 style={{ marginTop: 0 }}>Plagiarism and copying checks</h2>
+            <IntegrityChecks checks={res.integrity} />
+            <p className="ms" style={{ marginBottom: 0 }}>These checks don’t change your mark on their own; your faculty look at anything marked “Check”.{res.penaltyPct ? ` A ${res.penaltyPct}% copying penalty was applied.` : ''}</p>
+          </section>}
           {res.viva && <section className="card rise" data-testid="viva-result">
             <h2 style={{ marginTop: 0 }}>AI viva and overall mark</h2>
             <div className="facts" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))' }}>

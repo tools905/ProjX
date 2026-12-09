@@ -9,7 +9,7 @@ interface VivaRow {
   id: string; submissionId: string; userId: string; name: string; rollNo: string | null; status: string; opensAt: string; closesAt: string;
   startedAt: string | null; endedAt: string | null; scoring: string | null; scoreA: number | null; scoreB: number | null; score: number | null;
   adjusted: number | null; adjustReason: string | null; final: number | null; red: boolean; reasoning: string | null; authorship: number | null;
-  evidence: { quote: string; question: string }[]; questions: { text: string }[]; transcript: VivaTurn[]; snapshots: (string | null)[];
+  evidence: { quote: string; question: string }[]; questions: { text: string; about?: string }[]; transcript: VivaTurn[]; snapshots: (string | null)[];
 }
 const STATUS: Record<string, string> = { scheduled: 'Opens later', open: 'Open, not taken yet', in_progress: 'In progress', done: 'Taken', missed: 'Missed' };
 const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -17,7 +17,9 @@ const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: 'nume
 /** Each team member's AI viva in the project drawer: status, the two models' marks, the reason, the transcript and photos. */
 export function VivaPanel({ assessmentId, submissionId }: { assessmentId: string; submissionId: string }) {
   const { data, reload } = useApi<{ enabled: boolean; weightPct?: number; items: VivaRow[] }>(`/v1/assessments/${assessmentId}/vivas`);
-  if (!data?.enabled) return null;
+  // Show where the viva will be while it loads (it can take a few seconds), rather than nothing.
+  if (!data) return <section className="dcol" style={{ gap: 8 }} data-testid="viva-panel-loading"><h3 style={{ margin: 0 }}>AI viva</h3><p className="ms" style={{ margin: 0 }}>Loading the AI viva…</p></section>;
+  if (!data.enabled) return null;
   const rows = data.items.filter((r) => r.submissionId === submissionId);
   return (
     <section className="dcol" style={{ gap: 8 }} data-testid="viva-panel">
@@ -49,7 +51,7 @@ function VivaItem({ r, assessmentId, onChanged }: { r: VivaRow; assessmentId: st
       {r.evidence.map((e, i) => <blockquote key={i} className="quote" style={{ margin: 0 }}>“{e.quote}”{e.question && <div className="ms">{e.question}</div>}</blockquote>)}
       {r.transcript.length > 0 && <details><summary className="ms">Transcript ({r.transcript.filter((t) => t.role === 'student').length} answers)</summary>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>{r.transcript.map((t, i) => <div key={i}><b>{t.role === 'ai' ? 'Examiner' : r.name.split(' ')[0]}:</b> {t.text}</div>)}</div></details>}
-      {r.questions.length > 0 && !r.transcript.length && <details><summary className="ms">Questions ({r.questions.length})</summary><ol style={{ margin: '6px 0 0' }}>{r.questions.map((q, i) => <li key={i}>{q.text}</li>)}</ol></details>}
+      {r.questions.length > 0 && <details><summary className="ms">Questions ({r.questions.length})</summary><ol style={{ margin: '6px 0 0' }}>{r.questions.map((q, i) => <li key={i}>{q.text}{q.about === 'clarify' && <span className="pill n" style={{ marginLeft: 6 }} title="Follows up something the AI evaluation found unclear">from the evaluation</span>}{q.about === 'faculty' && <span className="ms"> (yours)</span>}</li>)}</ol></details>}
       {r.snapshots.some(Boolean) && <div style={{ display: 'flex', gap: 6 }}>{r.snapshots.filter(Boolean).map((u, i) => <img key={i} src={u!} alt={`Camera photo ${i + 1} of ${r.name}`} style={{ width: 96, height: 72, objectFit: 'cover', borderRadius: 6 }} />)}</div>}
       {['done', 'missed'].includes(r.status) && (edit
         ? <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>

@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { autoOutcomes, type VivaConfig, OUTCOMES_ENABLED } from '@projx/shared';
+import { autoOutcomes, type VivaConfig, OUTCOMES_ENABLED, VIVA_DIFFICULTY, VIVA_DIFFICULTY_LABEL, VIVA_FOCUS, VIVA_FOCUS_LABEL } from '@projx/shared';
 import { api, ApiFailure } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
 import { DeliverablesEditor, type Item as Deliverable } from './deliverables-editor';
@@ -504,14 +504,15 @@ function VivaSettings({ a, live, onSaved }: { a: A; live: boolean; onSaved: (d: 
     setBusy(true);
     try {
       const lines = bank.split('\n').map((x) => x.replace(/^\s*(-|\d+[.)])\s*/, '').trim()).filter((x) => x.length >= 3).slice(0, 20);
-      onSaved(await api<A>(`/v1/assessments/${a.id}/viva`, json('PUT', { ...v, bank: lines })));
+      if (v.enabled && !v.focus.length) { toast('Pick at least one type of question.'); return; }
+      onSaved(await api<A>(`/v1/assessments/${a.id}/viva`, json('PUT', { ...v, instructions: v.instructions?.trim() || undefined, bank: lines })));
     } catch (e) { toast(errText(e)); } finally { setBusy(false); }
   }
   return (
     <div className="card" style={{ background: 'var(--s2)', display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="viva-settings">
       <label style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
         <input type="checkbox" checked={!!v.enabled} disabled={live} onChange={(e) => setV({ ...v, enabled: e.target.checked })} />
-        <span><b>AI viva</b> <span className="ms">A spoken viva opens as soon as each team submits. Camera on, one attempt.</span></span>
+        <span><b>AI viva</b> <span className="ms">A spoken viva opens for each student as soon as the AI has evaluated their submission. Camera on, one attempt.</span></span>
       </label>
       {v.enabled && <>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(160px,1fr))', gap: 12 }}>
@@ -527,6 +528,29 @@ function VivaSettings({ a, live, onSaved }: { a: A; live: boolean; onSaved: (d: 
             <select aria-label="Team members are asked about" className="in" disabled={live} value={v.teamFocus} onChange={(e) => setV({ ...v, teamFocus: e.target.value as VivaConfig['teamFocus'] })}>
               <option value="own_and_project">The parts they built + the whole project</option><option value="project">The whole project only</option></select></label>}
         </div>
+        <fieldset style={{ border: 0, padding: 0, margin: 0 }} data-testid="viva-focus"><legend className="lbl">Types of question the AI asks (pick at least one)</legend>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px' }}>
+            {VIVA_FOCUS.filter((f) => f !== 'own_part' || a.mode === 'team').map((f) => (
+              <label key={f} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input type="checkbox" disabled={live} checked={v.focus.includes(f)}
+                  onChange={(e) => setV({ ...v, focus: e.target.checked ? [...v.focus, f] : v.focus.filter((x) => x !== f) })} />
+                {VIVA_FOCUS_LABEL[f]}</label>))}
+          </div></fieldset>
+        <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+          <input type="checkbox" disabled={live} checked={v.clarify !== false} onChange={(e) => setV({ ...v, clarify: e.target.checked })} data-testid="viva-clarify" />
+          <span><b>Ask about what the AI evaluation found unclear</b> <span className="ms">The viva opens once the AI has evaluated the submission, and some questions give the student a chance to explain parts the written work didn’t make clear. Students never see marks or the evaluation.</span></span>
+        </label>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: 12 }}>
+          <label><span className="lbl">Difficulty</span>
+            <select aria-label="Difficulty" className="in" disabled={live} value={v.difficulty ?? 'standard'} onChange={(e) => setV({ ...v, difficulty: e.target.value as VivaConfig['difficulty'] })}>
+              {VIVA_DIFFICULTY.map((d) => <option key={d} value={d}>{VIVA_DIFFICULTY_LABEL[d]}</option>)}</select></label>
+          <label><span className="lbl">Follow-ups after a vague answer</span>
+            <select aria-label="Follow-ups after a vague answer" className="in" disabled={live} value={v.followUps ?? 1} onChange={(e) => setV({ ...v, followUps: Number(e.target.value) as VivaConfig['followUps'] })}>
+              <option value={0}>None</option><option value={1}>Up to 1 per question</option><option value={2}>Up to 2 per question</option></select></label>
+        </div>
+        <label><span className="lbl">Guidance for the AI examiner (optional)</span>
+          <textarea className="in" rows={2} maxLength={1000} disabled={live} value={v.instructions ?? ''} onChange={(e) => setV({ ...v, instructions: e.target.value })} aria-label="Guidance for the AI examiner"
+            placeholder="e.g. Focus on the retrieval step and how they evaluated it. Keep the English simple." /></label>
         <label><span className="lbl">Your own viva questions (optional, one per line). The AI asks these first, then writes the rest from each submission.</span>
           <textarea className="in" rows={4} disabled={live} value={bank} onChange={(e) => setBank(e.target.value)} placeholder={'Why did you choose this model?\nHow do you flag low-confidence fields?'} /></label>
       </>}

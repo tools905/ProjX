@@ -3,11 +3,12 @@ import Link from 'next/link';
 import { Suspense, use, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { RoleGate } from '@/components/role-gate';
-import { ErrorCard, Loading, errText, useConfirm, useToast } from '@/components/ui';
+import { ErrorCard, Loading, Modal, errText, useConfirm, useToast } from '@/components/ui';
 import { vivaWhen, type VivaInfo } from '@/components/viva-card';
 import { api } from '@/lib/api';
 import { countdown } from '@/lib/format';
 import { json, useApi } from '@/lib/hooks';
+import { ack, mediaFor, readPrefs, speak } from '@/lib/viva-prefs';
 
 type Start =
   | { mode: 'live'; token: string; model: string; wsUrl: string; lengthMin: number; total: number; startedAt: string }
@@ -20,14 +21,25 @@ export default function VivaPage({ params }: { params: Promise<{ id: string }> }
 }
 
 function Viva({ id }: { id: string }) {
-  const practice = useSearchParams().get('practice') === '1';
+  const sp = useSearchParams();
+  const practice = sp.get('practice') === '1';
   const q = practice ? '?practice=1' : '';
   const { data: v, error, loading, reload } = useApi<VivaInfo>(`/v1/student/assessments/${id}/viva${q}`);
   const [stage, setStage] = useState<'intro' | 'check' | 'run' | 'end'>('intro');
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [start, setStart] = useState<Start | null>(null);
   const toast = useToast();
+  // F-VIVA-05: "Take up your viva" pops up when the viva opens while this page is waiting, or right after submitting.
+  const [popup, setPopup] = useState(false);
+  const waited = useRef(sp.get('from') === 'submit');
+  const waiting = !practice && v?.waiting === 'evaluation';
   useEffect(() => () => stream?.getTracks().forEach((t) => t.stop()), [stream]);
+  useEffect(() => { if (waiting) { waited.current = true; const t = setInterval(reload, 4000); return () => clearInterval(t); } }, [waiting]); // eslint-disable-line react-hooks/exhaustive-deps
+  const st = v?.session?.status;
+  useEffect(() => { if (!practice && waited.current && (st === 'open' || st === 'in_progress') && stage === 'intro') { waited.current = false; setPopup(true); } }, [st]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function agree() {
+    try { await api(`/v1/student/assessments/${id}/viva/consent${q}`, json('POST')); setPopup(false); setStage('check'); } catch (e) { toast(errText(e)); }
+  }
   if (loading && !v) return <main className="wrap"><Loading /></main>;
   if (error || !v) return <main className="wrap"><ErrorCard error={error} retry={reload} /></main>;
   const back = <Link className="back" href={`/student/assessments/${id}`}>← Assessment</Link>;
@@ -38,6 +50,11 @@ function Viva({ id }: { id: string }) {
   if (stage === 'end' || s?.status === 'done') return <main className="wrap">{back}<section className="card" data-testid="viva-done"><h1>Viva done</h1>
     <p style={{ marginBottom: 0 }}>Thank you. Your answers are saved. Two AI models mark them from the transcript, and your faculty check the marks. You’ll see your viva mark when results are published.</p></section></main>;
   if (!s) return <main className="wrap">{back}<section className="card"><h1>AI viva</h1><p className="ms" style={{ marginBottom: 0 }}>Your viva opens as soon as your team submits.</p></section></main>;
+  if (s.status === 'scheduled' && waiting) return <main className="wrap">{back}<section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="viva-waiting">
+    <h1 style={{ margin: 0 }}>Getting your viva ready</h1>
+    <p style={{ margin: 0 }}>Your work is submitted. The AI is reading it now so your viva can ask about your own project. This usually takes a minute or two.</p>
+    <p className="ms" style={{ margin: 0 }}>Keep this page open: your viva starts here as soon as it’s ready. You’ll also get an email, and you’ll have {v.windowHours ?? 24} hours from then to take it.</p>
+  </section></main>;
   if (s.status === 'scheduled') return <main className="wrap">{back}<section className="card"><h1>AI viva</h1><p style={{ marginBottom: 0 }}>Opens <b>{vivaWhen(s.opensAt)}</b> ({countdown(s.opensAt)}). You’ll get an email.</p></section></main>;
   if (s.status === 'missed' || s.status === 'superseded') return <main className="wrap">{back}<section className="card"><h1>Viva closed</h1><p className="ms" style={{ marginBottom: 0 }}>The viva window closed on {vivaWhen(s.closesAt)}.</p></section></main>;
 
@@ -53,13 +70,23 @@ function Viva({ id }: { id: string }) {
           <li>Your camera stays on. A few photos are kept as proof that you took it; no video is recorded. What you say is kept as text.</li>
           <li>One attempt. If the connection drops, come back to this page and rejoin before the window closes.</li>
           <li>Use a quiet room, Chrome or Edge, and headphones if you have them.</li>
+          <li>First time? <Link className="lnk" href="/student/viva-setup">Set up your mic, camera and voice and take a dummy viva</Link>. Your settings are used here.</li>
         </ul>
         <div className="acts" style={{ justifyContent: 'flex-start', margin: 0 }}>
-          <button className="btn p" data-testid="viva-agree" onClick={async () => {
-            try { await api(`/v1/student/assessments/${id}/viva/consent${q}`, json('POST')); setStage('check'); } catch (e) { toast(errText(e)); }
-          }}>I agree, check my mic and camera</button>
+          <button className="btn p" data-testid="viva-agree" onClick={agree}>I agree, check my mic and camera</button>
         </div>
       </section>
+      {popup && <Modal title="Your viva is ready" onClose={() => setPopup(false)}>
+        <div data-testid="viva-popup" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <p style={{ margin: 0, fontSize: 17 }}>Take up your viva for <b>{v.title}</b>.</p>
+          <p className="ms" style={{ margin: 0 }}>{v.questions} spoken questions about your project, about {v.lengthMin} minutes{v.requireCamera !== false ? ', camera on' : ''}. One attempt. You can also take it later, until {vivaWhen(s.closesAt)}.</p>
+          <p className="ms" style={{ margin: 0 }}>By starting you agree to the viva rules on this page.</p>
+          <div className="acts" style={{ marginTop: 6 }}>
+            <button className="btn" onClick={() => setPopup(false)} data-testid="viva-later">Not now</button>
+            <button className="btn p" onClick={agree} data-testid="viva-popup-start">Start my viva</button>
+          </div>
+        </div>
+      </Modal>}
     </main>
   );
 
@@ -82,7 +109,7 @@ function DeviceCheck({ camera, onReady }: { camera: boolean; onReady: (s: MediaS
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     let raf = 0; let ctx: AudioContext | null = null; let cancelled = false;
-    navigator.mediaDevices?.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: camera ? { width: 320, height: 240 } : false })
+    navigator.mediaDevices?.getUserMedia(mediaFor(readPrefs(), camera)) // the devices chosen on Viva setup (F-VIVA-06)
       .then((s) => {
         if (cancelled) { s.getTracks().forEach((t) => t.stop()); return; }
         setSt(s); if (video.current) video.current.srcObject = s;
@@ -159,7 +186,8 @@ function BrowserViva({ id, q: qs, start, stream, onEnd }: { id: string; q: strin
   const finalText = useRef('');
   const clock = useClock(start.startedAt, start.lengthMin);
   const toast = useToast();
-  const SR = typeof window !== 'undefined' ? ((window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any }).SpeechRecognition ?? (window as unknown as { webkitSpeechRecognition?: new () => any }).webkitSpeechRecognition) : undefined;
+  const prefs = readPrefs(); // F-VIVA-06: the student's own settings from Viva setup
+  const SR = typeof window !== 'undefined' && prefs.answer === 'speak' ? ((window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any }).SpeechRecognition ?? (window as unknown as { webkitSpeechRecognition?: new () => any }).webkitSpeechRecognition) : undefined;
 
   async function finish() { rec.current?.stop(); speechSynthesis.cancel(); await api(`/v1/student/assessments/${id}/viva/finish${qs}`, json('POST')).catch(() => undefined); onEnd(); }
   async function submit() {
@@ -180,7 +208,6 @@ function BrowserViva({ id, q: qs, start, stream, onEnd }: { id: string; q: strin
   useEffect(() => {
     if (!q.question) return;
     finalText.current = ''; setSaid(''); setSecs(75); // the typed box is cleared in submit()
-    const u = new SpeechSynthesisUtterance(q.question); u.lang = 'en-IN'; u.rate = 0.95;
     let r: any = null; let stopped = false;
     const listen = () => {
       if (!SR || stopped) return;
@@ -190,7 +217,7 @@ function BrowserViva({ id, q: qs, start, stream, onEnd }: { id: string; q: strin
       r.start();
     };
     rec.current = { stop: () => { stopped = true; try { r?.stop(); } catch { /* not running */ } } };
-    u.onend = listen; speechSynthesis.cancel(); speechSynthesis.speak(u);
+    void speak(q.index > 0 ? `${ack()} ${q.question}` : q.question, prefs).then(listen); // a human-sounding examiner (F-VIVA-06)
     const t = setInterval(() => setSecs((x) => x - 1), 1000);
     return () => { clearInterval(t); rec.current?.stop(); };
   }, [q.question]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -198,14 +225,14 @@ function BrowserViva({ id, q: qs, start, stream, onEnd }: { id: string; q: strin
 
   return (
     <Shell stream={stream} clock={clock.label} total={start.total} at={q.index} status={SR ? (said ? 'listening' : 'speak your answer') : 'type your answer'} onEnd={finish}>
-      <p style={{ fontSize: 18, margin: 0 }} data-testid="viva-question"><b>{q.question}</b></p>
+      <p style={{ fontSize: prefs.large ? 22 : 18, margin: 0 }} data-testid="viva-question"><b>{q.question}</b></p>
       <div className="ms">{secs}s for this answer</div>
       {SR
-        ? <div className="card" style={{ background: 'var(--s2)', minHeight: 70 }} aria-live="polite">{said || <span className="ms">Your words appear here as you speak…</span>}</div>
-        : <><div className="banner warn"><span>This browser can’t hear you, so type your answer. Chrome or Edge works best.</span></div>
+        ? (prefs.captions ? <div className="card" style={{ background: 'var(--s2)', minHeight: 70 }} aria-live="polite">{said || <span className="ms">Your words appear here as you speak…</span>}</div> : <p className="ms" style={{ margin: 0 }}>Listening…</p>)
+        : <>{prefs.answer !== 'type' && <div className="banner warn"><span>This browser can’t hear you, so type your answer. Chrome or Edge works best.</span></div>}
           <textarea className="in" rows={4} readOnly={busy} value={typed} onChange={(e) => setTyped(e.target.value)} onPaste={(e) => e.preventDefault()} aria-label="Your answer" /></>}
       <div className="acts" style={{ justifyContent: 'flex-start', margin: 0 }}>
-        <button className="btn" onClick={() => { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(q.question ?? ''); u.lang = 'en-IN'; speechSynthesis.speak(u); }}>Repeat question</button>
+        <button className="btn" onClick={() => { void speak(q.question ?? '', prefs); }}>Repeat question</button>
         <button className="btn p" disabled={busy} onClick={submit} data-testid="viva-next">{q.index + 1 >= start.total ? 'Finish' : 'Next question'}</button>
       </div>
     </Shell>

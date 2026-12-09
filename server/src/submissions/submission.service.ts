@@ -250,7 +250,7 @@ export class SubmissionService implements OnModuleInit {
 
   async evaluationProgress(assessmentId: string, submissionId: string, resultsPublished: boolean, dueAt: Date | null) {
     const [e, total, running] = await Promise.all([
-      this.db.evaluation.findFirst({ where: { submissionId, current: true }, select: { id: true, state: true, createdAt: true, _count: { select: { scores: true } } } }),
+      this.db.evaluation.findFirst({ where: { submissionId, current: true }, select: { id: true, state: true, createdAt: true, integrity: true, similarityPct: true, _count: { select: { scores: true } } } }),
       this.db.rubricCriterion.count({ where: { assessmentId } }),
       this.db.evaluation.count({ where: { current: true, state: 'running' } }),
     ]);
@@ -265,7 +265,8 @@ export class SubmissionService implements OnModuleInit {
       return { ...base, state: 'queued' as const, done: 0, pct: 0, position: ahead + 1 };
     }
     const done = e.state === 'done' ? total : Math.min(e._count.scores, total);
-    return { ...base, state: e.state, done, pct: total ? Math.round((done / total) * 100) : 0 };
+    // Whether the integrity checks have run: never their results, which wait for publishing (BR-02).
+    return { ...base, state: e.state, done, pct: total ? Math.round((done / total) * 100) : 0, checks: e.integrity != null && e.similarityPct != null ? 'done' as const : 'pending' as const };
   }
 
   async view(u: AuthUser, a: StudentAssessment, s: FullSubmission) {
