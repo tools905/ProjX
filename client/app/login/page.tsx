@@ -1,5 +1,5 @@
 'use client';
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ROLE_HOME, type Me } from '@projx/shared';
 import { Icon, Logo } from '@/components/icons';
@@ -25,9 +25,20 @@ const DEMO_ACCOUNTS = [
 
 function LoginForm() {
   // Asks the API whether demo sign-in is on (and wakes it, if Render has it asleep) while the person types.
-  const [demo, setDemo] = useState<{ enabled: boolean; code: string | null; domains: string[] }>({ enabled: false, code: null, domains: [] });
-  useEffect(() => { fetch(`${API_URL}/v1/auth/demo`).then((r) => r.json()).then(setDemo).catch(() => undefined); }, []);
-  const isDemo = (addr: string) => demo.enabled && demo.domains.includes(addr.split('@')[1]?.toLowerCase() ?? '');
+  type Demo = { enabled: boolean; code: string | null; domains: string[] };
+  const OFF: Demo = { enabled: false, code: null, domains: [] };
+  const [demo, setDemo] = useState<Demo>(OFF);
+  // Send code and Verify wait for this answer: clicked before it arrived (a sleeping API takes up to ~50 s),
+  // a demo address was sent to Supabase's email path and 123456 was then refused (9 Dec 2026).
+  const demoInfo = useRef<Promise<Demo> | null>(null);
+  useEffect(() => {
+    demoInfo.current = fetch(`${API_URL}/v1/auth/demo`).then((r) => r.json() as Promise<Demo>).then((d) => { setDemo(d); return d; }).catch(() => OFF);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const isDemoIn = (d: Demo, addr: string) => d.enabled && d.domains.includes(addr.split('@')[1]?.toLowerCase() ?? '');
+  const isDemo = (addr: string) => isDemoIn(demo, addr);
+  /** The demo settings once known (waits up to 60 s for a sleeping API). */
+  const demoNow = async (): Promise<Demo> => (demo.enabled || !demoInfo.current ? demo : Promise.race([demoInfo.current, new Promise<Demo>((r) => setTimeout(() => r(OFF), 60_000))]));
+  const demoFor = async (addr: string) => isDemoIn(await demoNow(), addr);
   const router = useRouter();
   const next = useSearchParams().get('next');
   const [step, setStep] = useState<'email' | 'code'>('email');
@@ -36,7 +47,6 @@ function LoginForm() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const demoCode = demo.code ?? '';
   // Back from Google: supabase-js exchanges the ?code= in the URL for a session, then ProjX checks the email.
   const sso = useSearchParams().get('sso');
   useEffect(() => {
@@ -59,14 +69,18 @@ function LoginForm() {
     const addr = (account ?? email).trim().toLowerCase();
     if (account) setEmail(account);
     setErr('');
+    setBusy(true);
+    const d = await demoNow();
+    const demoAddr = isDemoIn(d, addr);
+    setBusy(false);
     // Demo accounts use the fixed demo code: no email is sent.
-    if (isDemo(addr)) {
+    if (demoAddr) {
       // Still say at once when the demo address has no account, as for real addresses.
       setBusy(true);
       const known = await api<{ registered: boolean }>('/v1/auth/demo/check', { method: 'POST', body: JSON.stringify({ email: addr }) }).then((r) => r.registered).catch(() => true); // unreachable: let Verify report it
       setBusy(false);
       if (!known) { setErr(NOT_REGISTERED); return; }
-      setCode(account ? demoCode : ''); setStep('code'); return;
+      setCode(account ? (d.code ?? '') : ''); setStep('code'); return;
     }
     setBusy(true);
     const { error } = await supabase().auth.signInWithOtp({ email: addr, options: { shouldCreateUser: false } });
@@ -85,7 +99,7 @@ function LoginForm() {
     setErr(''); setBusy(true);
     const addr = email.trim().toLowerCase();
     let token = code;
-    if (isDemo(addr)) {
+    if (await demoFor(addr)) {
       // The API checks the demo code and returns a one-time sign-in token for the demo user.
       try { token = (await api<{ token: string }>('/v1/auth/demo', { method: 'POST', body: JSON.stringify({ email: addr, code }) })).token; }
       catch (e) { setBusy(false); setErr(e instanceof ApiFailure ? e.body.message : 'ProjX is not reachable right now. Try again in a minute.'); return; }
