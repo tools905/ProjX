@@ -1,9 +1,16 @@
 import { z } from 'zod';
 import { ASSESSMENT_KINDS } from './setup';
 
-export const VIVA_FOCUS = ['own_part', 'design', 'testing', 'sources'] as const;
-export const VIVA_FOCUS_LABEL: Record<(typeof VIVA_FOCUS)[number], string> = {
-  own_part: 'The student’s own part', design: 'Design choices', testing: 'Testing and results', sources: 'Sources used',
+/** Types of question faculty can ask for. The first four existed before F-VIVA-05; the rest were added with it. */
+export const VIVA_FOCUS = ['own_part', 'design', 'testing', 'sources', 'concepts', 'implementation', 'limitations'] as const;
+export type VivaFocus = (typeof VIVA_FOCUS)[number];
+export const VIVA_FOCUS_LABEL: Record<VivaFocus, string> = {
+  own_part: 'The student’s own part', design: 'Design choices', testing: 'Testing and results', sources: 'Sources and AI tools used',
+  concepts: 'Underlying concepts', implementation: 'How it works (implementation)', limitations: 'Limitations and next steps',
+};
+export const VIVA_DIFFICULTY = ['basic', 'standard', 'probing'] as const;
+export const VIVA_DIFFICULTY_LABEL: Record<(typeof VIVA_DIFFICULTY)[number], string> = {
+  basic: 'Basic: can they explain what they built', standard: 'Standard: what and why', probing: 'Probing: trade-offs, edge cases, alternatives',
 };
 export const TEAM_OWN_PART_PCT = 70; // fixed 70/30 split for teams (decision 2 Dec 2026)
 
@@ -22,11 +29,19 @@ export const vivaSchema = z.object({
   weightPct: z.number().int().min(5).max(50).optional(),
   /** Teams: ask each member about the parts they built and the whole project, or the whole project only. */
   teamFocus: z.enum(['own_and_project', 'project']).optional(),
+  /** F-VIVA-05: ask about what the AI evaluation found unclear, thin or unsupported in this submission. Never reveals marks. */
+  clarify: z.boolean().optional(),
+  /** F-VIVA-05: how hard the questions are. */
+  difficulty: z.enum(VIVA_DIFFICULTY).optional(),
+  /** F-VIVA-05: follow-up questions the examiner may ask after a vague answer (per question). */
+  followUps: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
+  /** F-VIVA-05: the faculty's own guidance for the examiner, e.g. "focus on the retrieval step; keep the English simple". */
+  instructions: z.string().trim().max(1000).optional(),
 });
 export type VivaConfig = z.infer<typeof vivaSchema>;
-export const DEFAULT_VIVA: VivaConfig = { lengthMin: 8, questions: 6, focus: ['own_part', 'design', 'testing'], requireCamera: true, enabled: false, weightPct: 20, teamFocus: 'own_and_project', windowHours: 24 };
+export const DEFAULT_VIVA: VivaConfig = { lengthMin: 8, questions: 6, focus: ['own_part', 'design', 'testing'], requireCamera: true, enabled: false, weightPct: 20, teamFocus: 'own_and_project', windowHours: 24, clarify: true, difficulty: 'standard', followUps: 1 };
 
-/** Viva window (decision 6 Dec 2026): opens as soon as the team submits and stays open `windowHours` (default 24). A resubmission restarts it. */
+/** Viva window (decision 6 Dec 2026; F-VIVA-05, 9 Dec 2026): opens as soon as the AI evaluation of the submission is finished and stays open `windowHours` (default 24). A resubmission restarts it. */
 export const VIVA_WINDOW_HOURS = [6, 12, 24, 48, 72] as const;
 export type VivaStatus = 'scheduled' | 'open' | 'in_progress' | 'done' | 'missed' | 'superseded';
 export interface VivaTurn { role: 'ai' | 'student'; text: string; at: string }
@@ -102,4 +117,22 @@ export function autoOutcomes<C extends { name: string; description?: string; cou
     used.set(pick.id, used.get(pick.id)! + 1);
     return { ...c, courseOutcomeId: pick.id };
   });
+}
+
+/**
+ * F-VIVA-05: takes numbers that look like marks ("3/5", "4 out of 10", "60%") out of evaluation text before it goes
+ * into a viva prompt, so the examiner can never repeat a mark to a student before faculty publish.
+ */
+export function stripMarks(t: string): string {
+  return t.replace(/\b\d+(\.\d+)?\s*(\/|out of)\s*\d+(\.\d+)?\b/gi, '').replace(/\b\d+(\.\d+)?\s*%/g, '').replace(/\s{2,}/g, ' ').trim();
+}
+
+/** F-VIVA-05: a generated viva question that mentions marks, scores or the evaluation is dropped. */
+export const VIVA_QUESTION_LEAK = /\b(marks?|scor(e|ed|es|ing)|grade[ds]?|evaluat(ion|or|ed)|marker|rubric)\b|\d+\s*\/\s*\d+/i;
+
+/** F-VIVA-06: the India-time calendar day (YYYY-MM-DD) and when the next one starts. The dummy viva is once per day. */
+export function istDay(now = new Date()): { day: string; nextAt: Date } {
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  const nextAt = new Date(`${day}T00:00:00+05:30`); nextAt.setUTCDate(nextAt.getUTCDate() + 1);
+  return { day, nextAt };
 }

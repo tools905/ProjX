@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+export const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 export const D = '@demo.projx.in';
 
 /**
@@ -96,6 +96,17 @@ export async function loggedIn(browser: Browser, local: string, path = '/') {
 /** Sets the active role server-side before opening pages (for dual-role users like Prof. R. Menon). */
 export async function useRole(local: string, role: 'faculty' | 'programme_admin' | 'student') {
   const s = await sessionFor(local);
-  const r = await fetch('http://localhost:4000/v1/me/active-role', { method: 'POST', headers: { Authorization: `Bearer ${s.access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) });
+  const r = await fetch(`${API}/v1/me/active-role`, { method: 'POST', headers: { Authorization: `Bearer ${s.access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ role }) });
   if (!r.ok) throw new Error(`role switch failed: ${r.status}`);
+}
+
+/**
+ * Codes of the courses `local` teaches, from the API. Tests that check "faculty see only their own courses" compare
+ * against this rather than a fixed count, because the shared dev database gains courses over time (8 Dec 2026).
+ */
+export async function myCourseCodes(local: string): Promise<string[]> {
+  const s = await sessionFor(local);
+  const r = await fetch(`${API}/v1/faculty/courses`, { headers: { Authorization: `Bearer ${s.access_token}` } });
+  if (!r.ok) throw new Error(`GET /v1/faculty/courses → ${r.status}`);
+  return ((await r.json()) as { items: { code: string }[] }).items.map((c) => c.code);
 }

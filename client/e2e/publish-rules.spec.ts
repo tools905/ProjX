@@ -1,11 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
-import { accessToken, loggedIn, useRole } from './helpers';
+import { API, accessToken, loggedIn, useRole } from './helpers';
 
 /**
  * Publishing rules (7 Dec 2026): an assessment cannot be published without a future due date and at least one
  * section or batch. The Publish button stays disabled, the checklist says why, and the API refuses too.
  */
-const API = 'http://localhost:4000';
 const TITLE = `E2E Publish rules ${Date.now().toString(36)}`;
 test.describe.configure({ mode: 'serial' });
 

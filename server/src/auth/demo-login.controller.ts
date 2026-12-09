@@ -30,6 +30,20 @@ export class DemoLoginController {
     return env.DEMO_LOGIN_ENABLED ? { enabled: true, code: env.DEMO_OTP, domains: demoDomains() } : { enabled: false, code: null, domains: [] };
   }
 
+  /**
+   * Is this a registered demo account? The login page asks before showing the code screen, so an unknown demo
+   * address gets "isn't registered" at once, like a real address does (it was only told after Verify, 8 Dec 2026).
+   * Demo domains only: demo accounts are listed on the login page anyway, so this reveals nothing new.
+   */
+  @Post('check')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async check(@Body() body: unknown) {
+    const { email } = parse(z.object({ email: z.string().trim().toLowerCase().email() }), body);
+    if (!env.DEMO_LOGIN_ENABLED || !isDemoEmail(email)) throw new ApiException('FORBIDDEN', 'Demo sign-in is only for demo accounts.', HttpStatus.FORBIDDEN);
+    const user = await this.db.user.findUnique({ where: { email } });
+    return { registered: !!user && user.status !== 'deactivated' };
+  }
+
   @Post()
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   async login(@Body() body: unknown) {

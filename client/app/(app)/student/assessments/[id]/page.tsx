@@ -16,7 +16,7 @@ interface Brief {
   rubric: { name: string; description: string; marks: number; co: { code: string; statement: string } | null; levels: { label: string; points: number; descriptor: string }[] | null }[];
   viva: { lengthMin: number; questions: number; focus: string[]; requireCamera: boolean; ownPartPct: number | null };
   submit: { kind: keyof typeof DELIVERABLE_KIND_LABEL; label: string; help: string; required: boolean }[];
-  progress: { status: keyof typeof STUDENT_STATUS_LABEL; next: string; team: string | null; receipt: string | null; late: boolean; step: number };
+  progress: { status: keyof typeof STUDENT_STATUS_LABEL; next: string; team: string | null; receipt: string | null; late: boolean; step: number; viva: { status: string; closesAt: string | null } | null };
 }
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 
@@ -45,7 +45,7 @@ function Brief({ id }: { id: string }) {
           <div><span>Weight</span><b>{b.weightPct ? `${b.weightPct}% of final grade` : '—'}</b></div>
           <div><span>Opens</span><b>{when(b.opensAt)}</b></div>
         </div>
-        <div style={{ marginTop: 14 }}><Journey team={b.mode === 'team'} at={p.step} /></div>
+        <div style={{ marginTop: 14 }}><Journey team={b.mode === 'team'} at={p.step} viva={!!p.viva} /></div>
         <div className="acts" style={{ justifyContent: 'flex-start', marginTop: 14, alignItems: 'center' }}>
           {needTeam
             ? <span className="ms" data-testid="next-step">First form your team just below: tick your classmates and press “Form team”. Then submit together.</span>

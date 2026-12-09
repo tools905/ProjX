@@ -1,8 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { loggedIn, sessionFor, useRole } from './helpers';
+import { API, loggedIn, myCourseCodes, sessionFor, useRole } from './helpers';
 
 /** F-RPT-06 (dashboard, course switcher, click-through) and F-PROG-12 (faculty course settings: archive, restore, delete). */
-const API = 'http://localhost:4000';
 const CODE = 'CS4998';
 test.describe.configure({ mode: 'serial' });
 
@@ -36,7 +35,9 @@ test('dashboard shows tiles and every course; picking one switches to its own da
   await expect(page.getByTestId('dash-tiles')).toBeVisible();
   for (const id of ['project-status', 'ai-panel', 'students-panel']) await expect(page.getByTestId(id)).toBeVisible();
   await expect(page.getByTestId('needs-you')).toHaveCount(0); // what needs faculty lives in the notification bell now
-  await expect(page.getByTestId('course-row')).toHaveCount(2);
+  const mine = await myCourseCodes('divya.menon'); // every course she teaches, the throwaway one included
+  expect(mine).toContain(CODE);
+  await expect(page.getByTestId('course-row')).toHaveCount(mine.length);
   await page.getByTestId('course-switcher').selectOption({ label: `${CODE} Dashboard test course` });
   await expect(page).toHaveURL(/\/faculty\?course=[0-9a-f-]{36}$/);
   await expect(page.getByTestId('course-card')).toContainText(`Assessments in ${CODE}`);

@@ -1,10 +1,12 @@
 'use client';
 import Link from 'next/link';
 import { use, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { RoleGate } from '@/components/role-gate';
 import { ErrorCard, Loading, Modal, errText, useConfirm, useToast } from '@/components/ui';
 import { api, ApiFailure } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
+import { vivaWhen, type VivaInfo } from '@/components/viva-card';
 
 interface Repo { url: string; fullName: string; branch: string; commit: string }
 interface Item { id: string; kind: 'file' | 'repo' | 'url' | 'text'; label: string; help: string; required: boolean; config: { maxMb?: number; maxFiles?: number; long?: boolean; maxWords?: number | null }; accept: string | null }
@@ -21,7 +23,7 @@ interface View {
   receipt: null | { code: string; number: number; submittedAtText: string; submittedBy: string; late: boolean; lateDays: number; penaltyPct: number; fingerprint: string;
     files: { label: string; name: string; size: number; sha256: string }[]; answers: { label: string; kind: string; value: string | Repo }[] };
   versions: number;
-  evaluation: null | { state: 'scheduled' | 'waiting' | 'queued' | 'running' | 'done' | 'failed'; done: number; total: number; pct: number; published: boolean;
+  evaluation: null | { state: 'scheduled' | 'waiting' | 'queued' | 'running' | 'done' | 'failed'; done: number; total: number; pct: number; published: boolean; checks?: 'done' | 'pending';
     startsAt: string | null; position: number | null; running: number; cap: number };
   replace: null | { allowed: boolean; why: string | null; left: number };
 }
@@ -72,6 +74,7 @@ function Submit({ id }: { id: string }) {
 // ---------------- the form ----------------
 function Form({ v, base, setData, reload }: { v: View; base: string; setData: (d: View) => void; reload: () => void }) {
   const toast = useToast();
+  const router = useRouter();
   const [busy, setBusy] = useState(false);
   const team = v.assessment.mode === 'team';
   const me = v.members.find((m) => m.you)!;
@@ -97,7 +100,12 @@ function Form({ v, base, setData, reload }: { v: View; base: string; setData: (d
     if (!declared) { const ok = await call('/declare', 'POST', { agree: true }); if (!ok) { setBusy(false); return; } setDeclared(true); }
     const d = await call('/submit', 'POST');
     setBusy(false);
-    if (d) { toast('Submitted. Your receipt is on its way by email.'); window.scrollTo({ top: 0 }); }
+    if (!d) return;
+    toast('Submitted. Your receipt is on its way by email.');
+    // F-VIVA-05: with the AI viva on, go straight to it; it opens there as soon as the AI has evaluated the work.
+    const viva = await api<{ enabled: boolean }>(`/v1/student/assessments/${d.assessment.id}/viva`).catch(() => null);
+    if (viva?.enabled) { router.push(`/student/assessments/${d.assessment.id}/viva?from=submit`); return; }
+    window.scrollTo({ top: 0 });
   }
   return (
     <div className="split">
@@ -265,6 +273,20 @@ function Receipt({ v, base, setData }: { v: View; base: string; setData: (d: Vie
     catch (e) { toast(errText(e)); }
   }
   const ev = v.evaluation;
+  const { data: viva, reload: reloadViva } = useApi<VivaInfo>(`/v1/student/assessments/${v.assessment.id}/viva`);
+  // The viva opens when the evaluation ends: check again only when its state really changes (not on first render, which
+  // useApi already loads; every extra request made the step appear later, since only the newest answer is shown).
+  const evKey = `${ev?.state}:${ev?.checks}`;
+  const lastKey = useRef(evKey);
+  useEffect(() => { if (lastKey.current !== evKey) { lastKey.current = evKey; reloadViva(); } }, [evKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const vs = viva?.enabled ? viva.session : undefined;
+  const vivaStep: [string, 'd' | 'c' | 'f' | '', string][] = !viva?.enabled ? [] : [['AI viva',
+    vs?.status === 'done' ? 'd' : vs?.status === 'missed' ? 'f' : vs?.status === 'open' || vs?.status === 'in_progress' ? 'c' : '',
+    vs?.status === 'done' ? 'Done. Your answers are saved and marked from the transcript.'
+      : vs?.status === 'missed' ? 'Missed: the window closed before it was taken.'
+      : vs?.status === 'open' ? `Ready: take it before ${vivaWhen(vs.closesAt)}. About ${viva.lengthMin} minutes, ${viva.questions} spoken questions.`
+      : vs?.status === 'in_progress' ? 'Started: rejoin to finish it.'
+      : 'Pending. Opens as soon as the AI evaluation is done.']];
   const steps: [string, 'd' | 'c' | 'f' | '', string][] = [
     ['Received', 'd', r.submittedAtText],
     ['File check', v.processing === 'failed' ? 'f' : v.processing === 'received' ? 'c' : 'd', v.processing === 'failed' ? (v.processingNote ?? 'Failed') : v.processing === 'received' ? 'Checking your files…' : 'Every file is readable and matches its fingerprint'],
@@ -274,7 +296,13 @@ function Receipt({ v, base, setData }: { v: View; base: string; setData: (d: Vie
         : ev?.state === 'queued' ? `In the queue: #${ev.position}. ${ev.running} of ${ev.cap} evaluations are running now.`
         : ev?.state === 'failed' ? 'Something went wrong. It will be tried again.'
         : 'Queued. AI marks your work against your faculty’s standard, one criterion at a time.'],
-    ['Results', ev?.published ? 'd' : ev?.state === 'done' ? 'c' : '', ev?.published ? 'Published. Open Grades to see your marks and the reasons.' : 'Your faculty check the marks and publish them. You’ll get an email.'],
+    ['Plagiarism and copying checks', ev?.checks === 'done' ? 'd' : ev?.state === 'done' ? 'c' : '',
+      ev?.checks === 'done' ? 'Done: web sources, other projects in your batch, code and references. You see the results with your marks.'
+        : ev?.state === 'done' ? 'Checking your work against web sources, other projects in your batch, and your references…'
+        : 'Runs after the AI evaluation.'],
+    ...vivaStep,
+    ['Results', ev?.published ? 'd' : ev?.state === 'done' ? 'c' : '', ev?.published ? 'Published. Open Grades to see your marks and the reasons.'
+      : `Your faculty check the marks${viva?.enabled ? ', combine the AI evaluation with your viva' : ''} and publish them. You’ll get an email.`],
   ];
   return (
     <div className="split">
@@ -326,6 +354,7 @@ function Receipt({ v, base, setData }: { v: View; base: string; setData: (d: Vie
             <p style={{ margin: 0 }}><b>{t}{s === 'd' ? ' ✓' : ''}</b><span className={s === 'f' ? 't-r' : ''}>{d}</span></p></div>)}</div>
           {v.processing === 'failed' && <p className="t-r" style={{ margin: 0 }}>Please replace your submission and upload the file again.</p>}
           {ev && ev.state === 'running' && <div data-testid="eval-progress"><progress max={100} value={ev.pct} aria-label="AI evaluation progress" style={{ width: '100%' }} /><div className="ms">AI evaluation {ev.pct}%</div></div>}
+          {(vs?.status === 'open' || vs?.status === 'in_progress') && <Link className="btn p" href={`/student/assessments/${v.assessment.id}/viva`} data-testid="receipt-viva">{vs.status === 'in_progress' ? 'Rejoin your viva' : 'Take your AI viva'}</Link>}
           {ev?.published && <a className="btn p" href={`/student/grades/${v.assessment.id}`}>Check results</a>}
         </section>
       </div>

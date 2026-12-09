@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { accessToken, loggedIn, signIn } from './helpers';
+import { API, accessToken, loggedIn, myCourseCodes, signIn } from './helpers';
 
-const API = 'http://localhost:4000';
 test.describe.configure({ mode: 'serial' });
 
 let admin: Page;
@@ -10,9 +9,14 @@ test.beforeAll(async ({ browser }) => { admin = await loggedIn(browser, 'vikram.
 test('faculty sees only their course and saves outcomes by keyboard, with no approval step', async ({ browser }) => {
   const page = await loggedIn(browser, 'divya.menon', '/faculty');
   const rows = page.getByTestId('course-row');
-  await expect(rows).toHaveCount(1);
-  await expect(rows.first()).toContainText('CS3202 DBMS');
-  await rows.first().getByRole('button', { name: 'Open', exact: true }).click();
+  const mine = await myCourseCodes('divya.menon');
+  expect(mine).toContain('CS3202');
+  expect(mine).not.toContain('CS4101'); // Prof. R. Menon's course
+  await expect(rows).toHaveCount(mine.length);
+  await expect(rows.filter({ hasText: 'CS4101' })).toHaveCount(0);
+  const dbms = rows.filter({ hasText: 'CS3202 DBMS' });
+  await expect(dbms).toHaveCount(1);
+  await dbms.getByRole('button', { name: 'Open', exact: true }).click();
   await expect(page).toHaveURL(/\/faculty\?course=/);
   await page.getByTestId('course-card').getByRole('link', { name: /outcomes/i }).click();
   await expect(page).toHaveURL(/\/faculty\/settings\?tab=outcomes/);

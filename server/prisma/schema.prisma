@@ -874,6 +874,9 @@ model Evaluation {
   grievanceId          String?    @map("grievance_id") @db.Uuid
   /// Integrity checks (packages/shared IntegrityReport): citations, web matches, code similarity. Null until checked.
   integrity            Json?
+  /// Why this needs faculty review, beyond the score itself (F-EVAL-12): [{ code, detail }], e.g. INJECTION_ATTEMPT.
+  /// Flags never change a mark; they only send the project to "Check".
+  flags                Json       @default("[]")
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz
   finishedAt     DateTime?        @map("finished_at") @db.Timestamptz
   scores         CriterionScore[]
@@ -903,6 +906,12 @@ model CriterionScore {
   adjusted     Float?
   adjustReason String?     @map("adjust_reason")
   adjustedBy   String?     @map("adjusted_by") @db.Uuid
+  /// Provenance (F-EVAL-14): the models that actually gave scoreA/scoreB (after any fallback), the prompt version
+  /// (hash of the system prompt and schema), and whether either slot fell back from its configured model.
+  modelA        String?    @map("model_a")
+  modelB        String?    @map("model_b")
+  promptVersion String?    @map("prompt_version")
+  fallbackUsed  Boolean    @default(false) @map("fallback_used")
   grievances   Grievance[]
 
   @@index([evaluationId])
@@ -1059,4 +1068,18 @@ model VivaSession {
   @@index([userId])
   @@index([status, opensAt])
   @@map("viva_sessions")
+}
+
+/// F-VIVA-06 (9 Dec 2026): a student's dummy viva on Viva setup. Allowed once per day (Asia/Kolkata); nothing is recorded
+/// beyond when it was taken: no audio, no transcript, no mark.
+model VivaRehearsal {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  /// the day it was taken, in India time (YYYY-MM-DD)
+  day         String
+  startedAt   DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  completedAt DateTime? @map("completed_at") @db.Timestamptz
+
+  @@unique([userId, day])
+  @@map("viva_rehearsals")
 }

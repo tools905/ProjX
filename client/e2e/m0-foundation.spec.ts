@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { accessToken, D, loggedIn, pageAs } from './helpers';
+import { API, accessToken, D, loggedIn, pageAs } from './helpers';
 
 test('unknown email gets a clear error', async ({ page }) => {
   await page.goto('/login');
@@ -55,7 +55,7 @@ test('a student opening an admin URL sees the no-access page', async ({ browser 
 test('API refuses a role the user does not hold (403 FORBIDDEN)', async ({ browser }) => {
   const page = await loggedIn(browser, 'diya.malhotra');
   const token = await accessToken(page);
-  const r = await page.request.post('http://localhost:4000/v1/me/active-role', { headers: { Authorization: `Bearer ${token}` }, data: { role: 'programme_admin' } });
+  const r = await page.request.post(`${API}/v1/me/active-role`, { headers: { Authorization: `Bearer ${token}` }, data: { role: 'programme_admin' } });
   const status = [r.status(), (await r.json()).code];
   expect(status).toEqual([403, 'FORBIDDEN']);
 });

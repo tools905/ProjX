@@ -4,7 +4,7 @@ import { useApi } from '@/lib/hooks';
 import { countdown } from '@/lib/format';
 
 export interface VivaInfo {
-  enabled: boolean; practice?: boolean; practiceStatus?: string | null; lengthMin?: number; questions?: number; requireCamera?: boolean; weightPct?: number; mode?: 'live' | 'browser';
+  enabled: boolean; title?: string; waiting?: 'evaluation' | null; windowHours?: number; practice?: boolean; practiceStatus?: string | null; lengthMin?: number; questions?: number; requireCamera?: boolean; weightPct?: number; mode?: 'live' | 'browser';
   session?: { status: 'scheduled' | 'open' | 'in_progress' | 'done' | 'missed' | 'superseded'; opensAt: string; closesAt: string; consented: boolean; startedAt: string | null; endedAt: string | null; answered: number; score: number | null } | null;
 }
 export const vivaWhen = (iso: string) => new Date(iso).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -17,8 +17,10 @@ export function VivaCard({ assessmentId }: { assessmentId: string }) {
   const href = `/student/assessments/${assessmentId}/viva`;
   return (
     <section className="card hcard" data-testid="viva-card"><h2>AI viva</h2>
-      {!s && <p className="ms" style={{ margin: 0 }}>As soon as your team submits, a short spoken viva opens and stays open for a limited time. About {v.lengthMin} minutes, camera on, one attempt. It is {v.weightPct}% of your mark.</p>}
-      {s?.status === 'scheduled' && <><p style={{ margin: 0 }}><b>Opens {vivaWhen(s.opensAt)}</b> <span className="ms">({countdown(s.opensAt)})</span></p>
+      {!s && <p className="ms" style={{ margin: 0 }}>As soon as your work is submitted and the AI has read it, a short spoken viva opens and stays open for a limited time. About {v.lengthMin} minutes, camera on, one attempt. It is {v.weightPct}% of your mark.</p>}
+      {s?.status === 'scheduled' && v.waiting === 'evaluation' && <><p style={{ margin: 0 }}><b>Getting ready</b> <span className="ms">The AI is reading your submission; your viva opens in a minute or two.</span></p>
+        <div className="acts" style={{ justifyContent: 'flex-start', margin: 0 }}><Link className="btn" href={href} data-testid="viva-wait">Wait on the viva page</Link></div></>}
+      {s?.status === 'scheduled' && v.waiting !== 'evaluation' && <><p style={{ margin: 0 }}><b>Opens {vivaWhen(s.opensAt)}</b> <span className="ms">({countdown(s.opensAt)})</span></p>
         <p className="ms" style={{ margin: 0 }}>You get an email when it opens.</p></>}
       {(s?.status === 'open' || s?.status === 'in_progress') && <><p style={{ margin: 0 }}><b>Open now</b> <span className="ms">until {vivaWhen(s.closesAt)} ({countdown(s.closesAt)})</span></p>
         <div className="acts" style={{ justifyContent: 'flex-start', margin: 0 }}><Link className="btn p" href={href} data-testid="viva-start">{s.status === 'in_progress' ? 'Rejoin viva' : 'Take the viva'}</Link></div></>}

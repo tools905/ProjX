@@ -151,3 +151,35 @@ export function lmsCsv(title: string, rows: { email: string; idNumber: string | 
   const head = ['Email address', 'ID number', 'Full name', title, `${title} feedback`];
   return [head, ...rows.map((r) => [r.email, r.idNumber ?? '', r.name, r.grade == null ? '' : r.grade, r.feedback ?? ''])].map((row) => row.map(csvField).join(',')).join('\r\n') + '\r\n';
 }
+
+/**
+ * One line per integrity check, always present, so a clean project shows "0%" instead of nothing (9 Dec 2026).
+ * `copyingPct` is the evaluation's similarity with other projects in the batch (null = not compared yet).
+ * Each check: pct (0-100, null when it didn't run), state, and a plain-English line.
+ */
+export type IntegrityCheck = { key: 'copying' | 'web' | 'code' | 'references'; label: string; pct: number | null; state: 'clear' | 'flag' | 'pending' | 'off'; text: string };
+export function integritySummary(report: IntegrityReport | null, copyingPct: number | null, threshold = 30): IntegrityCheck[] {
+  const r1 = (x: number) => Math.round(x * 10) / 10;
+  const copy: IntegrityCheck = copyingPct == null
+    ? { key: 'copying', label: 'Copied from other projects', pct: null, state: 'pending', text: 'Compared once every project in the batch is marked.' }
+    : { key: 'copying', label: 'Copied from other projects', pct: r1(copyingPct), state: copyingPct >= threshold ? 'flag' : 'clear', text: `${r1(copyingPct)}% of the text matches another project in this batch.` };
+  if (!report) {
+    const pending = (key: IntegrityCheck['key'], label: string): IntegrityCheck => ({ key, label, pct: null, state: 'pending', text: 'Running after marking.' });
+    return [copy, pending('web', 'Plagiarism (web sources)'), pending('code', 'Code like another project'), pending('references', 'References verified')];
+  }
+  const w = report.web, k = report.code, c = report.citations;
+  const web: IntegrityCheck = !w || w.note
+    ? { key: 'web', label: 'Plagiarism (web sources)', pct: null, state: 'off', text: w?.note ?? 'Not checked.' }
+    : (() => { const pct = w.checked ? r1((100 * w.matches.length) / w.checked) : 0;
+      return { key: 'web' as const, label: 'Plagiarism (web sources)', pct, state: w.matches.length ? 'flag' as const : 'clear' as const, text: `${w.matches.length} of ${w.checked} sentences checked match a web page.` }; })();
+  const top = k?.matches[0];
+  const code: IntegrityCheck = !k
+    ? { key: 'code', label: 'Code like another project', pct: null, state: 'off', text: 'Not checked.' }
+    : { key: 'code', label: 'Code like another project', pct: top ? top.pct : 0, state: top ? 'flag' : 'clear', text: top ? `${top.pct}% like another project's code.` : 'No code matches another project.' };
+  const refs: IntegrityCheck = !c
+    ? { key: 'references', label: 'References verified', pct: null, state: 'off', text: 'Not checked.' }
+    : c.total
+      ? { key: 'references', label: 'References verified', pct: r1((100 * c.verified) / c.total), state: c.items.some((i) => i.status === 'not_found') ? 'flag' : 'clear', text: `${c.verified} of ${c.total} references found on Crossref or OpenAlex.` }
+      : { key: 'references', label: 'References verified', pct: null, state: 'clear', text: 'No reference list in the work.' };
+  return [copy, web, code, refs];
+}

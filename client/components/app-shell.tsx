@@ -48,7 +48,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
       <div className="main">
         <div className="bar60">
-          <div className="crumb">{me.user.institution} <i>·</i> {active?.label ?? ''}</div>
+          <div className="crumb">{me.user.institution} <i>·</i> {active?.label ?? (path.startsWith('/student/viva-setup') ? 'Viva setup' : '')}</div>
           <div className="tr" ref={wrap}>
             {switcher && <Suspense fallback={null}><CourseSwitcher /></Suspense>}
             {me.roles.length > 1 ? (
@@ -58,6 +58,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </select>
               </label>
             ) : <span className="pill n" data-testid="role-label">{sub}</span>}
+            {/* F-VIVA-06: Viva setup lives in the top bar for students (mic, camera, voice, and a dummy viva). */}
+            {me.activeRole === 'student' && <Link className={`btn ${path.startsWith('/student/viva-setup') ? 'p' : ''}`} href="/student/viva-setup" data-testid="topbar-viva-setup" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}><Icon n="mic" s={16} />Viva setup</Link>}
             <Bell open={menu === 'bell'} onToggle={() => setMenu(menu === 'bell' ? null : 'bell')} onClose={() => setMenu(null)} />
             <span className="popwrap">
               <button className="avb" aria-label="Account menu" aria-expanded={menu === 'avatar'} onClick={() => setMenu(menu === 'avatar' ? null : 'avatar')}>{initials(me.user.name)}</button>

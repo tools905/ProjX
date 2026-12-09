@@ -1,7 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { loggedIn, useRole } from './helpers';
+import { API, loggedIn, useRole } from './helpers';
 
-const API = 'http://localhost:4000';
 const TITLE = `E2E Capstone ${Date.now().toString(36)}`;
 test.describe.configure({ mode: 'serial' });
 
@@ -29,7 +28,7 @@ test('faculty creates a draft; leaving and coming back keeps it', async () => {
   await expect(fac.getByText('Pick who gets this assessment.')).toBeVisible(); // nothing is ticked by default
   await fac.getByRole('button', { name: /^CSE Sec A/ }).click(); // only Sec A
   await fac.getByRole('button', { name: /^Team/ }).click();
-  await fac.getByLabel('Opens').fill('2027-01-10T09:00');
+  await fac.getByRole('textbox', { name: /^Opens/ }).fill('2027-01-10T09:00'); // the viva checkbox text also says "opens"
   await fac.getByLabel('Due').fill('2027-02-10T17:00');
   await fac.getByLabel('Team lock date').fill('2027-02-01T17:00');
   await fac.getByLabel('Weight in final grade').fill('40');

@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpStatus, Inject, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { DEFAULT_VIVA, overallPct, type VivaConfig } from '@projx/shared';
+import { DEFAULT_VIVA, integritySummary, overallPct, type IntegrityReport, type VivaConfig } from '@projx/shared';
 import { AiService } from '../ai/ai.service';
 import { Can, CurrentUser } from '../auth/decorators';
 import type { AuthUser } from '../auth/request-context';
@@ -177,7 +177,7 @@ export class ResultsController {
     const people = new Map((await this.db.user.findMany({ where: { id: { in: history.map((g) => g.raisedBy) } } })).map((x) => [x.id, x.name]));
     return {
       id: e.id, submissionId: e.submissionId, integrity: e.integrity ?? null, ...owners.get(e.submissionId)!, state: e.state, final: e.final, total: e.total, summary: e.summary, truthVersion: e.truthVersion,
-      needsReview: e.needsReview, version: e.version,
+      needsReview: e.needsReview, version: e.version, flags: e.flags,
       late: v.late ? { days: v.lateDays, pct: e.latePenaltyPct } : null, similarityPct: e.similarityPct, penaltyPct: e.penaltyPct, copyingCleared: e.copyingClearedBy ? { reason: e.copyingClearedReason ?? '' } : null, receipt: v.receiptCode, submittedAt: iso(v.submittedAt),
       scores: e.scores.map((s) => ({ id: s.id, name: s.name, max: s.max, score: s.score, scoreA: s.scoreA, scoreB: s.scoreB, red: s.red, reasoning: s.reasoning, evidence: s.evidence,
         adjusted: s.adjusted, adjustReason: s.adjustReason, standard: truth.criteria.find((c) => c.id === s.criterionId)?.guide ?? {},
@@ -372,6 +372,8 @@ export class StudentGradesController {
           weightPct: crit(s.criterionId)?.weightPct ?? null, outcome: crit(s.criterionId)?.outcome ? { code: crit(s.criterionId)!.outcome!.code, statement: crit(s.criterionId)!.outcome!.statement } : null })),
         attainment: truth ? attainment(truth, e.scores.map((s) => ({ criterionId: s.criterionId, score: s.adjusted ?? s.score, max: s.max }))) : null,
         viva: await this.vivaResult(id, u.id, a.viva, e.final, e.scores.reduce((n, s) => n + s.max, 0)),
+        // Every integrity check, 0% included, once results are published (9 Dec 2026).
+        integrity: integritySummary((e.integrity ?? null) as unknown as IntegrityReport | null, e.similarityPct, a.similarityThreshold),
       },
       grievances: (await grievanceHistory(this.db, e.submissionId, e.scores)).map((g) => ({ id: g.id, scoreId: g.scoreId, text: g.text, state: g.state, ruling: g.ruling, mine: g.raisedBy === u.id })),
     };

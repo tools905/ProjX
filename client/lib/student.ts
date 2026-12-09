@@ -5,7 +5,7 @@ import { useApi } from './hooks';
 export interface StudentItem {
   id: string; title: string; kind: string; course: string; mode: string; opensAt: string | null; dueAt: string | null;
   status: 'not_started' | 'in_progress' | 'submitted'; next: string; team: string | null; complete: number; submittedAt: string | null;
-  receipt: string | null; late: boolean; step: number; evaluation: { state: string; pct: number; position?: number; startsAt?: string | null } | null;
+  receipt: string | null; late: boolean; step: number; viva: null | { status: 'not_submitted' | 'pending' | 'open' | 'in_progress' | 'done' | 'missed'; closesAt: string | null }; evaluation: { state: string; pct: number; position?: number; startsAt?: string | null } | null;
 }
 /** One row of GET /v1/student/grades. Marks only once faculty publish. */
 export interface StudentGrade { id: string; title: string; kind: string; course: string; published: boolean; submittedAt: string | null; final: number | null; max: number | null; updating: boolean }
