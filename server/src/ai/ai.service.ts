@@ -42,7 +42,7 @@ export class AiService {
       .then((b) => (b.data ?? []).filter((m) => m.active !== false).map((m) => m.id).filter((id) => !/whisper|tts|guard|embed|vision|compound/i.test(id)))
       .catch(() => { this.groqModels = null; return []; });
     const ids = await this.groqModels;
-    const prefer = [/gpt-oss-120b/, /llama-4-maverick/, /llama-3\.3-70b/, /qwen.*32b/, /gpt-oss-20b/, /llama-4-scout/, /kimi/, /llama/];
+    const prefer = [/gpt-oss-120b/, /qwen3/, /llama-4-maverick/, /llama-3\.3-70b/, /qwen.*32b/, /gpt-oss-20b/, /llama-4-scout/, /kimi/, /llama/];
     for (const re of prefer) { const id = ids.find((x) => re.test(x) && !not.includes(x)); if (id) return id; }
     return ids.find((x) => !not.includes(x)) ?? null;
   }
@@ -122,17 +122,17 @@ export class AiService {
         const err = e as Error & { status?: number };
         this.lastError.set(purpose, `${model} attempt ${attempt}: ${err.message.slice(0, 200)}`);
         await this.record(purpose, model, Date.now() - t0, false, err.message.slice(0, 300));
+        // Before the quick-call bail-out (viva questions ran in quick mode and never swapped, 9 Dec 2026). Groq retires models often: a model that doesn't exist is swapped at once for one this key can use.
+        if (viaGroq && (err.status === 404 || /does not exist|decommissioned|not found/i.test(err.message))) {
+          const tried = [...(this.groqTried ??= new Set()).add(model), this.model(slot === 'a' ? 'b' : 'a')]; // keep A and B different models (BR-24)
+          const next = await this.groqPick(tried);
+          if (next && attempt < 6) { this.log.warn(`${model} unavailable on Groq, using ${next}`); this.groqSwap.set(model, next); model = next; continue; }
+        }
         if (quick) throw err;
         // "User location is not supported" is intermittent (it depends on which outgoing address the server used): retry at once.
         const location = /location is not supported/i.test(err.message);
         const quota = err.status === 429;
         const unavailable = !location && (err.status === 404 || (err.status ?? 0) >= 500 || err.name === 'TimeoutError' || /timeout|aborted/i.test(err.message));
-        // Groq retires models often: a model that doesn't exist is swapped at once for one this key can use.
-        if (viaGroq && (err.status === 404 || /does not exist|decommissioned|not found/i.test(err.message))) {
-          const tried = [...(this.groqTried ??= new Set()).add(model)];
-          const next = await this.groqPick(tried);
-          if (next && attempt < 6) { this.log.warn(`${model} unavailable on Groq, using ${next}`); this.groqSwap.set(model, next); model = next; continue; }
-        }
         const down = unavailable && ++unavailableCount >= 2; // twice unavailable: stop waiting on this model
         // Gemini down and a Groq key is set: move this slot to its own Groq model, so models A and B stay two
         // different models and the cross-check (BR-24) still means something. Falling both slots back to the one

@@ -1,6 +1,7 @@
 'use client';
 import { VivaPanel } from '@/components/viva-panel';
 import { IntegrityPanel } from '@/components/integrity-panel';
+import { EvidenceCards } from '@/components/evidence-cards';
 import type { IntegrityReport } from '@projx/shared';
 import Link from 'next/link';
 import { use, useEffect, useMemo, useState } from 'react';
@@ -277,6 +278,7 @@ function Profile({ assessmentId, id, order, go, row, of, threshold, onClose, onC
               {d.total !== d.final && <span className="ms">{d.total} before penalties</span>}
             </div>
           </section>
+          <EvidenceCards assessmentId={assessmentId} submissionId={d.submissionId ?? null} copyingPct={d.similarityPct} threshold={d.copyingRule?.threshold ?? threshold} report={d.integrity ?? null} />
           <Reevaluate d={d} evalId={id} onChanged={async (x) => { if (x.id !== id) { await onChanged(); go(x.id); } else { setData(x); onChanged(); } }} />
           {d.flags?.map((f, i) => <div key={i} className="banner warn" role="alert" data-testid="eval-flag"><span><b>{f.code === 'INJECTION_ATTEMPT' ? 'Possible attempt to steer the AI marker.' : f.code}</b> {f.detail} The marks were not changed for this; please check them yourself.</span></div>)}
           {d.summary && <details className="psum"><summary><b>AI summary:</b> {oneLine(d.summary)}</summary><p>{readable(d.summary)}</p></details>}

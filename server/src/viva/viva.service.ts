@@ -282,11 +282,11 @@ Rules: ${follow} Never give hints, answers, feedback or marks. Never say whether
     const now = Date.now();
     const body = {
       uses: 1, expireTime: new Date(now + (lengthMin + 12) * 60_000).toISOString(), newSessionExpireTime: new Date(now + 2 * 60_000).toISOString(),
-      liveConnectConstraints: { model: `models/${env.GEMINI_LIVE_MODEL}`, config: {
-        responseModalities: ['AUDIO'], systemInstruction: { parts: [{ text: this.instructions(questions, cfg) }] },
-        inputAudioTranscription: {}, outputAudioTranscription: {}, sessionResumption: {} } },
+      // REST field is bidiGenerateContentSetup (liveConnectConstraints is the SDK's name and the API rejects it with 400).
+      bidiGenerateContentSetup: { model: `models/${env.GEMINI_LIVE_MODEL}`, generationConfig: { responseModalities: ['AUDIO'] },
+        systemInstruction: { parts: [{ text: this.instructions(questions, cfg) }] }, inputAudioTranscription: {}, outputAudioTranscription: {}, sessionResumption: {} },
     };
-    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/auth_tokens', { method: 'POST', headers: { 'x-goog-api-key': env.GEMINI_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
+    const r = await fetch('https://generativelanguage.googleapis.com/v1alpha/auth_tokens', { method: 'POST', headers: { 'x-goog-api-key': env.GEMINI_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000) });
     if (!r.ok) { this.log.warn(`live token ${r.status}: ${(await r.text()).slice(0, 300)}`); return null; }
     const t = (await r.json()) as { name?: string };
     return t.name ? { token: t.name, model: env.GEMINI_LIVE_MODEL, wsUrl: env.GEMINI_LIVE_WS } : null;
