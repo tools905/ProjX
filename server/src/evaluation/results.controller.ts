@@ -265,6 +265,36 @@ export class ResultsController {
     return this.detail(u, id);
   }
 
+  /**
+   * Faculty review deck (F-EVAL-13): confirm a criterion's mark as it stands, or flag it for a second look ("Check").
+   * A changed mark is saved through `adjust` first; this records the decision. Every decision is audited.
+   */
+  @Post('evaluations/:id/scores/:scoreId/review')
+  @Can('grade.edit')
+  async review(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('scoreId', ParseUUIDPipe) scoreId: string, @Body() body: unknown) {
+    const { decision } = parse(z.object({ decision: z.enum(['confirmed', 'flagged']) }), body);
+    const e = await this.evaluation(u, id);
+    const s = e.scores.find((x) => x.id === scoreId);
+    if (!s) throw new ApiException('NOT_FOUND', 'Score not found.', HttpStatus.NOT_FOUND);
+    const mark = s.adjusted ?? s.score;
+    if (decision === 'flagged' && !e.needsReview) await this.db.evaluation.update({ where: { id }, data: { needsReview: true } });
+    await this.db.auditLog.create({ data: { actorId: u.id, activeRole: u.activeRole, action: decision === 'confirmed' ? 'REVIEW confirmed' : 'REVIEW flagged', entityType: 'criterion_score', entityId: scoreId, statusCode: '200',
+      after: { evaluationId: id, criterion: s.name, mark, max: s.max, ai: s.score, changed: s.adjusted != null && s.adjusted !== s.score } } });
+    return this.reviewLog(u, id);
+  }
+
+  /** The review decisions on one project's criteria, newest first, with who made them. */
+  @Get('evaluations/:id/review-log')
+  @Can('grade.edit')
+  async reviewLog(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    const e = await this.evaluation(u, id);
+    const rows = await this.db.auditLog.findMany({ where: { entityType: 'criterion_score', entityId: { in: e.scores.map((s) => s.id) }, action: { startsWith: 'REVIEW ' } }, orderBy: { at: 'desc' }, take: 100 });
+    const ids = [...new Set(rows.map((r) => r.actorId).filter((x): x is string => !!x))];
+    const users = ids.length ? await this.db.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
+    return { items: rows.map((r) => ({ id: String(r.id), at: r.at, scoreId: r.entityId, decision: r.action === 'REVIEW confirmed' ? 'confirmed' as const : 'flagged' as const,
+      by: users.find((x) => x.id === r.actorId)?.name ?? 'Faculty', ...(r.after as { criterion: string; mark: number; max: number; ai: number; changed: boolean }) })) };
+  }
+
   /** Release every evaluated result to students (decision 2 Dec 2026: faculty publish the batch; afterwards they review grieved and red cases). */
   @Post('assessments/:id/results/publish')
   @Can('grade.publish')
