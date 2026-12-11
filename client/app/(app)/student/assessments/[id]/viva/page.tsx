@@ -48,7 +48,8 @@ function Viva({ id }: { id: string }) {
   if (practice && (stage === 'end' || s?.status === 'done')) return <main className="wrap">{back}<section className="card" data-testid="viva-done"><h1>Practice done</h1>
     <p style={{ marginBottom: 0 }}>That was the practice viva: it isn’t marked and your faculty don’t see it. The real viva works the same way, with questions about your own project.</p></section></main>;
   if (stage === 'end' || s?.status === 'done') return <main className="wrap">{back}<section className="card" data-testid="viva-done"><h1>Viva done</h1>
-    <p style={{ marginBottom: 0 }}>Thank you. Your answers are saved. Two AI models mark them from the transcript, and your faculty check the marks. You’ll see your viva mark when results are published.</p></section></main>;
+    <p style={{ marginBottom: 0 }}>Thank you. Your answers are saved. Two AI models mark them from the transcript, and your faculty check the marks. You’ll see your viva mark when results are published.</p></section>
+    {s?.status === 'done' ? <FixTranscript id={id} s={s} onDone={reload} /> : <EndPoll reload={reload} />}</main>;
   if (!s) return <main className="wrap">{back}<section className="card"><h1>AI viva</h1><p className="ms" style={{ marginBottom: 0 }}>Your viva opens as soon as your team submits.</p></section></main>;
   if (s.status === 'scheduled' && waiting) return <main className="wrap">{back}<section className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="viva-waiting">
     <h1 style={{ margin: 0 }}>Getting your viva ready</h1>
@@ -319,5 +320,50 @@ function LiveViva({ id, q: qs, start, stream, onEnd }: { id: string; q: string; 
         {lines.length ? lines.map((l, i) => <div key={i}><b>{l.role === 'ai' ? 'Examiner' : 'You'}:</b> {l.text}</div>) : <span className="ms">The examiner will greet you in a moment. Speak naturally; you can ask them to repeat a question.</span>}
       </div>
     </Shell>
+  );
+}
+
+/** Right after "End viva" the session may still read in_progress: reload once so the transcript fix appears. */
+function EndPoll({ reload }: { reload: () => unknown }) {
+  useEffect(() => { const t = setTimeout(reload, 1500); return () => clearTimeout(t); }, [reload]);
+  return null;
+}
+
+/**
+ * F-VIVA-08: fix speech-to-text mistakes in your own answers, once, for a short time after the viva
+ * (15 seconds per minute of viva). Marking starts when the time is up.
+ */
+function FixTranscript({ id, s, onDone }: { id: string; s: NonNullable<VivaInfo['session']>; onDone: () => unknown }) {
+  const toast = useToast();
+  const turns = s.transcript ?? [];
+  const [answers, setAnswers] = useState<string[]>(() => turns.filter((t) => t.role === 'student').map((t) => t.text));
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  if (s.edited) return <section className="card" style={{ marginTop: 12 }} data-testid="transcript-fixed"><b>Transcript fixed.</b> <span className="ms">Your corrected answers are the ones that get marked.</span></section>;
+  if (!s.editUntil || !turns.length) return null;
+  const left = Math.max(0, Math.round((new Date(s.editUntil).getTime() - now) / 1000));
+  if (!left) return <section className="card" style={{ marginTop: 12 }}><span className="ms">The time to fix your transcript is over. Your answers are being marked as they were heard.</span></section>;
+  const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  async function save() {
+    setBusy(true);
+    try { await api(`/v1/student/assessments/${id}/viva/transcript`, json('POST', { answers })); toast('Transcript fixed'); onDone(); } catch (e) { toast(errText(e)); } finally { setBusy(false); }
+  }
+  let k = -1;
+  return (
+    <section className="card" style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="transcript-fix">
+      <div className="ch"><b>Check what was heard</b><span className="pill a mono" data-testid="fix-clock">{clock} left</span></div>
+      <p className="ms" style={{ margin: 0 }}>If the speech-to-text got your words wrong, fix them here. You can do this <b>once</b>, before the time runs out. Fix mistakes only; your faculty can see what was first heard.</p>
+      {!editing ? <div><button className="btn p" onClick={() => setEditing(true)} data-testid="fix-open">Fix my transcript</button></div> : <>
+        {turns.map((t, i) => {
+          if (t.role === 'ai') return <div key={i} className="ms"><b>Examiner:</b> {t.text}</div>;
+          const j = ++k;
+          return <textarea key={i} className="in" rows={2} aria-label={`Your answer ${j + 1}`} value={answers[j] ?? ''} maxLength={4000} onChange={(e) => setAnswers((a) => a.map((x, n) => (n === j ? e.target.value : x)))} />;
+        })}
+        <div className="acts" style={{ margin: 0 }}><button className="btn" onClick={() => setEditing(false)}>Cancel</button>
+          <button className="btn p" disabled={busy} onClick={save} data-testid="fix-save">Save (only once)</button></div>
+      </>}
+    </section>
   );
 }

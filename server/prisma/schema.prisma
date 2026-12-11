@@ -1037,6 +1037,11 @@ model VivaSession {
   transcript    Json      @default("[]")
   /// storage paths of camera snapshots (no video is recorded)
   snapshots     Json      @default("[]")
+  /// F-VIVA-08: the student may fix their transcript once, until this time (viva length x 15 s); scoring waits for it
+  editUntil          DateTime? @map("edit_until") @db.Timestamptz
+  transcriptEditedAt DateTime? @map("transcript_edited_at") @db.Timestamptz
+  /// the transcript as spoken, kept when the student edits it (faculty can compare)
+  originalTranscript Json?     @map("original_transcript")
   /// null | queued | done | failed
   scoring       String?
   scoreA        Float?    @map("score_a")

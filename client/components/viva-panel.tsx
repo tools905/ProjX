@@ -9,7 +9,7 @@ interface VivaRow {
   id: string; submissionId: string; userId: string; name: string; rollNo: string | null; status: string; opensAt: string; closesAt: string;
   startedAt: string | null; endedAt: string | null; scoring: string | null; scoreA: number | null; scoreB: number | null; score: number | null;
   adjusted: number | null; adjustReason: string | null; final: number | null; red: boolean; reasoning: string | null; authorship: number | null;
-  evidence: { quote: string; question: string }[]; questions: { text: string; about?: string }[]; transcript: VivaTurn[]; snapshots: (string | null)[];
+  evidence: { quote: string; question: string }[]; questions: { text: string; about?: string }[]; transcript: VivaTurn[]; snapshots: (string | null)[]; editedAt?: string | null; originalTranscript?: VivaTurn[] | null;
 }
 const STATUS: Record<string, string> = { scheduled: 'Opens later', open: 'Open, not taken yet', in_progress: 'In progress', done: 'Taken', missed: 'Missed' };
 const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -49,6 +49,8 @@ function VivaItem({ r, assessmentId, onChanged }: { r: VivaRow; assessmentId: st
       {r.reasoning && <p style={{ margin: 0 }}>{r.reasoning}</p>}
       {r.adjustReason && <p className="ms" style={{ margin: 0 }}>Your change: {r.adjustReason}</p>}
       {r.evidence.map((e, i) => <blockquote key={i} className="quote" style={{ margin: 0 }}>“{e.quote}”{e.question && <div className="ms">{e.question}</div>}</blockquote>)}
+      {r.editedAt && <details data-testid="viva-edited"><summary className="ms"><span className="pill b">Student fixed the transcript</span> {new Date(r.editedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · see what was first heard</summary>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>{(r.originalTranscript ?? []).filter((t) => t.role === 'student').map((t, i) => <div key={i} className="ms">{i + 1}. {t.text}</div>)}</div></details>}
       {r.transcript.length > 0 && <details><summary className="ms">Transcript ({r.transcript.filter((t) => t.role === 'student').length} answers)</summary>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>{r.transcript.map((t, i) => <div key={i}><b>{t.role === 'ai' ? 'Examiner' : r.name.split(' ')[0]}:</b> {t.text}</div>)}</div></details>}
       {r.questions.length > 0 && <details><summary className="ms">Questions ({r.questions.length})</summary><ol style={{ margin: '6px 0 0' }}>{r.questions.map((q, i) => <li key={i}>{q.text}{q.about === 'clarify' && <span className="pill n" style={{ marginLeft: 6 }} title="Follows up something the AI evaluation found unclear">from the evaluation</span>}{q.about === 'faculty' && <span className="ms"> (yours)</span>}</li>)}</ol></details>}

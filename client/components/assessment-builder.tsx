@@ -535,7 +535,11 @@ function VivaSettings({ a, live, onSaved }: { a: A; live: boolean; onSaved: (d: 
                 <input type="checkbox" disabled={live} checked={v.focus.includes(f)}
                   onChange={(e) => setV({ ...v, focus: e.target.checked ? [...v.focus, f] : v.focus.filter((x) => x !== f) })} />
                 {VIVA_FOCUS_LABEL[f]}</label>))}
-          </div></fieldset>
+          </div>
+          <label style={{ display: 'block', marginTop: 8 }}><span className="lbl">Other types of question (optional, comma-separated, up to 5)</span>
+            <input className="in" disabled={live} data-testid="viva-custom-focus" aria-label="Other types of question" placeholder="e.g. Ethics and data privacy, Cost to run"
+              value={(v.customFocus ?? []).join(', ')} onChange={(e) => setV({ ...v, customFocus: e.target.value.split(',').map((x) => x.trimStart()).slice(0, 5) })}
+              onBlur={() => setV({ ...v, customFocus: (v.customFocus ?? []).map((x) => x.trim()).filter((x) => x.length >= 2) })} /></label></fieldset>
         <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
           <input type="checkbox" disabled={live} checked={v.clarify !== false} onChange={(e) => setV({ ...v, clarify: e.target.checked })} data-testid="viva-clarify" />
           <span><b>Ask about what the AI evaluation found unclear</b> <span className="ms">The viva opens once the AI has evaluated the submission, and some questions give the student a chance to explain parts the written work didn’t make clear. Students never see marks or the evaluation.</span></span>

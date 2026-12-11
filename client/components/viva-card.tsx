@@ -5,7 +5,7 @@ import { countdown } from '@/lib/format';
 
 export interface VivaInfo {
   enabled: boolean; title?: string; waiting?: 'evaluation' | null; windowHours?: number; practice?: boolean; practiceStatus?: string | null; lengthMin?: number; questions?: number; requireCamera?: boolean; weightPct?: number; mode?: 'live' | 'browser';
-  session?: { status: 'scheduled' | 'open' | 'in_progress' | 'done' | 'missed' | 'superseded'; opensAt: string; closesAt: string; consented: boolean; startedAt: string | null; endedAt: string | null; answered: number; score: number | null } | null;
+  session?: { status: 'scheduled' | 'open' | 'in_progress' | 'done' | 'missed' | 'superseded'; opensAt: string; closesAt: string; consented: boolean; startedAt: string | null; endedAt: string | null; answered: number; score: number | null; editUntil?: string | null; edited?: boolean; transcript?: { role: 'ai' | 'student'; text: string }[] } | null;
 }
 export const vivaWhen = (iso: string) => new Date(iso).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 

@@ -19,7 +19,7 @@ export default function VivaSetupPage() {
   return <RoleGate role="student"><Setup /></RoleGate>;
 }
 
-interface Status { doneToday: boolean; startedToday: boolean; nextAt: string; lastDoneAt: string | null; openVivas: { assessmentId: string; title: string; status: string; closesAt: string }[] }
+interface Status { allowed?: boolean; nextOpensAt?: string | null; doneToday: boolean; startedToday: boolean; nextAt: string; lastDoneAt: string | null; openVivas: { assessmentId: string; title: string; status: string; closesAt: string }[] }
 
 const DUMMY = [
   'Hi, I’m your AI examiner for today’s practice. To start, tell me your name and what you’re studying.',
@@ -69,7 +69,8 @@ function Setup() {
   const [popup, setPopup] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const canHear = !!speechRecognition();
-  const paused = !!st?.doneToday && mode !== 'call';
+  const locked = st?.allowed === false;
+  const paused = locked || (!!st?.doneToday && mode !== 'call');
 
   // Camera and mic (again when the chosen device changes). Stopped while paused.
   useEffect(() => {
@@ -97,6 +98,16 @@ function Setup() {
 
   if (loading && !st) return <main className="wrap"><Loading /></main>;
   if (error || !st) return <main className="wrap"><ErrorCard error={error} retry={reload} /></main>;
+  if (locked) return (
+    <main className="wrap" data-testid="viva-setup-locked">
+      <h1>Viva setup</h1>
+      <div className="card dcol" style={{ gap: 8, maxWidth: 640 }}>
+        <b>Viva setup opens 24 hours before your viva.</b>
+        <span className="ms">{st.nextOpensAt ? `It opens on ${new Date(st.nextOpensAt).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} and stays open until that viva closes.` : 'You have no viva coming up. It opens once you submit work for an assessment that has an AI viva.'}</span>
+        <span className="ms">There you can check your camera, mic and network and take a short dummy viva.</span>
+      </div>
+    </main>
+  );
 
   async function join() {
     try { await api('/v1/student/viva-setup/start', json('POST', {})); setMode('call'); }

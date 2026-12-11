@@ -18,6 +18,8 @@ export const vivaSchema = z.object({
   lengthMin: z.union([z.literal(5), z.literal(6), z.literal(8)]),
   questions: z.union([z.literal(4), z.literal(6), z.literal(8)]),
   focus: z.array(z.enum(VIVA_FOCUS)).min(1, 'Pick at least one focus.'),
+  /** Faculty's own question types, typed in next to the checkboxes (e.g. "Ethics and data privacy"). */
+  customFocus: z.array(z.string().trim().min(2).max(80)).max(5).optional(),
   requireCamera: z.boolean(),
   /** Questions the faculty wrote (from their document or typed); the AI viva asks from these first. */
   bank: z.array(z.string().trim().min(3).max(300)).max(20).optional(),

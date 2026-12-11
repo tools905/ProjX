@@ -71,9 +71,9 @@ export class QueueService implements OnModuleDestroy {
     await this.boss.schedule(name, cron, { ownerId: 'system' }, { tz: 'Asia/Kolkata' });
   }
 
-  async send<T extends object>(name: string, data: T & { ownerId: string }) {
+  async send<T extends object>(name: string, data: T & { ownerId: string }, opts?: { startAfterSec?: number }) {
     await this.start();
-    const id = await this.boss.send(name, data);
+    const id = await this.boss.send(name, data, opts?.startAfterSec ? { startAfter: Math.ceil(opts.startAfterSec) } : {});
     if (!id) throw new Error(`Could not queue ${name}`);
     return id;
   }

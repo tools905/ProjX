@@ -38,6 +38,10 @@ export class StudentVivaController {
       mode: env.GEMINI_API_KEY ? 'live' : 'browser',
       session: s && { status: s.status, opensAt: s.opensAt, closesAt: s.closesAt, consented: !!s.consentAt, startedAt: s.startedAt, endedAt: s.endedAt,
         answered: turns.filter((t) => t.role === 'student').length,
+        // F-VIVA-08: the student's own words, for the one-time fix after the viva (no marks).
+        editUntil: !s.practice && !s.transcriptEditedAt && s.editUntil && s.editUntil.getTime() > Date.now() ? s.editUntil : null,
+        edited: !!s.transcriptEditedAt,
+        transcript: !s.practice && s.status === 'done' ? turns.map((t) => ({ role: t.role, text: t.text })) : [],
         // Marks only after faculty publish (non-negotiable 2).
         score: !s.practice && a.resultsPublishedAt && s.scoring === 'done' ? (s.adjusted ?? s.score) : null },
     };
@@ -120,6 +124,30 @@ export class StudentVivaController {
     return { saved: list.length + 1 };
   }
 
+  /**
+   * F-VIVA-08: fix speech-to-text mistakes in the student's own answers, once, before `editUntil`. Only student turns
+   * change (same count, same order); the examiner's questions stay. The original is kept for faculty and the edit is audited.
+   */
+  @Post('transcript')
+  @Can('submission.create')
+  async editTranscript(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const { answers } = parse(z.object({ answers: z.array(z.string().trim().max(4000)).max(MAX_TURNS) }), body);
+    await this.work.forStudent(u, id);
+    const s = await this.viva.mine(id, u.id, false);
+    if (!s || s.status !== 'done') throw new ApiException('CONFLICT', 'You can fix the transcript only after your viva ends.', HttpStatus.CONFLICT);
+    if (s.transcriptEditedAt) throw new ApiException('CONFLICT', 'You have already fixed your transcript. It can be changed only once.', HttpStatus.CONFLICT);
+    if (!s.editUntil || s.editUntil.getTime() < Date.now()) throw new ApiException('CONFLICT', 'The time to fix your transcript is over.', HttpStatus.CONFLICT);
+    const turns = s.transcript as unknown as VivaTurn[];
+    const mine = turns.filter((t) => t.role === 'student');
+    if (answers.length !== mine.length) throw new ApiException('VALIDATION', 'Send one answer for each of your answers in the transcript.', HttpStatus.BAD_REQUEST);
+    let k = 0;
+    const next = turns.map((t) => (t.role === 'student' ? { ...t, text: answers[k++] || '(no answer)' } : t));
+    const done = await this.db.vivaSession.updateMany({ where: { id: s.id, transcriptEditedAt: null }, data: { transcript: next as unknown as Prisma.InputJsonValue, originalTranscript: turns as unknown as Prisma.InputJsonValue, transcriptEditedAt: new Date() } });
+    if (!done.count) throw new ApiException('CONFLICT', 'You have already fixed your transcript. It can be changed only once.', HttpStatus.CONFLICT);
+    await this.db.auditLog.create({ data: { actorId: u.id, activeRole: u.activeRole, action: 'VIVA transcript edited', entityType: 'viva_session', entityId: s.id, statusCode: '200', after: { changed: answers.filter((x, i) => x !== mine[i]!.text).length } } });
+    return { ok: true };
+  }
+
   @Post('finish')
   @Can('submission.create')
   async finish(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query('practice') pq?: string) {
@@ -157,7 +185,7 @@ export class FacultyVivaController {
       id: r.id, submissionId: r.submissionId, userId: r.userId, name: users.find((x) => x.id === r.userId)?.name ?? 'Student', rollNo: users.find((x) => x.id === r.userId)?.rollNo ?? null,
       status: r.status, opensAt: r.opensAt, closesAt: r.closesAt, startedAt: r.startedAt, endedAt: r.endedAt, scoring: r.scoring,
       scoreA: r.scoreA, scoreB: r.scoreB, score: r.score, adjusted: r.adjusted, adjustReason: r.adjustReason, final: r.adjusted ?? r.score, red: r.red, authorship: r.authorship,
-      reasoning: r.reasoning, evidence: r.evidence, questions: r.questions, transcript: r.transcript,
+      reasoning: r.reasoning, evidence: r.evidence, questions: r.questions, transcript: r.transcript, editedAt: r.transcriptEditedAt, originalTranscript: r.originalTranscript,
       snapshots: await Promise.all((r.snapshots as unknown as string[]).map(async (p) => (await this.work.storage.createSignedUrl(p, 600)).data?.signedUrl ?? null)),
     })));
     return { enabled: true, weightPct: cfg.weightPct, items };
@@ -207,6 +235,16 @@ export class FacultyVivaController {
 
 export { overallPct };
 
+/** F-VIVA-07 (11 Dec 2026): Viva setup is open only from this many hours before a student's viva opens until it closes. */
+export const SETUP_LEAD_HOURS = 24;
+async function setupWindow(db: Db, userId: string) {
+  const now = Date.now();
+  const s = await db.vivaSession.findMany({ where: { userId, practice: false, status: { in: ['scheduled', 'open', 'in_progress'] }, closesAt: { gt: new Date(now) } }, select: { opensAt: true, closesAt: true }, orderBy: { opensAt: 'asc' } });
+  const current = s.find((x) => x.opensAt.getTime() - SETUP_LEAD_HOURS * 3600_000 <= now);
+  const next = current ? null : s[0] ? new Date(s[0].opensAt.getTime() - SETUP_LEAD_HOURS * 3600_000) : null;
+  return { current, next };
+}
+
 /**
  * F-VIVA-06 (9 Dec 2026): Viva setup's dummy viva. Once per student per day (India time), kept on the server so a new
  * browser or a cleared cache doesn't reset it. Only when it was taken is stored: no audio, transcript or mark.
@@ -226,7 +264,9 @@ export class StudentVivaSetupController {
     // Real vivas open now, for "Hop on to your actual viva" once the dummy is done.
     const open = await this.db.vivaSession.findMany({ where: { userId: u.id, practice: false, status: { in: ['open', 'in_progress'] }, closesAt: { gt: new Date() } }, orderBy: { closesAt: 'asc' }, select: { assessmentId: true, status: true, closesAt: true } });
     const titles = await this.db.assessment.findMany({ where: { id: { in: open.map((o) => o.assessmentId) } }, select: { id: true, title: true } });
+    const win = await setupWindow(this.db, u.id);
     return {
+      allowed: !!win.current, nextOpensAt: win.next?.toISOString() ?? null,
       doneToday: !!today?.completedAt, startedToday: !!today, nextAt: nextAt.toISOString(), lastDoneAt: last?.completedAt ?? null,
       openVivas: open.map((o) => ({ assessmentId: o.assessmentId, title: titles.find((t) => t.id === o.assessmentId)?.title ?? 'Assessment', status: o.status, closesAt: o.closesAt })),
     };
@@ -237,6 +277,7 @@ export class StudentVivaSetupController {
   @Can('submission.create')
   async start(@CurrentUser() u: AuthUser, @Body() body: unknown) {
     parse(z.object({}).strict(), body ?? {});
+    if (!(await setupWindow(this.db, u.id)).current) throw new ApiException('FORBIDDEN', `Viva setup opens ${SETUP_LEAD_HOURS} hours before one of your vivas and stays open until it closes.`, HttpStatus.FORBIDDEN);
     const { day, nextAt } = istDay();
     const r = await this.db.vivaRehearsal.upsert({ where: { userId_day: { userId: u.id, day } }, create: { userId: u.id, day }, update: {} });
     if (r.completedAt) throw new ApiException('CONFLICT', `You’ve done today’s dummy viva. You can take another from ${nextAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', hour: 'numeric', minute: '2-digit' })}.`, HttpStatus.CONFLICT);
