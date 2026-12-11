@@ -2,6 +2,12 @@ import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import PgBoss from 'pg-boss';
 import { env } from '../env';
 
+/** Connection errors worth retrying: pool full (EMAXCONNSESSION / too many clients), network blips, DB restarting. */
+export function transient(e: unknown) {
+  const m = `${(e as { code?: string })?.code ?? ''} ${(e as Error)?.message ?? ''}`;
+  return /EMAXCONNSESSION|max clients|too many clients|53300|57P03|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|Connection terminated/i.test(m);
+}
+
 export type JobHandler<T> = (data: T, job: { id: string; name: string }) => Promise<unknown>;
 
 /**
@@ -12,14 +18,26 @@ export type JobHandler<T> = (data: T, job: { id: string; name: string }) => Prom
 @Injectable()
 export class QueueService implements OnModuleDestroy {
   private log = new Logger('Queue');
-  private boss = new PgBoss({ connectionString: env.DIRECT_URL, schema: 'pgboss', max: 4 });
+  private boss = new PgBoss({ connectionString: env.DIRECT_URL, schema: 'pgboss', max: Number(process.env.QUEUE_POOL) || 2 });
   private ready: Promise<void> | null = null;
   private handlers = new Map<string, JobHandler<any>>();
 
+  /**
+   * Starts pg-boss, retrying while the database refuses connections (e.g. the session pooler is full during a
+   * rolling deploy: EMAXCONNSESSION). A full pool must never crash the API on boot (11 Dec 2026 outage).
+   */
   start() {
     this.ready ??= (async () => {
       this.boss.on('error', (e) => this.log.error(e));
-      await this.boss.start();
+      for (let attempt = 1; ; attempt++) {
+        try { await this.boss.start(); break; }
+        catch (e) {
+          if (!transient(e) || attempt >= 12) { this.ready = null; throw e; }
+          const wait = Math.min(30_000, 2_000 * attempt);
+          this.log.warn(`pg-boss start failed (${(e as Error).message}); retrying in ${wait / 1000}s (attempt ${attempt})`);
+          await new Promise((r) => setTimeout(r, wait));
+        }
+      }
       this.log.log('pg-boss started');
     })();
     return this.ready;
@@ -29,7 +47,14 @@ export class QueueService implements OnModuleDestroy {
   /** `workers`: how many jobs of this queue run at the same time in this process (default 1). */
   async register<T extends object>(name: string, handler: JobHandler<T>, opts: { workers?: number } = {}) {
     this.handlers.set(name, handler);
-    await this.start();
+    try { await this.start(); }
+    catch (e) {
+      if (!transient(e)) throw e;
+      // Still no database after the retries: keep the API serving and try this queue again in the background.
+      this.log.error(`queue ${name} not started yet (${(e as Error).message}); retrying in 60s`);
+      setTimeout(() => { this.register(name, handler, opts).catch((x) => this.log.error(`queue ${name}: ${(x as Error).message}`)); }, 60_000).unref();
+      return;
+    }
     await this.createQueue(name);
     if (!env.WORKER_IN_PROCESS) return;
     for (let w = 0; w < Math.max(1, opts.workers ?? 1); w++) {
@@ -67,8 +92,14 @@ export class QueueService implements OnModuleDestroy {
 
   /** Cron schedule (pg-boss keeps one schedule per queue name, so calling this on every boot is safe). */
   async schedule(name: string, cron: string) {
-    await this.start();
-    await this.boss.schedule(name, cron, { ownerId: 'system' }, { tz: 'Asia/Kolkata' });
+    try {
+      await this.start();
+      await this.boss.schedule(name, cron, { ownerId: 'system' }, { tz: 'Asia/Kolkata' });
+    } catch (e) {
+      if (!transient(e)) throw e;
+      this.log.error(`schedule ${name} not set yet (${(e as Error).message}); retrying in 60s`);
+      setTimeout(() => { this.schedule(name, cron).catch((x) => this.log.error(`schedule ${name}: ${(x as Error).message}`)); }, 60_000).unref();
+    }
   }
 
   async send<T extends object>(name: string, data: T & { ownerId: string }, opts?: { startAfterSec?: number }) {

@@ -10,7 +10,9 @@ export type Db = PrismaClient;
  */
 function appUrl() {
   const u = new URL(env.DIRECT_URL);
-  u.searchParams.set('connection_limit', '8'); // + pg-boss's 4 stays under the session pooler's client cap
+  // Session pooler cap is 30 clients for everything (old + new instance during a deploy, local dev, scripts).
+  // 5 here + pg-boss's 2 = 7 per instance, so a rolling deploy (2 instances) still leaves room. Override with DB_POOL.
+  u.searchParams.set('connection_limit', String(Number(process.env.DB_POOL) || 5));
   u.searchParams.set('pool_timeout', '20');
   return u.toString();
 }
