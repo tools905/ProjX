@@ -101,12 +101,9 @@ function Dashboard() {
 
           <div className={one ? 'dcol' : 'grid g2'} style={{ alignItems: 'stretch', gap: 16 }}>
             <section className="xpanel rise" style={{ animationDelay: '120ms' }} data-testid="students-panel">
-              <div className="xph"><h2>Course-wise students</h2><span className="acts" style={{ display: 'flex', gap: 14, alignItems: 'center' }}><button className="lnk2" onClick={() => setBatch(true)}>+ Add a batch</button><Link className="lnk2" href={link('/faculty/reports', { tab: 'students' })}>Every student →</Link></span></div>
-              {!sections.length ? <p className="sub" style={{ margin: 0 }}>No students yet. <button className="lnk" onClick={() => setBatch(true)}>Add a batch</button></p> : (
-                <div className="dcol" style={{ gap: 4 }}>{sections.map((s) => (
-                  <div key={`${s.course}-${s.name}`} className="xsecrow"><span className="xico" style={{ width: 34, height: 34 }}><Icon n="cap" s={17} /></span><span style={{ flex: 1 }}><b>{s.name}</b><span className="ms"> · {s.course}</span></span><b className="mono">{s.students}</b></div>
-                ))}</div>
-              )}
+              <div className="xph"><h2>Students</h2><span className="acts" style={{ display: 'flex', gap: 14, alignItems: 'center' }}><button className="lnk2" onClick={() => setBatch(true)}>+ Add a batch</button><Link className="lnk2" href={link('/faculty/reports', { tab: 'students' })}>Every student →</Link></span></div>
+              {!sections.length && <p className="sub" style={{ margin: 0 }}>No students yet. <button className="lnk" onClick={() => setBatch(true)}>Add a batch</button></p>}
+              {sections.length > 0 && !notIn.length && <p className="sub" style={{ margin: 0 }}>Everyone has submitted.</p>}
               {notIn.length > 0 && <>
                 <span className="eye">Not submitted yet</span>
                 <div className="alist">{notIn.map((x) => (

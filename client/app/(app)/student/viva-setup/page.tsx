@@ -102,8 +102,8 @@ function Setup() {
     <main className="wrap" data-testid="viva-setup-locked">
       <h1>Viva setup</h1>
       <div className="card dcol" style={{ gap: 8, maxWidth: 640 }}>
-        <b>Viva setup opens 24 hours before your viva.</b>
-        <span className="ms">{st.nextOpensAt ? `It opens on ${new Date(st.nextOpensAt).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} and stays open until that viva closes.` : 'You have no viva coming up. It opens once you submit work for an assessment that has an AI viva.'}</span>
+        <b>Viva setup opens when you head to your viva.</b>
+        <span className="ms">Submit your work, then click “Head to viva” in the pop-up. Setup stays open until that viva ends.</span>
         <span className="ms">There you can check your camera, mic and network and take a short dummy viva.</span>
       </div>
     </main>

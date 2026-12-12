@@ -236,13 +236,15 @@ export class FacultyVivaController {
 export { overallPct };
 
 /** F-VIVA-07 (11 Dec 2026): Viva setup is open only from this many hours before a student's viva opens until it closes. */
-export const SETUP_LEAD_HOURS = 24;
+/**
+ * 12 Dec 2026: viva setup opens only once the student clicks "Head to viva" after submitting (an audit row), and stays
+ * open until that project's viva has ended (done, missed or closed).
+ */
 async function setupWindow(db: Db, userId: string) {
-  const now = Date.now();
-  const s = await db.vivaSession.findMany({ where: { userId, practice: false, status: { in: ['scheduled', 'open', 'in_progress'] }, closesAt: { gt: new Date(now) } }, select: { opensAt: true, closesAt: true }, orderBy: { opensAt: 'asc' } });
-  const current = s.find((x) => x.opensAt.getTime() - SETUP_LEAD_HOURS * 3600_000 <= now);
-  const next = current ? null : s[0] ? new Date(s[0].opensAt.getTime() - SETUP_LEAD_HOURS * 3600_000) : null;
-  return { current, next };
+  const live = await db.vivaSession.findMany({ where: { userId, practice: false, status: { in: ['scheduled', 'open', 'in_progress'] }, closesAt: { gt: new Date() } }, select: { id: true } });
+  if (!live.length) return { current: null };
+  const headed = await db.auditLog.findFirst({ where: { actorId: userId, action: 'VIVA head to viva', entityType: 'viva_session', entityId: { in: live.map((x) => x.id) } }, select: { id: true } });
+  return { current: headed ? live[0] : null };
 }
 
 /**
@@ -266,7 +268,7 @@ export class StudentVivaSetupController {
     const titles = await this.db.assessment.findMany({ where: { id: { in: open.map((o) => o.assessmentId) } }, select: { id: true, title: true } });
     const win = await setupWindow(this.db, u.id);
     return {
-      allowed: !!win.current, nextOpensAt: win.next?.toISOString() ?? null,
+      allowed: !!win.current, nextOpensAt: null,
       doneToday: !!today?.completedAt, startedToday: !!today, nextAt: nextAt.toISOString(), lastDoneAt: last?.completedAt ?? null,
       openVivas: open.map((o) => ({ assessmentId: o.assessmentId, title: titles.find((t) => t.id === o.assessmentId)?.title ?? 'Assessment', status: o.status, closesAt: o.closesAt })),
     };
@@ -277,10 +279,22 @@ export class StudentVivaSetupController {
   @Can('submission.create')
   async start(@CurrentUser() u: AuthUser, @Body() body: unknown) {
     parse(z.object({}).strict(), body ?? {});
-    if (!(await setupWindow(this.db, u.id)).current) throw new ApiException('FORBIDDEN', `Viva setup opens ${SETUP_LEAD_HOURS} hours before one of your vivas and stays open until it closes.`, HttpStatus.FORBIDDEN);
+    if (!(await setupWindow(this.db, u.id)).current) throw new ApiException('FORBIDDEN', 'Viva setup opens when you head to your viva after submitting, and stays open until that viva ends.', HttpStatus.FORBIDDEN);
     const { day, nextAt } = istDay();
     const r = await this.db.vivaRehearsal.upsert({ where: { userId_day: { userId: u.id, day } }, create: { userId: u.id, day }, update: {} });
     if (r.completedAt) throw new ApiException('CONFLICT', `You’ve done today’s dummy viva. You can take another from ${nextAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', hour: 'numeric', minute: '2-digit' })}.`, HttpStatus.CONFLICT);
+    return { ok: true };
+  }
+
+  /** "Head to viva" after submitting: unlocks viva setup until this project's viva ends. Logged; repeat clicks are no-ops. */
+  @Post('head')
+  @Can('submission.create')
+  async head(@CurrentUser() u: AuthUser, @Body() body: unknown) {
+    const { assessmentId } = parse(z.object({ assessmentId: z.string().uuid() }).strict(), body);
+    const s = await this.db.vivaSession.findFirst({ where: { userId: u.id, assessmentId, practice: false, status: { in: ['scheduled', 'open', 'in_progress'] } }, orderBy: { opensAt: 'desc' }, select: { id: true } });
+    if (!s) throw new ApiException('NOT_FOUND', 'No viva is waiting for this assessment.', HttpStatus.NOT_FOUND);
+    const done = await this.db.auditLog.findFirst({ where: { actorId: u.id, action: 'VIVA head to viva', entityType: 'viva_session', entityId: s.id }, select: { id: true } });
+    if (!done) await this.db.auditLog.create({ data: { actorId: u.id, activeRole: u.activeRole, action: 'VIVA head to viva', entityType: 'viva_session', entityId: s.id, statusCode: '200', after: { assessmentId } } });
     return { ok: true };
   }
 

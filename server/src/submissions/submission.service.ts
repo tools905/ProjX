@@ -54,7 +54,9 @@ export class SubmissionService implements OnModuleInit {
     if (a.mode === 'team' && !team) throw new ApiException('CONFLICT', 'Join or create a team first. Your team submits together.', HttpStatus.CONFLICT);
     const ownerKey = team?.id ?? u.id;
     let s = await this.db.submission.findUnique({ where: { assessmentId_ownerKey: { assessmentId, ownerKey } }, include: subInclude });
-    if (!s && create) s = await this.db.submission.upsert({ where: { assessmentId_ownerKey: { assessmentId, ownerKey } }, create: { assessmentId, ownerKey, teamId: team?.id ?? null, userId: team ? null : u.id }, update: {}, include: subInclude });
+    // Two first loads at once both reach the upsert; the loser gets P2002 (unique), so read the winner's row (12 Dec 2026).
+    if (!s && create) s = await this.db.submission.upsert({ where: { assessmentId_ownerKey: { assessmentId, ownerKey } }, create: { assessmentId, ownerKey, teamId: team?.id ?? null, userId: team ? null : u.id }, update: {}, include: subInclude })
+      .catch(async (e: { code?: string }) => { if (e?.code !== 'P2002') throw e; return this.db.submission.findUniqueOrThrow({ where: { assessmentId_ownerKey: { assessmentId, ownerKey } }, include: subInclude }); });
     return { a, team, s: s! };
   }
 

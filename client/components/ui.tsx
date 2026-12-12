@@ -57,3 +57,14 @@ export function ErrorCard({ error, retry }: { error: unknown; retry?: () => void
 export function Field({ label, id, children, hint }: { label: string; id: string; children: React.ReactNode; hint?: string }) {
   return <div><label className="lbl" htmlFor={id}>{label}</label>{children}{hint && <small className="ms" style={{ display: 'block', marginTop: 4 }}>{hint}</small>}</div>;
 }
+
+// ---------- info icon (12 Dec 2026): long help text sits behind an "i", shown on hover, focus or click ----------
+export function Info({ children, label = 'More information' }: { children: React.ReactNode; label?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="infoi" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <button type="button" aria-label={label} aria-expanded={open} onClick={(e) => { e.preventDefault(); setOpen(!open); }} onBlur={() => setOpen(false)}>i</button>
+      {open && <span role="tooltip" className="infotip">{children}</span>}
+    </span>
+  );
+}

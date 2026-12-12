@@ -251,3 +251,23 @@ select.xsel{appearance:none;-webkit-appearance:none;background-image:url("data:i
 [data-testid="batch-table"] td:first-child b{white-space:normal}
 [data-testid="batch-table"] td:last-child{text-align:center}
 .xph button.lnk2{background:none;border:0;padding:0;font:inherit;font-size:13px;cursor:pointer}
+
+/* 12 Dec 2026: info icon, batch dropdown, viva settings */
+.infoi{position:relative;display:inline-flex;vertical-align:middle;margin-left:6px}
+.infoi>button{width:18px;height:18px;border-radius:50%;border:1px solid var(--line,#ccc);background:var(--s1,#fff);font:italic 600 11px/1 Georgia,serif;color:var(--mu,#666);cursor:pointer;padding:0}
+.infoi>button:hover,.infoi>button[aria-expanded=true]{color:var(--ink,#111);border-color:currentColor}
+.infotip{position:absolute;z-index:40;left:50%;top:24px;transform:translateX(-50%);width:280px;padding:10px 12px;border-radius:8px;background:var(--ink,#111);color:#fff;font-size:12.5px;line-height:1.45;font-weight:400;box-shadow:0 6px 24px rgba(0,0,0,.18)}
+.bdrop{position:relative}
+.bdrop>summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center}
+.bdrop>summary::-webkit-details-marker{display:none}
+.bdrop>summary::after{content:"▾";opacity:.6}
+.bdrop .bmenu{position:absolute;z-index:30;left:0;right:0;top:calc(100% + 4px);background:var(--s1,#fff);border:1px solid var(--line,#ddd);border-radius:10px;padding:6px;box-shadow:0 8px 24px rgba(0,0,0,.12);max-height:280px;overflow:auto}
+.bdrop .bmenu label{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:6px;cursor:pointer}
+.bdrop .bmenu label:hover{background:var(--s2,#f4f4f4)}
+.vgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 16px;align-items:end}
+.vgrid>label{display:flex;flex-direction:column;gap:6px}
+@media (max-width:900px){.vgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.vsec{display:flex;flex-direction:column;gap:8px;padding-top:14px;border-top:1px solid var(--line,#e5e5e5)}
+.vsec>.lbl{display:flex;align-items:center;margin:0}
+.vchk{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px 16px}
+.vchk label{display:flex;gap:8px;align-items:center}

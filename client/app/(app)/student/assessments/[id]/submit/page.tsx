@@ -39,6 +39,7 @@ export default function SubmitPage({ params }: { params: Promise<{ id: string }>
 function Submit({ id }: { id: string }) {
   const base = `/v1/student/assessments/${id}/submission`;
   const { data: v, error, loading, reload, setData } = useApi<View>(base);
+  const [headTo, setHeadTo] = useState(false);
   // Teammates work on the same submission: pick up their changes when coming back to the tab; follow processing until it settles.
   useEffect(() => { const f = () => reload(); window.addEventListener('focus', f); return () => window.removeEventListener('focus', f); }, [reload]);
   // Team drafts: pick up teammates' edits every few seconds (inputs being edited keep their local text).
@@ -61,20 +62,43 @@ function Submit({ id }: { id: string }) {
   const team = v.assessment.mode === 'team';
   return (
     <main className="wrap">
+      {headTo && <HeadToViva id={id} onClose={() => setHeadTo(false)} />}
       <Link className="back" href={`/student/assessments/${id}`}>← {v.assessment.title}</Link>
       <div className="head"><div><h1>{v.status === 'submitted' ? 'Submitted' : v.receipt ? 'Replace your submission' : 'Submit your work'}</h1>
         <p className="sub">{v.assessment.course} · due {when(v.assessment.dueAt)}{team ? ` · your team submits once, together` : ''}</p></div></div>
       {v.needsUpdate && <div className="banner warn" role="alert" data-testid="needs-update"><span><b>Update needed.</b> Your faculty now asks for something new. Your earlier receipt still counts, but please add it and submit again.</span></div>}
       {v.assessment.window.text && v.status === 'draft' && <div className={`banner ${v.assessment.window.state === 'late' ? 'warn' : ''}`} role="status"><span>{v.assessment.window.text}</span></div>}
-      {v.status === 'submitted' ? <Receipt v={v} base={base} setData={setData} /> : <Form v={v} base={base} setData={setData} reload={reload} />}
+      {v.status === 'submitted' ? <Receipt v={v} base={base} setData={setData} /> : <Form v={v} base={base} setData={setData} reload={reload} onViva={() => setHeadTo(true)} />}
     </main>
   );
 }
 
-// ---------------- the form ----------------
-function Form({ v, base, setData, reload }: { v: View; base: string; setData: (d: View) => void; reload: () => void }) {
-  const toast = useToast();
+/** After submitting (12 Dec 2026): the student heads to the viva. That click is what opens viva setup for this project. */
+function HeadToViva({ id, onClose }: { id: string; onClose: () => void }) {
   const router = useRouter();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  async function go() {
+    setBusy(true);
+    try { await api('/v1/student/viva-setup/head', json('POST', { assessmentId: id })); router.push(`/student/assessments/${id}/viva?from=submit`); }
+    catch (e) { toast(errText(e)); setBusy(false); }
+  }
+  return (
+    <Modal title="Submitted. Head to your viva" onClose={onClose}>
+      <div data-testid="head-to-viva" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <p className="sub" style={{ margin: 0 }}>Your work is in. The AI viva opens as soon as the AI has read your submission. Viva setup unlocks now and stays open until this viva ends.</p>
+        <div className="acts" style={{ margin: 0 }}>
+          <button className="btn" onClick={onClose}>Later</button>
+          <button className="btn p" disabled={busy} onClick={go} data-testid="head-to-viva-go">{busy ? 'Opening…' : 'Head to viva'}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ---------------- the form ----------------
+function Form({ v, base, setData, reload, onViva }: { v: View; base: string; setData: (d: View) => void; reload: () => void; onViva: () => void }) {
+  const toast = useToast();
   const [busy, setBusy] = useState(false);
   const team = v.assessment.mode === 'team';
   const me = v.members.find((m) => m.you)!;
@@ -102,9 +126,9 @@ function Form({ v, base, setData, reload }: { v: View; base: string; setData: (d
     setBusy(false);
     if (!d) return;
     toast('Submitted. Your receipt is on its way by email.');
-    // F-VIVA-05: with the AI viva on, go straight to it; it opens there as soon as the AI has evaluated the work.
+    // 12 Dec 2026: with the AI viva on, a "Head to viva" pop-up; clicking it opens viva setup and the viva.
     const viva = await api<{ enabled: boolean }>(`/v1/student/assessments/${d.assessment.id}/viva`).catch(() => null);
-    if (viva?.enabled) { router.push(`/student/assessments/${d.assessment.id}/viva?from=submit`); return; }
+    if (viva?.enabled) { onViva(); return; }
     window.scrollTo({ top: 0 });
   }
   return (
@@ -354,7 +378,7 @@ function Receipt({ v, base, setData }: { v: View; base: string; setData: (d: Vie
             <p style={{ margin: 0 }}><b>{t}{s === 'd' ? ' ✓' : ''}</b><span className={s === 'f' ? 't-r' : ''}>{d}</span></p></div>)}</div>
           {v.processing === 'failed' && <p className="t-r" style={{ margin: 0 }}>Please replace your submission and upload the file again.</p>}
           {ev && ev.state === 'running' && <div data-testid="eval-progress"><progress max={100} value={ev.pct} aria-label="AI evaluation progress" style={{ width: '100%' }} /><div className="ms">AI evaluation {ev.pct}%</div></div>}
-          {(vs?.status === 'open' || vs?.status === 'in_progress') && <Link className="btn p" href={`/student/assessments/${v.assessment.id}/viva`} data-testid="receipt-viva">{vs.status === 'in_progress' ? 'Rejoin your viva' : 'Take your AI viva'}</Link>}
+          {(vs?.status === 'open' || vs?.status === 'in_progress') && <Link className="btn p" href={`/student/assessments/${v.assessment.id}/viva`} data-testid="receipt-viva" onClick={() => { void api('/v1/student/viva-setup/head', json('POST', { assessmentId: v.assessment.id })).catch(() => null); }}>{vs.status === 'in_progress' ? 'Rejoin your viva' : 'Take your AI viva'}</Link>}
           {ev?.published && <a className="btn p" href={`/student/grades/${v.assessment.id}`}>Check results</a>}
         </section>
       </div>

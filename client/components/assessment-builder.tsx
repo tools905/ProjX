@@ -7,7 +7,7 @@ import { api, ApiFailure } from '@/lib/api';
 import { json, useApi } from '@/lib/hooks';
 import { DeliverablesEditor, type Item as Deliverable } from './deliverables-editor';
 import { Suggest, useSuggestions } from './suggest';
-import { ErrorCard, Field, Loading, Modal, errText, useToast } from './ui';
+import { ErrorCard, Field, Info, Loading, Modal, errText, useToast } from './ui';
 
 interface Level { label: string; points: number; descriptor: string }
 interface Crit { name: string; description: string; marks: number; weightPct: number; courseOutcomeId: string | null; levels: Level[] | null; guide?: Record<string, string> }
@@ -162,17 +162,29 @@ function Basics({ a, live, patch, reload, onSaved }: { a: A; live: boolean; patc
           ))}
         </div>
       </fieldset>
-      <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend className="lbl">Who gets it (sections or batches)</legend>
+      <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend className="lbl">Student batch</legend>
         {!live && <div className="ms" style={{ display: 'flex', gap: 12, marginBottom: 6 }}>
           <span style={{ flex: 1 }}>{a.sections.some((x) => x.chosen) ? `${a.sections.filter((x) => x.chosen).reduce((n, x) => n + x.students, 0)} students will get this.` : 'Pick who gets this assessment.'}</span>
           <button type="button" className="lnk" style={{ background: 'none', border: 0, padding: 0 }} onClick={() => patch({ sectionIds: a.sections.map((x) => x.id) }, true)}>All</button>
           <button type="button" className="lnk" style={{ background: 'none', border: 0, padding: 0 }} onClick={() => patch({ sectionIds: [] }, true)}>None</button>
         </div>}
-        <div className="chips">{a.sections.map((s) => {
+        {(() => {
           const ids = a.sections.filter((x) => x.chosen).map((x) => x.id);
-          return <button type="button" key={s.id} className={`chip ${s.chosen ? 'on' : ''}`} aria-pressed={s.chosen} disabled={live}
-            onClick={() => patch({ sectionIds: s.chosen ? ids.filter((x) => x !== s.id) : [...ids, s.id] }, true)}>{s.name} ({s.students})</button>;
-        })}</div>
+          const chosen = a.sections.filter((x) => x.chosen);
+          return (
+            <details className="bdrop" data-testid="batch-select">
+              <summary className="in" aria-label="Choose student batches">{chosen.length ? chosen.map((x) => x.name).join(', ') : 'Select student batches'}</summary>
+              <div className="bmenu" role="listbox" aria-multiselectable="true">
+                {!a.sections.length && <span className="ms" style={{ padding: 8, display: 'block' }}>No batches yet. Add one from the dashboard.</span>}
+                {a.sections.map((s) => (
+                  <label key={s.id}><input type="checkbox" disabled={live} checked={s.chosen}
+                    onChange={() => patch({ sectionIds: s.chosen ? ids.filter((x) => x !== s.id) : [...ids, s.id] }, true)} />
+                    <span style={{ flex: 1 }}>{s.name}</span><span className="ms mono">{s.students} students</span></label>
+                ))}
+              </div>
+            </details>
+          );
+        })()}
       </fieldset>
       {a.mode === 'team' && (
         <div className="grid g2">
@@ -449,7 +461,7 @@ function PublishStep({ a, live, onPublished, beforePublish }: { a: A; live: bool
         <div><span>Marked on</span><b>{a.criteria.length} criteria, out of {a.totalMarks}</b></div>
         <div><span>Judged against</span><b>{[a.understanding.guidelinesFile && 'Project guidelines', a.understanding.syllabusFile && 'Syllabus', 'Rubric'].filter(Boolean).join(', ')}</b></div>
       </div>
-      <p className="ms" style={{ margin: 0 }}>As soon as each project is submitted, the AI marks it on its own against your rubric{OUTCOMES_ENABLED ? ', its course outcomes,' : ''} and the project guidelines and syllabus you uploaded. Each student gets a mark and a written reason for every criterion. You review the ranking and publish results.</p>
+      <p className="ms" style={{ margin: 0, display: 'flex', alignItems: 'center' }}>How AI marking works<Info>As soon as each project is submitted, the AI marks it on its own against your rubric{OUTCOMES_ENABLED ? ', its course outcomes,' : ''} and the project guidelines and syllabus you uploaded. Each student gets a mark and a written reason for every criterion. You review the ranking and publish results.</Info></p>
       {!live && (
         <div className="card" style={{ background: 'var(--s2)' }} data-testid="checklist">
           {blockers.length ? (
@@ -498,6 +510,7 @@ function VivaSettings({ a, live, onSaved }: { a: A; live: boolean; onSaved: (d: 
   const toast = useToast();
   const [v, setV] = useState<VivaConfig>({ enabled: false, weightPct: 20, teamFocus: 'own_and_project', windowHours: 24, ...a.viva });
   const [bank, setBank] = useState((a.viva.bank ?? []).join('\n'));
+  const [newType, setNewType] = useState('');
   const [busy, setBusy] = useState(false);
   const dirty = JSON.stringify({ ...v, bank: undefined }) !== JSON.stringify({ enabled: false, weightPct: 20, teamFocus: 'own_and_project', windowHours: 24, ...a.viva, bank: undefined }) || bank !== (a.viva.bank ?? []).join('\n');
   async function save() {
@@ -508,14 +521,23 @@ function VivaSettings({ a, live, onSaved }: { a: A; live: boolean; onSaved: (d: 
       onSaved(await api<A>(`/v1/assessments/${a.id}/viva`, json('PUT', { ...v, instructions: v.instructions?.trim() || undefined, bank: lines })));
     } catch (e) { toast(errText(e)); } finally { setBusy(false); }
   }
+  const custom = v.customFocus ?? [];
+  const addType = () => {
+    const t = newType.trim();
+    if (t.length < 2) return;
+    if (custom.length >= 5) { toast('Up to 5 of your own types.'); return; }
+    if (!custom.some((x) => x.toLowerCase() === t.toLowerCase())) setV({ ...v, customFocus: [...custom, t.slice(0, 80)] });
+    setNewType('');
+  };
   return (
-    <div className="card" style={{ background: 'var(--s2)', display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="viva-settings">
+    <div className="card" style={{ background: 'var(--s2)', display: 'flex', flexDirection: 'column', gap: 16 }} data-testid="viva-settings">
       <label style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
         <input type="checkbox" checked={!!v.enabled} disabled={live} onChange={(e) => setV({ ...v, enabled: e.target.checked })} />
-        <span><b>AI viva</b> <span className="ms">A spoken viva opens for each student as soon as the AI has evaluated their submission. Camera on, one attempt.</span></span>
+        <b>AI viva</b>
+        <Info label="About the AI viva">A spoken viva opens for each student as soon as the AI has evaluated their submission. Camera on, one attempt.</Info>
       </label>
       {v.enabled && <>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(160px,1fr))', gap: 12 }}>
+        <div className="vgrid">
           <label><span className="lbl">Share of each student’s mark</span>
             <select aria-label="Share of each student’s mark" className="in" disabled={live} value={v.weightPct} onChange={(e) => setV({ ...v, weightPct: Number(e.target.value) })}>{[10, 15, 20, 25, 30, 40, 50].map((x) => <option key={x} value={x}>{x}%</option>)}</select></label>
           <label><span className="lbl">Open for (after submitting)</span>
@@ -524,39 +546,42 @@ function VivaSettings({ a, live, onSaved }: { a: A; live: boolean; onSaved: (d: 
             <select aria-label="Length" className="in" disabled={live} value={v.lengthMin} onChange={(e) => setV({ ...v, lengthMin: Number(e.target.value) as VivaConfig['lengthMin'] })}>{[5, 6, 8].map((x) => <option key={x} value={x}>{x} minutes</option>)}</select></label>
           <label><span className="lbl">Questions</span>
             <select aria-label="Questions" className="in" disabled={live} value={v.questions} onChange={(e) => setV({ ...v, questions: Number(e.target.value) as VivaConfig['questions'] })}>{[4, 6, 8].map((x) => <option key={x} value={x}>{x}</option>)}</select></label>
-          {a.mode === 'team' && <label><span className="lbl">Team members are asked about</span>
-            <select aria-label="Team members are asked about" className="in" disabled={live} value={v.teamFocus} onChange={(e) => setV({ ...v, teamFocus: e.target.value as VivaConfig['teamFocus'] })}>
-              <option value="own_and_project">The parts they built + the whole project</option><option value="project">The whole project only</option></select></label>}
-        </div>
-        <fieldset style={{ border: 0, padding: 0, margin: 0 }} data-testid="viva-focus"><legend className="lbl">Types of question the AI asks (pick at least one)</legend>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px' }}>
-            {VIVA_FOCUS.filter((f) => f !== 'own_part' || a.mode === 'team').map((f) => (
-              <label key={f} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                <input type="checkbox" disabled={live} checked={v.focus.includes(f)}
-                  onChange={(e) => setV({ ...v, focus: e.target.checked ? [...v.focus, f] : v.focus.filter((x) => x !== f) })} />
-                {VIVA_FOCUS_LABEL[f]}</label>))}
-          </div>
-          <label style={{ display: 'block', marginTop: 8 }}><span className="lbl">Other types of question (optional, comma-separated, up to 5)</span>
-            <input className="in" disabled={live} data-testid="viva-custom-focus" aria-label="Other types of question" placeholder="e.g. Ethics and data privacy, Cost to run"
-              value={(v.customFocus ?? []).join(', ')} onChange={(e) => setV({ ...v, customFocus: e.target.value.split(',').map((x) => x.trimStart()).slice(0, 5) })}
-              onBlur={() => setV({ ...v, customFocus: (v.customFocus ?? []).map((x) => x.trim()).filter((x) => x.length >= 2) })} /></label></fieldset>
-        <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-          <input type="checkbox" disabled={live} checked={v.clarify !== false} onChange={(e) => setV({ ...v, clarify: e.target.checked })} data-testid="viva-clarify" />
-          <span><b>Ask about what the AI evaluation found unclear</b> <span className="ms">The viva opens once the AI has evaluated the submission, and some questions give the student a chance to explain parts the written work didn’t make clear. Students never see marks or the evaluation.</span></span>
-        </label>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: 12 }}>
           <label><span className="lbl">Difficulty</span>
             <select aria-label="Difficulty" className="in" disabled={live} value={v.difficulty ?? 'standard'} onChange={(e) => setV({ ...v, difficulty: e.target.value as VivaConfig['difficulty'] })}>
               {VIVA_DIFFICULTY.map((d) => <option key={d} value={d}>{VIVA_DIFFICULTY_LABEL[d]}</option>)}</select></label>
           <label><span className="lbl">Follow-ups after a vague answer</span>
             <select aria-label="Follow-ups after a vague answer" className="in" disabled={live} value={v.followUps ?? 1} onChange={(e) => setV({ ...v, followUps: Number(e.target.value) as VivaConfig['followUps'] })}>
               <option value={0}>None</option><option value={1}>Up to 1 per question</option><option value={2}>Up to 2 per question</option></select></label>
+          {a.mode === 'team' && <label style={{ gridColumn: 'span 2' }}><span className="lbl">Team members are asked about</span>
+            <select aria-label="Team members are asked about" className="in" disabled={live} value={v.teamFocus} onChange={(e) => setV({ ...v, teamFocus: e.target.value as VivaConfig['teamFocus'] })}>
+              <option value="own_and_project">The parts they built + the whole project</option><option value="project">The whole project only</option></select></label>}
         </div>
-        <label><span className="lbl">Guidance for the AI examiner (optional)</span>
+        <fieldset className="vsec" style={{ border: 0, margin: 0, paddingLeft: 0, paddingRight: 0, paddingBottom: 0 }} data-testid="viva-focus">
+          <legend className="lbl" style={{ float: 'left', width: '100%' }}>Types of question the AI asks<Info>Pick at least one. Add your own types below; the AI writes questions of those types too.</Info></legend>
+          <div className="vchk">
+            {VIVA_FOCUS.filter((f) => f !== 'own_part' || a.mode === 'team').map((f) => (
+              <label key={f}><input type="checkbox" disabled={live} checked={v.focus.includes(f)}
+                onChange={(e) => setV({ ...v, focus: e.target.checked ? [...v.focus, f] : v.focus.filter((x) => x !== f) })} />{VIVA_FOCUS_LABEL[f]}</label>))}
+            <label><input type="checkbox" disabled={live} checked={v.clarify !== false} onChange={(e) => setV({ ...v, clarify: e.target.checked })} data-testid="viva-clarify" />
+              What the AI evaluation found unclear<Info>Some questions give the student a chance to explain parts the written work didn’t make clear. Students never see marks or the evaluation.</Info></label>
+          </div>
+          {custom.length > 0 && <div className="chips" data-testid="viva-custom-list">{custom.map((t) => (
+            <span key={t} className="chip on">{t}{!live && <button type="button" aria-label={`Remove ${t}`} onClick={() => setV({ ...v, customFocus: custom.filter((x) => x !== t) })} style={{ marginLeft: 6, background: 'none', border: 0, cursor: 'pointer', color: 'inherit' }}>×</button>}</span>))}</div>}
+          {!live && <div style={{ display: 'flex', gap: 8, maxWidth: 520 }}>
+            <input className="in" style={{ flex: 1 }} data-testid="viva-custom-focus" aria-label="Add your own type of question" placeholder="Add your own type, e.g. Ethics and data privacy" maxLength={80}
+              value={newType} onChange={(e) => setNewType(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addType(); } }} />
+            <button type="button" className="btn" data-testid="viva-custom-add" disabled={newType.trim().length < 2 || custom.length >= 5} onClick={addType}>Add type</button>
+          </div>}
+        </fieldset>
+        <div className="vsec">
+          <span className="lbl">Guidance for the AI examiner (optional)<Info>e.g. focus on the retrieval step and how they evaluated it, or keep the English simple.</Info></span>
           <textarea className="in" rows={2} maxLength={1000} disabled={live} value={v.instructions ?? ''} onChange={(e) => setV({ ...v, instructions: e.target.value })} aria-label="Guidance for the AI examiner"
-            placeholder="e.g. Focus on the retrieval step and how they evaluated it. Keep the English simple." /></label>
-        <label><span className="lbl">Your own viva questions (optional, one per line). The AI asks these first, then writes the rest from each submission.</span>
-          <textarea className="in" rows={4} disabled={live} value={bank} onChange={(e) => setBank(e.target.value)} placeholder={'Why did you choose this model?\nHow do you flag low-confidence fields?'} /></label>
+            placeholder="e.g. Focus on the retrieval step and how they evaluated it." />
+        </div>
+        <div className="vsec">
+          <span className="lbl">Your own viva questions (optional)<Info>One per line. The AI asks these first, then writes the rest from each submission.</Info></span>
+          <textarea className="in" rows={4} disabled={live} value={bank} onChange={(e) => setBank(e.target.value)} aria-label="Your own viva questions" placeholder={'Why did you choose this model?\nHow do you flag low-confidence fields?'} />
+        </div>
       </>}
       {!live && dirty && <div className="acts" style={{ margin: 0 }}><button className="btn p" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save viva settings'}</button></div>}
       {live && <span className="ms">Viva settings are locked once students can see the assessment.</span>}
