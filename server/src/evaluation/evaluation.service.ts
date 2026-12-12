@@ -227,6 +227,8 @@ export class EvaluationService implements OnModuleInit {
   async onModuleInit() {
     await this.q.register<{ evaluationId: string }>('eval.project', (d) => this.runProject(d.evaluationId), { workers: env.EVAL_MAX_PARALLEL });
     await this.q.register<{ assessmentId: string }>('eval.similarity', (d) => this.similarity(d.assessmentId));
+    await this.q.register('eval.requeue', () => this.requeueOrphans());
+    await this.q.schedule('eval.requeue', '*/5 * * * *').catch((x) => this.log.warn(`eval.requeue schedule: ${(x as Error).message}`));
     // At the deadline: evaluate every submitted project of the assessment (nothing submitted = nothing to do).
     await this.q.register<{ assessmentId: string }>('eval.deadline', async (d) => {
       const subs = await this.db.submission.count({ where: { assessmentId: d.assessmentId, versions: { some: {} } } });
@@ -249,7 +251,12 @@ export class EvaluationService implements OnModuleInit {
       const v = s.versions[0]!;
       const cur = await this.db.evaluation.findFirst({ where: { submissionId: s.id, current: true } });
       // Already evaluated (or being evaluated) on this version and these rules: nothing to do. Retry-safe.
-      if (cur && cur.version === v.number && cur.truthVersion === t.version && cur.state !== 'failed') continue;
+      if (cur && cur.version === v.number && cur.truthVersion === t.version && cur.state !== 'failed') {
+        // A row left "queued" with no job behind it (the job was lost, e.g. the DB connection dropped between the insert
+        // and the send) would never run: send its job again. runProject skips finished work, so this is retry-safe.
+        if (cur.state === 'queued' && !(await this.hasJob(cur.id))) { await this.q.send('eval.project', { evaluationId: cur.id, ownerId: userId }); queued++; }
+        continue;
+      }
       await this.db.evaluation.updateMany({ where: { submissionId: s.id, current: true }, data: { current: false } });
       // Same submitted version: a copying penalty faculty cleared stays cleared (it was lost on every re-mark before, 6 Dec 2026).
       const keepCopying = cur && cur.version === v.number ? { copyingClearedBy: cur.copyingClearedBy, copyingClearedReason: cur.copyingClearedReason, similarityPct: cur.similarityPct, penaltyPct: cur.copyingClearedBy ? 0 : cur.penaltyPct } : {};
@@ -267,6 +274,21 @@ export class EvaluationService implements OnModuleInit {
    */
   private async vivaReady(submissionId: string) {
     await this.q.send('viva.afterEval', { submissionId, ownerId: 'system' }).catch((x) => this.log.warn(`viva.afterEval queue: ${(x as Error).message}`));
+  }
+
+  /** Whether an eval.project job for this evaluation is waiting, running or retrying in pg-boss. */
+  private async hasJob(evaluationId: string) {
+    const r = await this.db.$queryRaw<{ n: bigint }[]>`select count(*)::bigint n from pgboss.job where name = 'eval.project' and state in ('created', 'retry', 'active') and data->>'evaluationId' = ${evaluationId}`;
+    return Number(r[0]?.n ?? 0) > 0;
+  }
+
+  /** Every 5 minutes: evaluations stuck in "queued" for over 10 minutes with no job get their job sent again (12 Dec 2026). */
+  async requeueOrphans() {
+    const stuck = await this.db.evaluation.findMany({ where: { state: 'queued', current: true, createdAt: { lt: new Date(Date.now() - 10 * 60_000) } }, select: { id: true }, take: 200 });
+    let n = 0;
+    for (const e of stuck) if (!(await this.hasJob(e.id))) { await this.q.send('eval.project', { evaluationId: e.id, ownerId: 'system' }); n++; }
+    if (n) this.log.warn(`re-queued ${n} orphaned evaluation(s)`);
+    return { requeued: n };
   }
 
   /** Queue one evaluation (e.g. a re-evaluation with a faculty comment). */

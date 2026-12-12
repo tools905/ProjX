@@ -49,12 +49,18 @@ export function referenceTitle(ref: string): string {
   return (parts[0] ?? afterYear).replace(/\s+/g, ' ').slice(0, 250);
 }
 
-/** Word-overlap similarity of two titles (0..1): shared words / words of the shorter one. */
+/**
+ * Word-overlap similarity of two titles (0..1): shared words / words of the shorter one, but only when the shared words
+ * are also at least half of the longer one. Otherwise a short title inside a long unrelated one ("Information Dashboard
+ * Design" in "Integrating Information Governance as the Foundation for Information Dashboard Design Ontology") counted
+ * as the same work (12 Dec 2026).
+ */
 export function titleSimilarity(a: string, b: string): number {
   const A = new Set(words(a).filter((w) => w.length > 2)), B = new Set(words(b).filter((w) => w.length > 2));
   if (!A.size || !B.size) return 0;
   let n = 0; for (const w of A) if (B.has(w)) n++;
-  return n / Math.min(A.size, B.size);
+  const ofLonger = n / Math.max(A.size, B.size);
+  return ofLonger >= 0.5 ? n / Math.min(A.size, B.size) : ofLonger;
 }
 
 /**
@@ -63,7 +69,8 @@ export function titleSimilarity(a: string, b: string): number {
  */
 export function probeSentences(text: string, n = 5): string[] {
   // Split at every sentence end (a sentence followed by code must not merge with the code).
-  const sentences = text.replace(/\s+/g, ' ').split(/(?<=[.!?;])\s+/);
+  // Long sentences (often the copied ones, e.g. a Wikipedia lead) are searched by their first 30 words, not skipped (12 Dec 2026).
+  const sentences = text.replace(/\s+/g, ' ').split(/(?<=[.!?;])\s+/).map((s) => { const w = s.trim().split(' '); return w.length > 40 ? w.slice(0, 30).join(' ') : s; });
   const ok = sentences.map((s) => s.trim()).filter((s) => {
     const w = s.split(' ');
     return w.length >= 14 && w.length <= 40 && !/[{};=<>]|\bfunction\b|\bimport\b|\bdef\b|https?:\/\//.test(s) && !/\b10\.\d{4,9}\//.test(s) && /^[A-Z]/.test(s);

@@ -33,6 +33,9 @@ Not a reference line at all, but long enough to be picked up by mistake.`;
   it('compares titles by shared words', () => {
     expect(titleSimilarity('Attention is all you need', 'Attention Is All You Need')).toBe(1);
     expect(titleSimilarity('Attention is all you need', 'Deep residual learning')).toBe(0);
+    // A short title inside a long unrelated one is not the same work (12 Dec 2026).
+    expect(titleSimilarity('Information Dashboard Design', 'Integrating Information Governance as the Foundation for Information Dashboard Design Ontology')).toBeLessThan(0.8);
+    expect(titleSimilarity('Deep learning', 'Deep learning')).toBe(1);
   });
 });
 
@@ -113,5 +116,15 @@ describe('integritySummary (always shown, 0% when clean)', () => {
   it('says a check is off or still running rather than hiding it', () => {
     expect(integritySummary({ citations: null, web: { checked: 0, matches: [], note: 'Web check is off.' }, code: null, checkedAt: '' }, 0)[1]).toMatchObject({ state: 'off', pct: null });
     expect(integritySummary(null, null).every((x) => x.state === 'pending')).toBe(true);
+  });
+});
+
+describe('probeSentences: long copied sentences (12 Dec 2026)', () => {
+  it('searches a sentence over 40 words by its first 30 words instead of skipping it', () => {
+    const long = 'Optical character recognition or optical character reader (OCR) is the electronic or mechanical conversion of images of typed, handwritten or printed text into machine-encoded text, whether from a scanned document, a photo of a document, a scene photo or from subtitle text superimposed on an image.';
+    const got = probeSentences(long, 5);
+    expect(got).toHaveLength(1);
+    expect(got[0]!.split(' ')).toHaveLength(30);
+    expect(got[0]!.startsWith('Optical character recognition')).toBe(true);
   });
 });
