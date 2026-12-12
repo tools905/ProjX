@@ -35,7 +35,7 @@ export class StudentVivaController {
       // F-VIVA-05: submitted, and the viva is waiting for the AI evaluation to finish (the page polls until it opens).
       waiting: s?.status === 'scheduled' && !s.practice ? 'evaluation' as const : null,
       enabled: true, lengthMin: cfg.lengthMin, questions: cfg.questions, requireCamera: cfg.requireCamera, weightPct: cfg.weightPct, windowHours: cfg.windowHours ?? 24,
-      mode: env.GEMINI_API_KEY ? 'live' : 'browser',
+      mode: env.GEMINI_API_KEY && env.VIVA_LIVE !== 'off' ? 'live' : 'browser',
       session: s && { status: s.status, opensAt: s.opensAt, closesAt: s.closesAt, consented: !!s.consentAt, startedAt: s.startedAt, endedAt: s.endedAt,
         answered: turns.filter((t) => t.role === 'student').length,
         // F-VIVA-08: the student's own words, for the one-time fix after the viva (no marks).

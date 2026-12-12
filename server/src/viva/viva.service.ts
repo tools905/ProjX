@@ -288,7 +288,7 @@ Rules: ${follow} Never give hints, answers, feedback or marks. Never say whether
   /** Short-lived Gemini Live token, locked to this examiner's instructions, so the browser never sees the API key. */
   async liveToken(questions: VivaQuestion[], cfg: VivaConfig) {
     const lengthMin = cfg.lengthMin;
-    if (!env.GEMINI_API_KEY) return null;
+    if (!env.GEMINI_API_KEY || env.VIVA_LIVE === 'off') return null;
     const now = Date.now();
     const body = {
       uses: 1, expireTime: new Date(now + (lengthMin + 12) * 60_000).toISOString(), newSessionExpireTime: new Date(now + 2 * 60_000).toISOString(),

@@ -31,6 +31,8 @@ const schema = z.object({
   E2B_API_KEY: z.string().optional(),
   /** Gemini. Free key = seeded demo data only (CLAUDE.md #6). Without it the AI runs in offline mode (deterministic stand-in). */
   GEMINI_API_KEY: z.string().optional(),
+  /** 'off' runs the viva in typed/browser mode even with a Gemini key (demos and local recording). */
+  VIVA_LIVE: z.enum(['on', 'off']).default('on'),
   /** Which AI to call: 'groq' or 'gemini'. Unset: Groq when GROQ_API_KEY is set, else Gemini. */
   AI_PROVIDER: z.enum(['groq', 'gemini']).optional(),
   /** Groq (OpenAI-compatible API). Two different model families, so the cross-check is real. */
