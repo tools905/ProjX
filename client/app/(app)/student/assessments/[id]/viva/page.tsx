@@ -267,21 +267,48 @@ function LiveViva({ id, q: qs, start, stream, onEnd }: { id: string; q: string; 
     const flushTurns = () => { if (!pending.length) return; const turns = pending.splice(0); api(`/v1/student/assessments/${id}/viva/turns${qs}`, json('POST', { turns })).catch(() => pending.unshift(...turns)); };
     const push = (role: 'ai' | 'student', text: string) => {
       const t = text.trim(); if (!t) return;
-      pending.push({ role, text: t }); setLines((l) => [...l.slice(-6), { role, text: t }]);
+      pending.push({ role, text: t }); said.push({ role, text: t }); setLines((l) => [...l.slice(-6), { role, text: t }]);
       if (role === 'ai' && /\?/.test(t)) setAsked((n) => n + 1);
       flushTurns();
       if (role === 'ai' && /viva is complete/i.test(t)) setTimeout(finish, 2500);
     };
-    const url = `${start.wsUrl}?access_token=${encodeURIComponent(start.token)}`;
-    const sock = new WebSocket(url); ws.current = sock;
+    // Everything said so far, so a reconnected examiner can pick up where it left off.
+    const said: { role: 'ai' | 'student'; text: string }[] = [];
     let proc: ScriptProcessorNode | null = null;
-    sock.onopen = () => sock.send(JSON.stringify({ setup: { model: `models/${start.model}`, generationConfig: { responseModalities: ['AUDIO'] }, inputAudioTranscription: {}, outputAudioTranscription: {} } }));
+    let sock: WebSocket;
+    let tries = 0, gone = false, retry: ReturnType<typeof setTimeout> | undefined;
+    const src = inCtx.createMediaStreamSource(stream);
+    /**
+     * Phase 1: if the network drops mid-viva, rejoin by itself. Wait until the browser is back online, ask our server for
+     * a fresh token (the session is still in progress, so the clock keeps running), open a new socket and hand the examiner
+     * the conversation so far. After 5 tries it asks the student to reload.
+     */
+    const reconnect = () => {
+      if (ended.current || gone) return;
+      if (tries >= 5) { setStatus('disconnected: reload this page to rejoin'); return; }
+      setStatus('reconnecting…');
+      const go = async () => {
+        tries += 1;
+        try { const f = await api<Start>(`/v1/student/assessments/${id}/viva/start${qs}`, json('POST')); if (f.mode !== 'live') throw new Error('no live'); connect(f, true); }
+        catch { retry = setTimeout(reconnect, Math.min(16_000, 1000 * 2 ** tries)); }
+      };
+      if (navigator.onLine) void go(); else window.addEventListener('online', () => void go(), { once: true });
+    };
+    const connect = (tok: Extract<Start, { mode: 'live' }>, resumed: boolean) => {
+    const url = `${tok.wsUrl}?access_token=${encodeURIComponent(tok.token)}`;
+    sock = new WebSocket(url); ws.current = sock;
+    sock.onopen = () => sock.send(JSON.stringify({ setup: { model: `models/${tok.model}`, generationConfig: { responseModalities: ['AUDIO'] }, inputAudioTranscription: {}, outputAudioTranscription: {} } }));
     sock.onmessage = async (ev) => {
       const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : await (ev.data as Blob).text());
       if (msg.setupComplete) {
+        tries = 0;
         setStatus('listening');
-        sock.send(JSON.stringify({ clientContent: { turns: [{ role: 'user', parts: [{ text: 'I am ready. Please start the viva.' }] }], turnComplete: true } }));
-        const src = inCtx.createMediaStreamSource(stream); proc = inCtx.createScriptProcessor(4096, 1, 1);
+        const hello = resumed
+          ? `My connection dropped and I have rejoined. Here is the viva so far:\n${said.map((t) => `${t.role === 'ai' ? 'Examiner' : 'Student'}: ${t.text}`).join('\n') || '(nothing yet)'}\nPlease continue from where we stopped: do not repeat questions already answered; if my last answer was cut off, ask me to finish it.`
+          : 'I am ready. Please start the viva.';
+        sock.send(JSON.stringify({ clientContent: { turns: [{ role: 'user', parts: [{ text: hello }] }], turnComplete: true } }));
+        if (resumed) { toast('Reconnected: the viva continues.'); return; }
+        proc = inCtx.createScriptProcessor(4096, 1, 1);
         proc.onaudioprocess = (e) => {
           if (sock.readyState !== 1) return;
           const f = e.inputBuffer.getChannelData(0); const pcm = new Int16Array(f.length);
@@ -307,11 +334,15 @@ function LiveViva({ id, q: qs, start, stream, onEnd }: { id: string; q: string; 
       if (sc.interrupted) { playing.splice(0).forEach((n) => { try { n.stop(); } catch { /* done */ } }); playAt = 0; }
       if (sc.turnComplete) { if (ai) { push('ai', ai); ai = ''; } setStatus('your turn'); }
     };
-    sock.onerror = () => toast('The viva connection had a problem. If it stops, reload this page to rejoin.');
-    sock.onclose = () => { if (me) push('student', me); if (ai) push('ai', ai); flushTurns(); if (!ended.current) setStatus('disconnected: reload this page to rejoin'); };
+    sock.onerror = () => undefined; // onclose follows and reconnects
+    sock.onclose = () => { if (me) { push('student', me); me = ''; } if (ai) { push('ai', ai); ai = ''; } flushTurns(); playing.splice(0).forEach((n) => { try { n.stop(); } catch { /* done */ } }); playAt = 0; if (ws.current === sock) reconnect(); };
+    };
+    connect(start, false);
+    const offline = () => { if (sock.readyState <= 1) sock.close(); };
+    window.addEventListener('offline', offline);
     // Two more photos during the viva.
     const t1 = setTimeout(() => snap(id, stream), 120_000), t2 = setTimeout(() => snap(id, stream), 300_000);
-    return () => { clearTimeout(t1); clearTimeout(t2); proc?.disconnect(); sock.close(); inCtx.close().catch(() => undefined); outCtx.close().catch(() => undefined); };
+    return () => { gone = true; clearTimeout(t1); clearTimeout(t2); clearTimeout(retry); window.removeEventListener('offline', offline); proc?.disconnect(); sock.close(); inCtx.close().catch(() => undefined); outCtx.close().catch(() => undefined); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (

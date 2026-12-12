@@ -877,6 +877,12 @@ model Evaluation {
   /// Why this needs faculty review, beyond the score itself (F-EVAL-12): [{ code, detail }], e.g. INJECTION_ATTEMPT.
   /// Flags never change a mark; they only send the project to "Check".
   flags                Json       @default("[]")
+  /// Faculty approved this project's marks (one by one, or "Approve all clean"). Cleared when the marks change.
+  approvedAt           DateTime?  @map("approved_at") @db.Timestamptz
+  approvedBy           String?    @map("approved_by") @db.Uuid
+  /// Team split (Phase 1): per-member change to the shared project mark, in percentage points of the project.
+  /// { [userId]: { delta: number, reason: string, by: string, at: string } }. Each change is audit-logged.
+  memberAdjust         Json       @default("{}") @map("member_adjust")
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz
   finishedAt     DateTime?        @map("finished_at") @db.Timestamptz
   scores         CriterionScore[]

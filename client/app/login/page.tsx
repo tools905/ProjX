@@ -11,8 +11,14 @@ const NOT_REGISTERED = "This email isn't registered with ProjX. Contact your pro
 
 /** Seeded demo users (shown on the login page unless NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS=false). Their emails only go to /outlook. */
 const SHOW_DEMO = process.env.NEXT_PUBLIC_SHOW_DEMO_ACCOUNTS !== 'false';
-/** University sign-in with Google (Supabase Auth). On when NEXT_PUBLIC_SSO_PROVIDER=google; NEXT_PUBLIC_SSO_DOMAIN limits the Google account picker to one domain. */
-const SSO = process.env.NEXT_PUBLIC_SSO_PROVIDER === 'google';
+/**
+ * University sign-in (Supabase Auth): Google Workspace and/or Microsoft (Azure AD / Entra ID).
+ * NEXT_PUBLIC_SSO_PROVIDERS="google,azure" turns them on (the older NEXT_PUBLIC_SSO_PROVIDER=google still works);
+ * each provider must also be enabled in Supabase Auth. NEXT_PUBLIC_SSO_DOMAIN limits the account picker to one domain.
+ */
+const SSO_LIST = (process.env.NEXT_PUBLIC_SSO_PROVIDERS ?? process.env.NEXT_PUBLIC_SSO_PROVIDER ?? '').split(',').map((x) => x.trim()).filter((x): x is 'google' | 'azure' => x === 'google' || x === 'azure');
+const SSO = SSO_LIST.includes('google');
+const MS = SSO_LIST.includes('azure');
 const SSO_DOMAIN = process.env.NEXT_PUBLIC_SSO_DOMAIN ?? '';
 const DEMO_ACCOUNTS = [
   { role: 'Programme manager', name: 'Dr. Vikram Nair', email: 'vikram.nair@demo.projx.in' },
@@ -54,7 +60,7 @@ function LoginForm() {
     setBusy(true);
     const t = setTimeout(async () => {
       const { data } = await supabase().auth.getSession();
-      if (data.session) await afterSignIn(); else { setBusy(false); setErr('Google sign-in didn’t finish. Try again, or use a one-time code.'); }
+      if (data.session) await afterSignIn(); else { setBusy(false); setErr('Sign-in didn’t finish. Try again, or use a one-time code.'); }
     }, 400);
     return () => clearTimeout(t);
   }, [sso]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -63,6 +69,12 @@ function LoginForm() {
     const back = `${window.location.origin}/login?sso=1${next ? `&next=${encodeURIComponent(next)}` : ''}`;
     const { error } = await supabase().auth.signInWithOAuth({ provider: 'google', options: { redirectTo: back, queryParams: { prompt: 'select_account', ...(SSO_DOMAIN ? { hd: SSO_DOMAIN } : {}) } } });
     if (error) { setBusy(false); setErr(/not enabled|provider/i.test(error.message) ? 'Google sign-in is not set up yet. Use a one-time code.' : error.message); }
+  }
+  async function microsoft() {
+    setErr(''); setBusy(true);
+    const back = `${window.location.origin}/login?sso=1${next ? `&next=${encodeURIComponent(next)}` : ''}`;
+    const { error } = await supabase().auth.signInWithOAuth({ provider: 'azure', options: { redirectTo: back, scopes: 'email', queryParams: { prompt: 'select_account', ...(SSO_DOMAIN ? { domain_hint: SSO_DOMAIN } : {}) } } });
+    if (error) { setBusy(false); setErr(/not enabled|provider/i.test(error.message) ? 'Microsoft sign-in is not set up yet. Use a one-time code.' : error.message); }
   }
   async function sendCode(e?: React.FormEvent, account?: string) {
     e?.preventDefault();
@@ -131,6 +143,9 @@ function LoginForm() {
           <button className="btn p lg" style={{ width: '100%', marginTop: 22 }} disabled={!SSO || busy} onClick={google} data-testid="sso-google" title={SSO ? 'Sign in with your university Google account' : 'University sign-in is not set up yet'}>
             <Icon n="lock" />{SSO ? 'Sign in with university Google' : 'Sign in with university SSO'}
           </button>
+          {MS && <button className="btn lg" style={{ width: '100%', marginTop: 10 }} disabled={busy} onClick={microsoft} data-testid="sso-microsoft" title="Sign in with your university Microsoft account">
+            <Icon n="lock" />Sign in with university Microsoft
+          </button>}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--ink3)', fontSize: 13, marginTop: 16 }}>
             <span style={{ flex: 1, height: 1, background: 'var(--line)' }} />or use a one-time code<span style={{ flex: 1, height: 1, background: 'var(--line)' }} />
           </div>

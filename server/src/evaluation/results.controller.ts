@@ -137,7 +137,8 @@ export class ResultsController {
       criteria: (t ? (t.data as { criteria: { name: string; marks: number }[] }).criteria : []).map((c) => ({ name: c.name, max: c.marks })),
       rows: done.map((e, i) => ({
         evaluationId: e.id, rank: i + 1, ...owners.get(e.submissionId)!, final: e.final, total: e.total, similarityPct: e.similarityPct, penaltyPct: e.penaltyPct, latePenaltyPct: e.latePenaltyPct,
-        needsReview: e.needsReview, grievances: e.grievances.length, reevaluating: reevaluating.has(e.submissionId), scores: e.scores.map((s) => ({ id: s.id, name: s.name, score: s.adjusted ?? s.score, max: s.max, red: s.red, adjusted: s.adjusted != null })),
+        needsReview: e.needsReview, grievances: e.grievances.length, reevaluating: reevaluating.has(e.submissionId),
+        approved: !!e.approvedAt, clean: !reevaluating.has(e.submissionId) && isClean(e, a.similarityThreshold), scores: e.scores.map((s) => ({ id: s.id, name: s.name, score: s.adjusted ?? s.score, max: s.max, red: s.red, adjusted: s.adjusted != null })),
       })),
       failed: evals.filter((e) => e.state === 'failed').map((e) => ({ evaluationId: e.id, name: owners.get(e.submissionId)?.name, error: e.error })),
       grievances: grievances.map((g) => ({ id: g.id, evaluationId: g.evaluationId, who: people.get(g.raisedBy) ?? '—', project: owners.get(g.evaluation.submissionId)?.name, criterion: g.score?.name ?? 'Overall',
@@ -178,6 +179,9 @@ export class ResultsController {
     return {
       id: e.id, submissionId: e.submissionId, integrity: e.integrity ?? null, ...owners.get(e.submissionId)!, state: e.state, final: e.final, total: e.total, summary: e.summary, truthVersion: e.truthVersion,
       needsReview: e.needsReview, version: e.version, flags: e.flags,
+      approved: e.approvedAt ? { at: iso(e.approvedAt), by: (await this.db.user.findUnique({ where: { id: e.approvedBy! }, select: { name: true } }))?.name ?? 'Faculty' } : null,
+      clean: isClean(e, asmt.similarityThreshold),
+      split: await this.split(e),
       late: v.late ? { days: v.lateDays, pct: e.latePenaltyPct } : null, similarityPct: e.similarityPct, penaltyPct: e.penaltyPct, copyingCleared: e.copyingClearedBy ? { reason: e.copyingClearedReason ?? '' } : null, receipt: v.receiptCode, submittedAt: iso(v.submittedAt),
       scores: e.scores.map((s) => ({ id: s.id, name: s.name, max: s.max, score: s.score, scoreA: s.scoreA, scoreB: s.scoreB, red: s.red, reasoning: s.reasoning, evidence: s.evidence,
         adjusted: s.adjusted, adjustReason: s.adjustReason, standard: truth.criteria.find((c) => c.id === s.criterionId)?.guide ?? {},
@@ -255,6 +259,8 @@ export class ResultsController {
     if (score != null && score > s.max) throw new ApiException('VALIDATION', `The most for “${s.name}” is ${s.max}.`, HttpStatus.BAD_REQUEST);
     await this.db.criterionScore.update({ where: { id: scoreId }, data: { adjusted: score, adjustReason: reason, adjustedBy: u.id } });
     await this.evals.recompute(id);
+    // Changed marks need approving again.
+    if (e.approvedAt) await this.db.evaluation.update({ where: { id }, data: { approvedAt: null, approvedBy: null } });
     // Every faculty mark change teaches the AI (5 Dec 2026): it becomes a rule on this criterion in a new version of the
     // standard. Projects already marked are re-marked only when faculty ask ("Re-evaluate N with clarifications").
     if (score != null && score !== s.score) {
@@ -293,6 +299,81 @@ export class ResultsController {
     const users = ids.length ? await this.db.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
     return { items: rows.map((r) => ({ id: String(r.id), at: r.at, scoreId: r.entityId, decision: r.action === 'REVIEW confirmed' ? 'confirmed' as const : 'flagged' as const,
       by: users.find((x) => x.id === r.actorId)?.name ?? 'Faculty', ...(r.after as { criterion: string; mark: number; max: number; ai: number; changed: boolean }) })) };
+  }
+
+  /**
+   * Bulk approve (Phase 1): approve every clean project in one go, so faculty spend their time on the Check cases.
+   * Each approval is its own audit row. Re-running is a no-op for projects already approved.
+   */
+  @Post('assessments/:id/results/approve-clean')
+  @Can('grade.edit')
+  async approveClean(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    parse(z.object({}).strict(), body ?? {});
+    const a = await this.work.forFaculty(u, id);
+    const evals = await this.db.evaluation.findMany({ where: { assessmentId: id, current: true, state: 'done', approvedAt: null }, include: { scores: true, grievances: true } });
+    const clean = evals.filter((e) => isClean(e, a.similarityThreshold));
+    const at = new Date();
+    for (const e of clean) {
+      await this.db.evaluation.update({ where: { id: e.id }, data: { approvedAt: at, approvedBy: u.id } });
+      await this.db.auditLog.create({ data: { actorId: u.id, activeRole: u.activeRole, action: 'RESULTS approve (bulk, clean)', entityType: 'evaluation', entityId: e.id, statusCode: '200', after: { final: e.final, total: e.total } } });
+    }
+    return { approved: clean.length, skipped: evals.length - clean.length };
+  }
+
+  /** Approve (or un-approve) one project's marks. Audited. */
+  @Post('evaluations/:id/approve')
+  @Can('grade.edit')
+  async approve(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    const { approve } = parse(z.object({ approve: z.boolean() }).strict(), body);
+    const e = await this.evaluation(u, id);
+    if (e.state !== 'done') throw new ApiException('CONFLICT', 'Wait for the evaluation to finish.', HttpStatus.CONFLICT);
+    await this.db.evaluation.update({ where: { id }, data: approve ? { approvedAt: new Date(), approvedBy: u.id } : { approvedAt: null, approvedBy: null } });
+    await this.db.auditLog.create({ data: { actorId: u.id, activeRole: u.activeRole, action: approve ? 'RESULTS approve' : 'RESULTS unapprove', entityType: 'evaluation', entityId: id, statusCode: '200', after: { final: e.final, total: e.total } } });
+    return this.detail(u, id);
+  }
+
+  /** Team split: each member's own part, commits, viva mark and project % (the shared % plus any change faculty made). */
+  private async split(e: { id: string; assessmentId: string; submissionId: string; final: number | null; contributions: unknown; memberAdjust: unknown; scores: { max: number }[] }) {
+    const sub = await this.db.submission.findUniqueOrThrow({ where: { id: e.submissionId } });
+    if (!sub.teamId) return null;
+    const team = await this.db.team.findUniqueOrThrow({ where: { id: sub.teamId }, include: { members: { include: { user: { select: { id: true, name: true, rollNo: true } } } } } });
+    const a = await this.db.assessment.findUniqueOrThrow({ where: { id: e.assessmentId }, select: { viva: true } });
+    const cfg = { ...DEFAULT_VIVA, ...((a.viva ?? {}) as Partial<VivaConfig>) };
+    const max = e.scores.reduce((n, x) => n + x.max, 0);
+    const projectPct = e.final != null && max ? Math.round(((100 * e.final) / max) * 10) / 10 : null;
+    const contrib = (e.contributions ?? []) as { userId?: string; name: string; parts?: string[]; commits?: number }[];
+    const totalCommits = contrib.reduce((n, c) => n + (c.commits ?? 0), 0);
+    const vivas = cfg.enabled ? await this.db.vivaSession.findMany({ where: { assessmentId: e.assessmentId, submissionId: e.submissionId, practice: false, status: { not: 'superseded' } }, orderBy: { version: 'desc' } }) : [];
+    const adj = (e.memberAdjust ?? {}) as MemberAdjust;
+    return {
+      projectPct, vivaOn: cfg.enabled, vivaWeightPct: cfg.weightPct ?? 20,
+      members: team.members.map((m) => {
+        const c = contrib.find((x) => x.userId === m.user.id) ?? contrib.find((x) => x.name === m.user.name);
+        const v = vivas.find((x) => x.userId === m.user.id);
+        const viva = v && v.scoring === 'done' ? (v.adjusted ?? v.score) : null;
+        const delta = memberDelta(adj, m.user.id);
+        const mine = memberProjectPct(projectPct, delta);
+        return { userId: m.user.id, name: m.user.name, roll: m.user.rollNo, parts: c?.parts ?? [], commitsPct: totalCommits && c?.commits != null ? Math.round((c.commits / totalCommits) * 100) : null,
+          viva, delta, reason: adj[m.user.id]?.reason ?? null, projectPct: mine, overallPct: overallPct(mine, cfg.enabled ? viva : null, cfg.weightPct ?? 20) };
+      }),
+    };
+  }
+
+  /** Team split: change one member's share of the project mark (percentage points, with a reason). 0 clears it. Audited. */
+  @Post('evaluations/:id/members/:userId')
+  @Can('grade.edit')
+  async memberSplit(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('userId', ParseUUIDPipe) userId: string, @Body() body: unknown) {
+    const { delta, reason } = parse(z.object({ delta: z.number().min(-50).max(50), reason: z.string().trim().max(500) }).strict(), body);
+    const e = await this.evaluation(u, id);
+    const sub = await this.db.submission.findUniqueOrThrow({ where: { id: e.submissionId } });
+    if (!sub.teamId || !(await this.db.teamMember.findFirst({ where: { teamId: sub.teamId, userId } }))) throw new ApiException('NOT_FOUND', 'That student is not in this team.', HttpStatus.NOT_FOUND);
+    if (delta !== 0 && reason.length < 5) throw new ApiException('VALIDATION', 'Say why this member’s mark differs (the student sees this).', HttpStatus.BAD_REQUEST);
+    const adj = { ...((e.memberAdjust ?? {}) as MemberAdjust) };
+    const before = adj[userId] ?? null;
+    if (delta === 0) delete adj[userId]; else adj[userId] = { delta, reason, by: u.id, at: new Date().toISOString() };
+    await this.db.evaluation.update({ where: { id }, data: { memberAdjust: adj, approvedAt: null, approvedBy: null } });
+    await this.db.auditLog.create({ data: { actorId: u.id, activeRole: u.activeRole, action: 'GRADE team split', entityType: 'evaluation', entityId: id, statusCode: '200', after: { userId, before, after: adj[userId] ?? null } } });
+    return this.detail(u, id);
   }
 
   /** Release every evaluated result to students (decision 2 Dec 2026: faculty publish the batch; afterwards they review grieved and red cases). */
@@ -401,7 +482,10 @@ export class StudentGradesController {
         scores: e.scores.map((s) => ({ id: s.id, name: s.name, max: s.max, score: s.adjusted ?? s.score, reasoning: s.reasoning, evidence: s.evidence, adjustReason: s.adjusted != null ? s.adjustReason : null,
           weightPct: crit(s.criterionId)?.weightPct ?? null, outcome: crit(s.criterionId)?.outcome ? { code: crit(s.criterionId)!.outcome!.code, statement: crit(s.criterionId)!.outcome!.statement } : null })),
         attainment: truth ? attainment(truth, e.scores.map((s) => ({ criterionId: s.criterionId, score: s.adjusted ?? s.score, max: s.max }))) : null,
-        viva: await this.vivaResult(id, u.id, a.viva, e.final, e.scores.reduce((n, s) => n + s.max, 0)),
+        viva: await this.vivaResult(id, u.id, a.viva, e.final, e.scores.reduce((n, s) => n + s.max, 0), memberDelta(e.memberAdjust, u.id)),
+        // Team split: this member's change to the shared project mark, with the faculty's reason.
+        member: memberDelta(e.memberAdjust, u.id) ? { delta: memberDelta(e.memberAdjust, u.id), reason: (e.memberAdjust as MemberAdjust)[u.id]!.reason,
+          projectPct: memberProjectPct(e.final != null ? (100 * e.final) / Math.max(1, e.scores.reduce((n, s) => n + s.max, 0)) : null, memberDelta(e.memberAdjust, u.id)) } : null,
         // Every integrity check, 0% included, once results are published (9 Dec 2026).
         integrity: integritySummary((e.integrity ?? null) as unknown as IntegrityReport | null, e.similarityPct, a.similarityThreshold),
       },
@@ -410,12 +494,12 @@ export class StudentGradesController {
   }
 
   /** The student's viva mark and overall mark (project % mixed with the viva by its weight), when the viva is on. */
-  private async vivaResult(assessmentId: string, userId: string, viva: unknown, final: number | null, max: number) {
+  private async vivaResult(assessmentId: string, userId: string, viva: unknown, final: number | null, max: number, delta = 0) {
     const cfg = { ...DEFAULT_VIVA, ...((viva ?? {}) as Partial<VivaConfig>) };
     if (!cfg.enabled) return null;
     const v = await this.db.vivaSession.findFirst({ where: { assessmentId, userId, practice: false, status: { not: 'superseded' } }, orderBy: { version: 'desc' } });
     const score = v && v.scoring === 'done' ? (v.adjusted ?? v.score) : null;
-    const projectPct = final != null && max ? (100 * final) / max : null;
+    const projectPct = memberProjectPct(final != null && max ? (100 * final) / max : null, delta);
     return { status: v?.status ?? null, score, weightPct: cfg.weightPct ?? 20, reasoning: v?.scoring === 'done' ? (v.adjusted != null ? v.adjustReason : v.reasoning) : null,
       evidence: v?.scoring === 'done' && v.adjusted == null ? v.evidence : [], projectPct: projectPct == null ? null : Math.round(projectPct * 10) / 10, overallPct: overallPct(projectPct, score, cfg.weightPct ?? 20) };
   }
@@ -433,4 +517,20 @@ export class StudentGradesController {
       { label: 'Review it', url: `${env.WEB_ORIGIN}/faculty/assessments/${a.id}/results` });
     return this.one(u, id);
   }
+}
+
+
+/** Team split (Phase 1): a member's change to the shared project mark, in percentage points. */
+export type MemberAdjust = Record<string, { delta: number; reason: string; by: string; at: string }>;
+export const memberDelta = (adj: unknown, userId: string) => Number((adj as MemberAdjust | null)?.[userId]?.delta ?? 0);
+/** The member's project %: the shared project % plus their own change, kept within 0-100. */
+export const memberProjectPct = (projectPct: number | null, delta: number) => (projectPct == null ? null : Math.round(Math.max(0, Math.min(100, projectPct + delta)) * 10) / 10);
+
+/**
+ * "Clean" (bulk approve, Phase 1): finished, nothing for faculty to look at: not in Check, no criterion where the two
+ * models disagree, no open grievance, no unreviewed copying over the limit, no flags.
+ */
+export function isClean(e: { state: string; needsReview: boolean; flags: unknown; similarityPct: number | null; copyingClearedBy: string | null; scores: { red: boolean }[]; grievances: { state: string }[] }, threshold: number) {
+  return e.state === 'done' && !e.needsReview && !(e.flags as unknown[] ?? []).length && !e.scores.some((x) => x.red)
+    && !e.grievances.some((g) => g.state === 'open') && !((e.similarityPct ?? 0) >= threshold && !e.copyingClearedBy);
 }

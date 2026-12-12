@@ -14,7 +14,7 @@ import { LINK_STATUS_LABEL, pct, readable, type LinkCheck, OUTCOMES_ENABLED } fr
 import { json, useApi } from '@/lib/hooks';
 
 interface Person { id: string; name: string; roll: string | null }
-interface Row { evaluationId: string; rank: number; name: string; members: string[]; people?: Person[]; roll: string | null; final: number; total: number; similarityPct: number | null; penaltyPct: number; latePenaltyPct: number; needsReview: boolean; grievances: number; reevaluating: boolean; scores: { id: string; name: string; score: number; max: number; red: boolean; adjusted: boolean }[] }
+interface Row { evaluationId: string; rank: number; name: string; members: string[]; people?: Person[]; roll: string | null; final: number; total: number; similarityPct: number | null; penaltyPct: number; latePenaltyPct: number; needsReview: boolean; grievances: number; reevaluating: boolean; approved?: boolean; clean?: boolean; scores: { id: string; name: string; score: number; max: number; red: boolean; adjusted: boolean }[] }
 interface Gr { id: string; evaluationId: string; who: string; project: string; criterion: string; text: string; state: 'open' | 'upheld' | 'rejected'; ruling: string | null; createdAt: string }
 interface Results {
   id: string; title: string; mode: string; course: string; publishedAt: string | null; truthVersion: number | null; ai: 'offline' | 'gemini' | 'groq'; threshold: number; penalty: number;
@@ -37,6 +37,8 @@ interface Detail {
   /** Why this needs a person to look (F-EVAL-12), e.g. INJECTION_ATTEMPT. Never part of the mark. */
   flags?: { code: string; detail: string }[];
   proposal?: { id: string; state: string; note: string | null; final: number | null; total: number | null; error: string | null; scores: { name: string; score: number; max: number; reasoning: string }[] } | null;
+  approved?: { at: string; by: string } | null; clean?: boolean;
+  split?: { projectPct: number | null; vivaOn: boolean; vivaWeightPct: number; members: { userId: string; name: string; roll: string | null; parts: string[]; commitsPct: number | null; viva: number | null; delta: number; reason: string | null; projectPct: number | null; overallPct: number | null }[] } | null;
   attainment?: { cos: { code: string; statement: string; pct: number }[]; pos: { code: string; title: string; pct: number }[] };
 }
 
@@ -114,6 +116,11 @@ function Page({ id }: { id: string }) {
   async function evaluate() {
     try { const x = await api<{ queued: number }>(`/v1/assessments/${id}/evaluate`, json('POST')); toast(x.queued ? `Evaluating ${x.queued} project${x.queued > 1 ? 's' : ''}` : 'Everything is already evaluated'); reload(); } catch (e) { toast(errText(e)); }
   }
+  async function approveClean() {
+    const n = r!.rows.filter((x) => x.clean && !x.approved).length;
+    if (!await confirm(`Approve the AI marks for ${n} clean project${n === 1 ? '' : 's'}: no Check, no model disagreement, no copying, no open grievance. You can still change any of them.`, `Approve ${n}`)) return;
+    try { const x = await api<{ approved: number }>(`/v1/assessments/${id}/results/approve-clean`, json('POST', {})); toast(`Approved ${x.approved} clean project${x.approved === 1 ? '' : 's'}`); reload(); } catch (e) { toast(errText(e)); }
+  }
   async function publish() {
     if (!await confirm(`Students will see their marks and the reasons. After this you only review grievances${r!.rows.some((x) => x.needsReview) ? ' — some projects are still marked “Check”' : ''}.`, r!.publishedAt ? 'Publish again' : 'Publish results')) return;
     try { const x = await api<{ published: number }>(`/v1/assessments/${id}/results/publish`, json('POST')); toast(`Results published for ${x.published} project${x.published > 1 ? 's' : ''}`); reload(); } catch (e) { toast(errText(e)); }
@@ -139,6 +146,7 @@ function Page({ id }: { id: string }) {
           {/* The one thing to do now is the primary button: evaluate when there is unmarked work, publish when marked and not yet published. */}
           <button className={`btn ${needEval ? 'p' : ''}`} disabled={running || !p.submitted} onClick={evaluate}>{evalLabel}</button>
           {r.rows.some((x) => x.needsReview) && <button className="btn" onClick={() => { setFilter('check'); setOpen(r.rows.find((x) => x.needsReview)!.evaluationId); }}>Review {r.rows.filter((x) => x.needsReview).length} to check</button>}
+          {r.rows.some((x) => x.clean && !x.approved) && <button className="btn" data-testid="approve-clean" onClick={approveClean}>Approve all clean ({r.rows.filter((x) => x.clean && !x.approved).length})</button>}
           <button className={`btn ${!needEval && !r.publishedAt ? 'p' : ''}`} disabled={running || comparing || !p.done} onClick={publish}>{r.publishedAt ? 'Publish again' : 'Accept all & publish'}</button>
         </div>
       </div>
@@ -198,7 +206,7 @@ function Page({ id }: { id: string }) {
                     <td>
                       <button className="lnk qname" style={{ background: 'none', border: 0, padding: 0, textAlign: 'left' }} onClick={(e) => { e.stopPropagation(); setOpen(x.evaluationId); }}>{x.name}</button>
                       <div className="mchips">{r.mode === 'team' ? (x.people ?? x.members.map((n) => ({ id: n, name: n, roll: null }))).map((m) => <span key={m.id} className="mchip" title={m.roll ?? ''}>{m.name}</span>) : <span className="ms">{x.roll}</span>}</div>
-                      <div className="pills">{x.needsReview && <span className="pill r">Check</span>}{x.grievances > 0 && <span className="pill a">Grievance</span>}{x.latePenaltyPct > 0 && <span className="pill n">Late −{x.latePenaltyPct}%</span>}{x.reevaluating && <span className="pill b">Re-evaluating</span>}</div>
+                      <div className="pills">{x.needsReview && <span className="pill r">Check</span>}{x.approved && <span className="pill g" data-testid="approved-pill">Approved</span>}{x.grievances > 0 && <span className="pill a">Grievance</span>}{x.latePenaltyPct > 0 && <span className="pill n">Late −{x.latePenaltyPct}%</span>}{x.reevaluating && <span className="pill b">Re-evaluating</span>}</div>
                     </td>
                     <td><b className="mono">{x.final}</b>
                       <span className="sbar fbar"><i style={{ width: `${pctOf(x.final, maxTotal)}%`, background: TONE[tone(pctOf(x.final, maxTotal))] }} /></span>
@@ -273,7 +281,7 @@ function Profile({ assessmentId, id, order, go, row, of, threshold, onClose, onC
       <button className="back lnk" style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }} onClick={onClose}>← All results</button>
       <div className="head" style={{ alignItems: 'flex-end' }}>
         <div><h1>{d ? d.name : row?.name ?? 'Project'}</h1>{row && <p className="sub">Rank {row.rank} of {of}{d ? ` · submitted ${new Date(d.submittedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</p>}</div>
-        <div className="acts">{nav}</div>
+        <div className="acts">{d && <Approve d={d} onChanged={changed} />}{nav}</div>
       </div>
       {!d ? <Loading /> : (
         <div className="dcol" style={{ gap: 18 }} data-testid="evaluation">
@@ -289,6 +297,7 @@ function Profile({ assessmentId, id, order, go, row, of, threshold, onClose, onC
               </div>
               <div className="pills">
                 {d.needsReview || reasons.length ? <span className="pill r">Check</span> : <span className="pill g">Clear</span>}
+                {d.approved && <span className="pill g" title={`Approved by ${d.approved.by}`}>Approved</span>}
                 {reasons.map((x) => <span key={x} className="pill n">{x}</span>)}
                 {d.late && <span className="pill a">{d.late.days} day{d.late.days === 1 ? '' : 's'} late · −{d.late.pct}%</span>}
                 {d.penaltyPct > 0 && <span className="pill r" title={`More than ${threshold}% of the text matches another project, so ${d.penaltyPct}% of the marks came off automatically.`}>Copying penalty: −{d.penaltyPct}% of marks</span>}
@@ -325,6 +334,8 @@ function Profile({ assessmentId, id, order, go, row, of, threshold, onClose, onC
               })}
             </div>
           </section>
+
+          {d.split && d.split.members.length > 1 && <TeamSplit evalId={id} split={d.split} onChanged={changed} />}
 
           {/* What was submitted: the files, the answers, and exactly the text the AI read (the basis of every mark). */}
           {d.submission && (
@@ -603,4 +614,56 @@ function Reevaluate({ d, evalId, onChanged }: { d: Detail; evalId: string; onCha
         <button className="btn p" disabled={busy || note.trim().length < 5} onClick={() => run(`/v1/evaluations/${evalId}/reevaluate`, { note: note.trim() }, 'Re-evaluating with your comment')}>Re-evaluate</button></div>
     </section>
   ) : <div><button className="abtn" onClick={() => setOpen(true)} data-testid="reeval-open">Re-evaluate with a comment</button></div>;
+}
+
+/** Approve this project's marks (or take the approval back). Changing a mark later clears it. */
+function Approve({ d, onChanged }: { d: Detail; onChanged: (x: Detail) => void }) {
+  const toast = useToast();
+  async function go(approve: boolean) {
+    try { onChanged(await api<Detail>(`/v1/evaluations/${d.id}/approve`, json('POST', { approve }))); toast(approve ? 'Marks approved' : 'Approval removed'); } catch (e) { toast(errText(e)); }
+  }
+  return d.approved ? <button className="btn" data-testid="unapprove" onClick={() => go(false)}>✓ Approved · undo</button> : <button className="btn p" data-testid="approve" onClick={() => go(true)}>Approve marks</button>;
+}
+
+/**
+ * Team split (Phase 1): the project mark is shared, and faculty can move one member up or down from it
+ * (with a reason the student sees), using their parts, commits and viva.
+ */
+function TeamSplit({ evalId, split, onChanged }: { evalId: string; split: NonNullable<Detail['split']>; onChanged: (x: Detail) => void }) {
+  const toast = useToast();
+  const [edit, setEdit] = useState<{ userId: string; delta: string; reason: string } | null>(null);
+  async function save() {
+    if (!edit) return;
+    try { onChanged(await api<Detail>(`/v1/evaluations/${evalId}/members/${edit.userId}`, json('POST', { delta: Number(edit.delta) || 0, reason: edit.reason.trim() }))); toast('Member mark saved'); setEdit(null); } catch (e) { toast(errText(e)); }
+  }
+  return (
+    <section className="card" style={{ padding: 16 }} data-testid="team-split">
+      <div className="ch"><h3 style={{ margin: 0 }}>Score per team member</h3><span className="ms">Shared project mark {split.projectPct ?? '–'}%{split.vivaOn ? ` · viva counts ${split.vivaWeightPct}%` : ''}</span></div>
+      <p className="ms" style={{ margin: '6px 0 10px' }}>Everyone starts from the shared project mark. Move a member up or down when their part, commits or viva show a different share of the work; they see your reason.</p>
+      <table className="tbl">
+        <thead><tr><th>Member</th><th>Parts</th><th>Commits</th>{split.vivaOn && <th>Viva</th>}<th>Change</th><th>Project</th><th>Overall</th><th /></tr></thead>
+        <tbody>
+          {split.members.map((m) => (
+            <tr key={m.userId} data-testid="split-row">
+              <td><b>{m.name}</b>{m.roll && <div className="ms mono">{m.roll}</div>}</td>
+              <td className="ms">{m.parts.join(', ') || '–'}</td>
+              <td className="mono">{m.commitsPct != null ? `${m.commitsPct}%` : '–'}</td>
+              {split.vivaOn && <td className="mono">{m.viva != null ? `${m.viva}/10` : '–'}</td>}
+              <td className="mono" title={m.reason ?? ''}>{m.delta ? `${m.delta > 0 ? '+' : ''}${m.delta}` : '0'}</td>
+              <td className="mono">{m.projectPct ?? '–'}%</td>
+              <td className="mono"><b>{m.overallPct ?? '–'}%</b></td>
+              <td><button className="abtn" data-testid="split-edit" onClick={() => setEdit({ userId: m.userId, delta: String(m.delta || ''), reason: m.reason ?? '' })}>Adjust</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {edit && (
+        <div className="row" style={{ gap: 8, marginTop: 10, flexWrap: 'wrap' }} data-testid="split-form">
+          <input className="in mono" style={{ width: 110 }} type="number" min={-50} max={50} placeholder="± points" aria-label="Change in percentage points" value={edit.delta} onChange={(e) => setEdit({ ...edit, delta: e.target.value })} />
+          <input className="in" style={{ flex: 1, minWidth: 240 }} placeholder="Why (the student sees this)" aria-label="Reason" value={edit.reason} onChange={(e) => setEdit({ ...edit, reason: e.target.value })} />
+          <button className="btn p" data-testid="split-save" onClick={save}>Save</button><button className="btn" onClick={() => setEdit(null)}>Cancel</button>
+        </div>
+      )}
+    </section>
+  );
 }
