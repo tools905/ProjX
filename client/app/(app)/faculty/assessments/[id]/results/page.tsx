@@ -59,7 +59,19 @@ function Page({ id }: { id: string }) {
   const toast = useToast();
   const { confirm, node } = useConfirm();
   const { data: r, error, loading, reload } = useApi<Results>(`/v1/assessments/${id}/results`);
-  const [open, setOpen] = useState<string | null>(() => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('evaluation'))); // from the "Evaluated" email
+  const [open, setOpenRaw] = useState<string | null>(() => (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('evaluation'))); // from the "Evaluated" email
+  // 12 Dec 2026: a submission opens as its own full page (?evaluation=…), so the browser Back button returns to the ranking.
+  const setOpen = (v: string | null) => {
+    setOpenRaw(v);
+    const u = new URL(window.location.href);
+    if (v) u.searchParams.set('evaluation', v); else u.searchParams.delete('evaluation');
+    window.history.pushState(null, '', u.toString());
+    window.scrollTo({ top: 0 });
+  };
+  useEffect(() => {
+    const f = () => setOpenRaw(new URLSearchParams(window.location.search).get('evaluation'));
+    window.addEventListener('popstate', f); return () => window.removeEventListener('popstate', f);
+  }, []);
   const [rule, setRule] = useState<Gr | null>(null);
   const [cell, setCell] = useState<{ row: Row; i: number } | null>(null); // a mark being changed right in the ranking
   const [q, setQ] = useState('');
@@ -108,6 +120,7 @@ function Page({ id }: { id: string }) {
   }
   return (
     <main className="wrap">
+      {open ? <Profile key={open} assessmentId={id} id={open} order={order} go={setOpen} row={r.rows.find((x) => x.evaluationId === open) ?? null} of={r.rows.length} threshold={r.threshold} onClose={() => setOpen(null)} onChanged={reload} /> : <>
       <Link className="back" href="/faculty/assessments">← Assessments</Link>
       <div className="head">
         <div><h1>{r.title}: results</h1><p className="sub">{r.course} · marking standard v{r.truthVersion ?? 1}{p.stale ? ` · ${p.stale} marked on an earlier version` : ''}{r.ai === 'offline' ? ' · AI offline (no key): stand-in marking' : ''}</p></div>
@@ -206,7 +219,7 @@ function Page({ id }: { id: string }) {
         </>
       )}
       {cell && <InlineMark row={cell.row} i={cell.i} onClose={() => setCell(null)} onSaved={() => { setCell(null); reload(); }} />}
-      {open && <Profile key={open} assessmentId={id} id={open} order={order} go={setOpen} row={r.rows.find((x) => x.evaluationId === open) ?? null} of={r.rows.length} threshold={r.threshold} onClose={() => setOpen(null)} onChanged={reload} />}
+      </>}
       {rule && <Rule g={rule} onClose={() => setRule(null)} onDone={(re) => { setRule(null); toast(re ? 'Upheld. The clarification is added and the project is being evaluated again.' : 'Answered. The student was emailed.'); reload(); }} />}
       {node}
     </main>
@@ -256,7 +269,12 @@ function Profile({ assessmentId, id, order, go, row, of, threshold, onClose, onC
     </div>
   );
   return (
-    <Drawer wide title={d ? d.name : row?.name ?? 'Project'} sub={row ? `Rank ${row.rank} of ${of}${d ? ` · submitted ${new Date(d.submittedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}` : undefined} head={nav} onClose={onClose}>
+    <div data-testid="submission-page" style={{ maxWidth: 1100, margin: '0 auto' }}>
+      <button className="back lnk" style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer' }} onClick={onClose}>← All results</button>
+      <div className="head" style={{ alignItems: 'flex-end' }}>
+        <div><h1>{d ? d.name : row?.name ?? 'Project'}</h1>{row && <p className="sub">Rank {row.rank} of {of}{d ? ` · submitted ${new Date(d.submittedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</p>}</div>
+        <div className="acts">{nav}</div>
+      </div>
       {!d ? <Loading /> : (
         <div className="dcol" style={{ gap: 18 }} data-testid="evaluation">
           {/* Hero: the mark, and the reasons to look closer. */}
@@ -374,7 +392,7 @@ function Profile({ assessmentId, id, order, go, row, of, threshold, onClose, onC
           )}
         </div>
       )}
-    </Drawer>
+    </div>
   );
 }
 
