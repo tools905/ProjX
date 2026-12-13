@@ -1,5 +1,6 @@
 import { Controller, Get, Inject, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
+import { memberDelta, memberProjectPct } from './results.controller';
 import { DEFAULT_VIVA, lmsCsv, nbaLevel, overallPct, type VivaConfig } from '@projx/shared';
 import { Can, CurrentUser } from '../auth/decorators';
 import type { AuthUser } from '../auth/request-context';
@@ -47,7 +48,8 @@ export class AccreditationController {
       for (const u of users) {
         const v = vivas.filter((x) => x.userId === u.id).sort((a, b) => b.version - a.version)[0];
         const vs = v ? (v.adjusted ?? v.score) : null;
-        rows.push({ email: u.email, rollNo: u.rollNo, name: u.name, projectPct: projectPct == null ? null : r1(projectPct), viva: vs, overall: overallPct(projectPct, viva.enabled ? vs : null, viva.weightPct ?? 20), cos: Object.fromEntries(at.cos.map((c) => [c.code, c.pct])) });
+        const mine = memberProjectPct(projectPct, memberDelta(e.memberAdjust, u.id)); // team split
+        rows.push({ email: u.email, rollNo: u.rollNo, name: u.name, projectPct: mine, viva: vs, overall: overallPct(mine, viva.enabled ? vs : null, viva.weightPct ?? 20), cos: Object.fromEntries(at.cos.map((c) => [c.code, c.pct])) });
       }
     }
     return { rows: rows.sort((a, b) => a.name.localeCompare(b.name)), truth: latest };

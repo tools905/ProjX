@@ -16,7 +16,9 @@ interface G { id: string; scoreId: string | null; text: string; state: 'open' | 
 interface R {
   id: string; title: string; published: boolean; course?: string; pending?: { startsAt: string | null } | null;
   result?: null | { updating: boolean; final?: number; total?: number; max?: number; latePenaltyPct?: number; penaltyPct?: number; summary?: string | null; scores?: Score[]; attainment?: Attain | null; linkChecks?: LinkCheck[];
-    viva?: null | { status: string | null; score: number | null; weightPct: number; reasoning: string | null; evidence: { quote: string; question: string }[]; projectPct: number | null; overallPct: number | null } | null; integrity?: IntegrityCheck[] };
+    viva?: null | { status: string | null; score: number | null; weightPct: number; reasoning: string | null; evidence: { quote: string; question: string }[]; projectPct: number | null; overallPct: number | null } | null; integrity?: IntegrityCheck[];
+    /** Team split: faculty moved this member's project mark up or down, with a reason. */
+    member?: { delta: number; reason: string; projectPct: number | null } | null };
   grievances?: G[];
 }
 
@@ -55,6 +57,7 @@ function Result({ id }: { id: string }) {
               <span className="ms">Swipe through each criterion below to see why.</span>
             </div>
           </section>
+          {res.member && <section className="card rise" data-testid="member-split"><b>Your share of the team mark: {res.member.delta > 0 ? '+' : ''}{res.member.delta} points{res.member.projectPct != null ? ` (project ${res.member.projectPct}%)` : ''}</b><p className="sub" style={{ margin: '6px 0 0' }}>{res.member.reason}</p></section>}
           {res.integrity && <section className="card rise" data-testid="integrity-result">
             <h2 style={{ marginTop: 0 }}>Plagiarism and copying checks</h2>
             <IntegrityChecks checks={res.integrity} />
