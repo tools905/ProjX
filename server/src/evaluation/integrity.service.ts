@@ -5,6 +5,7 @@ import { DB, type Db } from '../common/db';
 import { env } from '../env';
 import { QueueService } from '../queue/queue.service';
 import { EvaluationService } from './evaluation.service';
+import { applyIntegrityFlags } from './integrity-flags';
 
 const CODE_FLAG_PCT = 60;
 type Part = { source: string; text: string };
@@ -14,7 +15,8 @@ type Part = { source: string; text: string };
  * - citations: each reference is looked up on Crossref (by DOI, else by its title) and OpenAlex; not found = flagged
  * - web: a few distinctive sentences are searched on the web (Tavily, free plan) and compared with what comes back
  * - code: code files are fingerprinted and compared with every other project of the same assessment
- * The report is stored on the evaluation for faculty. It never changes a mark: faculty decide.
+ * The report is stored on the evaluation for faculty. It never changes a mark: faculty decide. Results over the
+ * programme's limits put the project in "Check" (F-EVAL-16).
  */
 @Injectable()
 export class IntegrityService implements OnModuleInit {
@@ -37,7 +39,25 @@ export class IntegrityService implements OnModuleInit {
     ]);
     const report: IntegrityReport = { citations, web, code, checkedAt: new Date().toISOString() };
     await this.db.evaluation.update({ where: { id: e.id }, data: { integrity: report as unknown as Prisma.InputJsonValue } });
+    await applyIntegrityFlags(this.db, e.id); // F-EVAL-16: flagged results put the project in Check
+    await this.mirrorCode(e.submissionId, code);
     return { ok: true };
+  }
+
+  /**
+   * Copying goes both ways: a project marked earlier was compared before this one existed, so add this match to the other
+   * project's report too (and flag it). Idempotent: an existing entry for this project is replaced.
+   */
+  private async mirrorCode(submissionId: string, code: IntegrityReport['code']) {
+    for (const m of code?.matches ?? []) {
+      const other = await this.db.evaluation.findFirst({ where: { submissionId: m.withSubmissionId, current: true } });
+      const rep = other?.integrity as unknown as IntegrityReport | null;
+      if (!other || !rep) continue; // its own check will compare with this project
+      const label = await this.label(submissionId);
+      const matches = [...(rep.code?.matches ?? []).filter((x) => x.withSubmissionId !== submissionId), { with: label, withSubmissionId: submissionId, pct: m.pct }].sort((a, b) => b.pct - a.pct).slice(0, 5);
+      await this.db.evaluation.update({ where: { id: other.id }, data: { integrity: { ...rep, code: { matches } } as unknown as Prisma.InputJsonValue } });
+      await applyIntegrityFlags(this.db, other.id);
+    }
   }
 
   private async getJson<T>(url: string): Promise<T | null> {

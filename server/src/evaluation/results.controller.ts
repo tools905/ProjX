@@ -1,6 +1,7 @@
 import { Body, Controller, Get, HttpStatus, Inject, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
+import { integrityLimits } from './integrity-flags';
 import { DEFAULT_VIVA, integritySummary, overallPct, type IntegrityReport, type VivaConfig } from '@projx/shared';
 import { AiService } from '../ai/ai.service';
 import { Can, CurrentUser } from '../auth/decorators';
@@ -187,7 +188,7 @@ export class ResultsController {
         adjusted: s.adjusted, adjustReason: s.adjustReason, standard: truth.criteria.find((c) => c.id === s.criterionId)?.guide ?? {},
         weightPct: truth.criteria.find((c) => c.id === s.criterionId)?.weightPct ?? null, outcome: truth.criteria.find((c) => c.id === s.criterionId)?.outcome?.code ?? null })),
       attainment: attainment(truth, e.scores.map((s) => ({ criterionId: s.criterionId, score: s.adjusted ?? s.score, max: s.max }))),
-      contributions: e.contributions, submission, proposal, linkChecks: e.linkChecks, copyingRule: { threshold: asmt.similarityThreshold, penaltyPct: asmt.similarityPenaltyPct },
+      contributions: e.contributions, submission, proposal, linkChecks: e.linkChecks, copyingRule: { threshold: asmt.similarityThreshold, penaltyPct: asmt.similarityPenaltyPct }, integrityLimits: await integrityLimits(this.db, e.assessmentId),
       similar: matches.map((m) => ({ with: owners.get(m.aId === e.submissionId ? m.bId : m.aId)?.name ?? '—', pct: m.pct, passages: (m.passages as { a: string }[]).map((p) => p.a) })),
       grievances: history.map((g) => ({ id: g.id, scoreId: g.scoreId, who: people.get(g.raisedBy) ?? '—', text: g.text, state: g.state, ruling: g.ruling, clarification: g.clarification, createdAt: iso(g.createdAt) })),
     };
@@ -487,7 +488,7 @@ export class StudentGradesController {
         member: memberDelta(e.memberAdjust, u.id) ? { delta: memberDelta(e.memberAdjust, u.id), reason: (e.memberAdjust as MemberAdjust)[u.id]!.reason,
           projectPct: memberProjectPct(e.final != null ? (100 * e.final) / Math.max(1, e.scores.reduce((n, s) => n + s.max, 0)) : null, memberDelta(e.memberAdjust, u.id)) } : null,
         // Every integrity check, 0% included, once results are published (9 Dec 2026).
-        integrity: integritySummary((e.integrity ?? null) as unknown as IntegrityReport | null, e.similarityPct, a.similarityThreshold),
+        integrity: integritySummary((e.integrity ?? null) as unknown as IntegrityReport | null, e.similarityPct, a.similarityThreshold, (await integrityLimits(this.db, id)).citationFlagMin),
       },
       grievances: (await grievanceHistory(this.db, e.submissionId, e.scores)).map((g) => ({ id: g.id, scoreId: g.scoreId, text: g.text, state: g.state, ruling: g.ruling, mine: g.raisedBy === u.id })),
     };
@@ -528,9 +529,10 @@ export const memberProjectPct = (projectPct: number | null, delta: number) => (p
 
 /**
  * "Clean" (bulk approve, Phase 1): finished, nothing for faculty to look at: not in Check, no criterion where the two
- * models disagree, no open grievance, no unreviewed copying over the limit, no flags.
+ * models disagree, no open grievance, no unreviewed copying over the limit, no flags, and the integrity checks have
+ * finished (code, web, references and viva authorship raise flags when over the limits: F-EVAL-16).
  */
-export function isClean(e: { state: string; needsReview: boolean; flags: unknown; similarityPct: number | null; copyingClearedBy: string | null; scores: { red: boolean }[]; grievances: { state: string }[] }, threshold: number) {
-  return e.state === 'done' && !e.needsReview && !(e.flags as unknown[] ?? []).length && !e.scores.some((x) => x.red)
+export function isClean(e: { state: string; needsReview: boolean; flags: unknown; integrity?: unknown; similarityPct: number | null; copyingClearedBy: string | null; scores: { red: boolean }[]; grievances: { state: string }[] }, threshold: number) {
+  return e.state === 'done' && e.integrity != null && !e.needsReview && !(e.flags as unknown[] ?? []).length && !e.scores.some((x) => x.red)
     && !e.grievances.some((g) => g.state === 'open') && !((e.similarityPct ?? 0) >= threshold && !e.copyingClearedBy);
 }

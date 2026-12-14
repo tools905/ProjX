@@ -34,7 +34,7 @@ function Card({ testId, title, ring, pill, tone, text }: { testId: string; title
  * The three evidence cards at the top of a project (copy-paste similarity, oral authorship from the AI viva, citations),
  * shown for every project, clean ones included, so faculty see the checks ran (9 Dec 2026 design).
  */
-export function EvidenceCards({ assessmentId, submissionId, copyingPct, threshold, report }: { assessmentId: string; submissionId: string | null; copyingPct: number | null; threshold: number; report: IntegrityReport | null }) {
+export function EvidenceCards({ assessmentId, submissionId, copyingPct, threshold, report, limits }: { assessmentId: string; submissionId: string | null; copyingPct: number | null; threshold: number; report: IntegrityReport | null; limits?: { authorshipAmberPct: number; authorshipRedPct: number } }) {
   const { data } = useApi<{ enabled: boolean; items: VivaLite[] }>(`/v1/assessments/${assessmentId}/vivas`);
   const copy = Math.round(copyingPct ?? 0);
   const copyTone: Tone = copy >= threshold ? 'r' : copy >= threshold / 2 ? 'a' : 'g';
@@ -42,7 +42,7 @@ export function EvidenceCards({ assessmentId, submissionId, copyingPct, threshol
   const vivas = (data?.items ?? []).filter((v) => v.submissionId === submissionId);
   const scored = vivas.filter((v) => v.authorship != null);
   const auth = scored.length ? Math.round(scored.reduce((n, v) => n + (v.authorship ?? 0), 0) / scored.length) : null;
-  const light = authorshipLight(auth);
+  const light = authorshipLight(auth, limits?.authorshipAmberPct, limits?.authorshipRedPct);
   const authTone: Tone = light === 'green' ? 'g' : light === 'amber' ? 'a' : light === 'red' ? 'r' : 'n';
   const answers = vivas.reduce((n, v) => n + v.transcript.filter((t) => t.role === 'student').length, 0);
   const followUps = vivas.reduce((n, v) => n + v.questions.filter((q) => q.about === 'clarify').length, 0);
@@ -50,7 +50,7 @@ export function EvidenceCards({ assessmentId, submissionId, copyingPct, threshol
     : !data.enabled ? 'AI viva is off for this assessment.'
     : !vivas.length ? 'No viva yet. It opens once the AI evaluation is done.'
     : auth == null ? `${vivas.filter((v) => v.status === 'done').length} of ${vivas.length} taken · marking runs after each viva.`
-    : `${scored.length} of ${vivas.length} student${vivas.length === 1 ? '' : 's'} · ${answers} answers · ${followUps} follow-up${followUps === 1 ? '' : 's'} on unclear parts. Threshold 65%.`;
+    : `${scored.length} of ${vivas.length} student${vivas.length === 1 ? '' : 's'} · ${answers} answers · ${followUps} follow-up${followUps === 1 ? '' : 's'} on unclear parts. Below ${limits?.authorshipRedPct ?? 65}% goes to Check.`;
 
   const c = report?.citations;
   const cites = c && c.total ? { v: c.verified, t: c.total } : null;

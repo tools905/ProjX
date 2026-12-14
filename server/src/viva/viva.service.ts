@@ -1,3 +1,4 @@
+import { applyIntegrityFlags } from '../evaluation/integrity-flags';
 import { HttpStatus, Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { DEFAULT_VIVA, VIVA_FOCUS_LABEL, VIVA_QUESTION_LEAK, stripMarks, type VivaConfig, type VivaFocus, type VivaTurn } from '@projx/shared';
@@ -334,6 +335,8 @@ Give a 2-4 sentence reasoning and up to 3 short verbatim quotes of the student's
       await this.db.vivaSession.update({ where: { id: s.id }, data: { scoreA: sa, scoreB: sb, score: Math.round(((sa + sb) / 2) * 2) / 2, red: Math.abs(sa - sb) > 1,
         authorship: au.length ? Math.round(au.reduce((x, y) => x + y, 0) / au.length) : null,
         reasoning: String(ra.reasoning ?? rb.reasoning ?? '').slice(0, 1500), evidence: evidence as unknown as Prisma.InputJsonValue, scoring: 'done' } });
+      // F-EVAL-16: low authorship puts the project in Check.
+      if (!s.practice) for (const ev of await this.db.evaluation.findMany({ where: { submissionId: s.submissionId, current: true, state: 'done' }, select: { id: true } })) await applyIntegrityFlags(this.db, ev.id);
       return { score: (sa + sb) / 2 };
     } catch (e) {
       await this.db.vivaSession.update({ where: { id: s.id }, data: { scoring: 'failed', reasoning: `Automatic marking failed: ${(e as Error).message.slice(0, 200)}` } });

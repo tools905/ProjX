@@ -33,6 +33,7 @@ interface Detail {
   grievances: DGr[];
   submission?: { files: { label: string; name: string; size: number; url: string | null }[]; answers: { label: string; kind: string; value: string }[]; read: { source: string; chars: number; text: string }[] };
   copyingRule?: { threshold: number; penaltyPct: number };
+  integrityLimits?: { similarityAmberPct: number; similarityRedPct: number; authorshipAmberPct: number; authorshipRedPct: number; citationFlagMin: number };
   linkChecks?: LinkCheck[];
   /** Why this needs a person to look (F-EVAL-12), e.g. INJECTION_ATTEMPT. Never part of the mark. */
   flags?: { code: string; detail: string }[];
@@ -235,6 +236,12 @@ function Page({ id }: { id: string }) {
 }
 
 /** One project's profile in the slider: final mark, why it needs a look, who is in it, and every criterion as a bar with a one-line reason. */
+/** Titles for the reasons a project is in Check (F-EVAL-12, F-EVAL-16). */
+const FLAG_TITLE: Record<string, string> = {
+  INJECTION_ATTEMPT: 'Possible attempt to steer the AI marker.', CODE_SIMILAR: 'Code like another project.', WEB_MATCH: 'Text found on the web.',
+  REFERENCES_NOT_FOUND: 'References that could not be found.', LOW_AUTHORSHIP: 'Low authorship confidence in the viva.',
+};
+
 function Profile({ assessmentId, id, order, go, row, of, threshold, onClose, onChanged }: { assessmentId: string; id: string; order: string[]; go: (id: string) => void; row: Row | null; of: number; threshold: number; onClose: () => void; onChanged: () => unknown }) {
   const toast = useToast();
   const { data: d, setData, reload } = useApi<Detail>(`/v1/evaluations/${id}`);
@@ -306,9 +313,9 @@ function Profile({ assessmentId, id, order, go, row, of, threshold, onClose, onC
               {d.total !== d.final && <span className="ms">{d.total} before penalties</span>}
             </div>
           </section>
-          <EvidenceCards assessmentId={assessmentId} submissionId={d.submissionId ?? null} copyingPct={d.similarityPct} threshold={d.copyingRule?.threshold ?? threshold} report={d.integrity ?? null} />
+          <EvidenceCards assessmentId={assessmentId} submissionId={d.submissionId ?? null} copyingPct={d.similarityPct} threshold={d.copyingRule?.threshold ?? threshold} report={d.integrity ?? null} limits={d.integrityLimits} />
           <Reevaluate d={d} evalId={id} onChanged={async (x) => { if (x.id !== id) { await onChanged(); go(x.id); } else { setData(x); onChanged(); } }} />
-          {d.flags?.map((f, i) => <div key={i} className="banner warn" role="alert" data-testid="eval-flag"><span><b>{f.code === 'INJECTION_ATTEMPT' ? 'Possible attempt to steer the AI marker.' : f.code}</b> {f.detail} The marks were not changed for this; please check them yourself.</span></div>)}
+          {d.flags?.map((f, i) => <div key={i} className="banner warn" role="alert" data-testid="eval-flag"><span><b>{FLAG_TITLE[f.code] ?? f.code}</b> {f.detail} The marks were not changed for this; please check them yourself.</span></div>)}
           {d.summary && <details className="psum"><summary><b>AI summary:</b> {oneLine(d.summary)}</summary><p>{readable(d.summary)}</p></details>}
           <ReviewDeck evalId={id} assessmentId={assessmentId} submissionId={d.submissionId ?? null} scores={d.scores} onChanged={(x) => changed(x as Detail)} />
 

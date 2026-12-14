@@ -165,7 +165,7 @@ export function lmsCsv(title: string, rows: { email: string; idNumber: string | 
  * Each check: pct (0-100, null when it didn't run), state, and a plain-English line.
  */
 export type IntegrityCheck = { key: 'copying' | 'web' | 'code' | 'references'; label: string; pct: number | null; state: 'clear' | 'flag' | 'pending' | 'off'; text: string };
-export function integritySummary(report: IntegrityReport | null, copyingPct: number | null, threshold = 30): IntegrityCheck[] {
+export function integritySummary(report: IntegrityReport | null, copyingPct: number | null, threshold = 30, citationFlagMin = 1): IntegrityCheck[] {
   const r1 = (x: number) => Math.round(x * 10) / 10;
   const copy: IntegrityCheck = copyingPct == null
     ? { key: 'copying', label: 'Copied from other projects', pct: null, state: 'pending', text: 'Compared once every project in the batch is marked.' }
@@ -186,7 +186,31 @@ export function integritySummary(report: IntegrityReport | null, copyingPct: num
   const refs: IntegrityCheck = !c
     ? { key: 'references', label: 'References verified', pct: null, state: 'off', text: 'Not checked.' }
     : c.total
-      ? { key: 'references', label: 'References verified', pct: r1((100 * c.verified) / c.total), state: c.items.some((i) => i.status === 'not_found') ? 'flag' : 'clear', text: `${c.verified} of ${c.total} references found on Crossref or OpenAlex.` }
+      ? { key: 'references', label: 'References verified', pct: r1((100 * c.verified) / c.total), state: c.items.filter((i) => i.status === 'not_found').length >= citationFlagMin ? 'flag' : 'clear', text: `${c.verified} of ${c.total} references found on Crossref or OpenAlex.` }
       : { key: 'references', label: 'References verified', pct: null, state: 'clear', text: 'No reference list in the work.' };
   return [copy, web, code, refs];
+}
+
+/** Thresholds from the programme policy (Settings → Integrity). */
+export interface IntegrityLimits { similarityAmberPct: number; similarityRedPct: number; authorshipAmberPct: number; authorshipRedPct: number; citationFlagMin: number }
+export const INTEGRITY_FLAG_CODES = ['CODE_SIMILAR', 'WEB_MATCH', 'REFERENCES_NOT_FOUND', 'LOW_AUTHORSHIP'] as const;
+
+/**
+ * F-EVAL-16: which integrity results need a faculty look ("Check"). Never changes a mark.
+ * - code at or above the red similarity limit to another project in the batch
+ * - any long sentence found word-for-word on a web page
+ * - at least citationFlagMin references not found on Crossref/OpenAlex
+ * - viva authorship confidence below the red limit (any member)
+ */
+export function integrityFlags(report: IntegrityReport | null, authorship: { name: string; pct: number }[], lim: IntegrityLimits): { code: (typeof INTEGRITY_FLAG_CODES)[number]; detail: string }[] {
+  const out: ReturnType<typeof integrityFlags> = [];
+  const top = report?.code?.matches[0];
+  if (top && top.pct >= lim.similarityRedPct) out.push({ code: 'CODE_SIMILAR', detail: `${top.pct}% of the code is like ${top.with}'s (limit ${lim.similarityRedPct}%).` });
+  const w = report?.web;
+  if (w && !w.note && w.matches.length) out.push({ code: 'WEB_MATCH', detail: `${w.matches.length} of ${w.checked} sentences checked match a web page, e.g. ${w.matches[0]!.title || w.matches[0]!.url}.` });
+  const missing = report?.citations?.items.filter((i) => i.status === 'not_found').length ?? 0;
+  if (missing >= lim.citationFlagMin) out.push({ code: 'REFERENCES_NOT_FOUND', detail: `${missing} reference${missing === 1 ? '' : 's'} could not be found on Crossref or OpenAlex.` });
+  const low = authorship.filter((a) => a.pct < lim.authorshipRedPct);
+  if (low.length) out.push({ code: 'LOW_AUTHORSHIP', detail: `Viva authorship confidence below ${lim.authorshipRedPct}%: ${low.map((a) => `${a.name} ${a.pct}%`).join(', ')}.` });
+  return out;
 }
