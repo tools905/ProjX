@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  authorshipLight, calibrationStats, codeFingerprints, codeSections, codeSimilarityPct, csvField, extractDois, extractReferences,
+  authorshipLight, calibrationStats, integrityFlags, codeFingerprints, codeSections, codeSimilarityPct, csvField, extractDois, extractReferences,
   integritySummary, lmsCsv, nbaLevel, overlap, probeSentences, referenceTitle, titleSimilarity,
 } from './integrity';
 
@@ -126,5 +126,25 @@ describe('probeSentences: long copied sentences (12 Dec 2026)', () => {
     expect(got).toHaveLength(1);
     expect(got[0]!.split(' ')).toHaveLength(30);
     expect(got[0]!.startsWith('Optical character recognition')).toBe(true);
+  });
+});
+
+describe('integrityFlags (F-EVAL-16)', () => {
+  const lim = { similarityAmberPct: 20, similarityRedPct: 30, authorshipAmberPct: 80, authorshipRedPct: 65, citationFlagMin: 2 };
+  const clean = { citations: { total: 2, verified: 2, items: [] }, web: { checked: 8, matches: [] }, code: { matches: [] }, checkedAt: '' };
+  it('raises nothing for a clean project', () => {
+    expect(integrityFlags(clean, [{ name: 'A', pct: 90 }], lim)).toEqual([]);
+  });
+  it('flags code, web, references and authorship over the limits', () => {
+    const r = { ...clean, code: { matches: [{ with: 'Team B', withSubmissionId: 'x', pct: 100 }] }, web: { checked: 8, matches: [{ sentence: 's', url: 'https://en.wikipedia.org/x', title: 'Wikipedia', overlap: 0.83 }] },
+      citations: { total: 3, verified: 1, items: [{ ref: 'a', status: 'not_found' as const }, { ref: 'b', status: 'not_found' as const }] } };
+    expect(integrityFlags(r, [{ name: 'A', pct: 40 }, { name: 'B', pct: 90 }], lim).map((f) => f.code)).toEqual(['CODE_SIMILAR', 'WEB_MATCH', 'REFERENCES_NOT_FOUND', 'LOW_AUTHORSHIP']);
+  });
+  it('respects the limits', () => {
+    const r = { ...clean, code: { matches: [{ with: 'B', withSubmissionId: 'x', pct: 25 }] }, citations: { total: 2, verified: 1, items: [{ ref: 'a', status: 'not_found' as const }] } };
+    expect(integrityFlags(r, [{ name: 'A', pct: 70 }], lim)).toEqual([]);
+  });
+  it('does not flag web when the check was off', () => {
+    expect(integrityFlags({ ...clean, web: { checked: 0, matches: [], note: 'off' } }, [], lim)).toEqual([]);
   });
 });
