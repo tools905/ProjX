@@ -65,8 +65,10 @@ export class VivaService implements OnModuleInit {
         const opensAt = v.submittedAt;
         const hours = vivaOf(a).windowHours ?? 24;
         for (const userId of members) {
+          // Two page loads right after submitting both create the session; the loser of that race just reads it (P2002).
           await this.db.vivaSession.upsert({ where: { submissionId_version_userId: { submissionId: s.id, version: v.number, userId } },
-            create: { assessmentId: a.id, submissionId: s.id, version: v.number, userId, opensAt, closesAt: new Date(opensAt.getTime() + hours * H) }, update: {} });
+            create: { assessmentId: a.id, submissionId: s.id, version: v.number, userId, opensAt, closesAt: new Date(opensAt.getTime() + hours * H) }, update: {} })
+            .catch((e: unknown) => { if ((e as { code?: string }).code !== 'P2002') throw e; });
         }
       }
     }
